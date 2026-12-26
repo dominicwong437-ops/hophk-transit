@@ -473,12 +473,14 @@ void main() {
       }),
     ];
 
-    // Single JIT warmup run before measuring steady-state perf budget.
-    router.plan(RoutingQuery(origin: queries.first.$3, destination: queries.first.$4, departureTime: dt));
+    // Warm up Dart JIT across both direct (#1) and multi-leg transfer (#2) code paths.
+    router.plan(RoutingQuery(origin: queries[0].$3, destination: queries[0].$4, departureTime: dt));
+    router.plan(RoutingQuery(origin: queries[1].$3, destination: queries[1].$4, departureTime: dt));
 
     final elapsedMs = <double>[];
     String slowestLabel = '';
     double slowestMs = -1.0;
+    RoutingStats? slowestStats;
     for (final (num, label, orig, dest, check) in queries) {
       final res = router.plan(RoutingQuery(origin: orig, destination: dest, departureTime: dt));
       final ms = res.stats.elapsedMicros / 1000.0;
@@ -486,6 +488,7 @@ void main() {
       if (ms > slowestMs) {
         slowestMs = ms;
         slowestLabel = '#$num $label';
+        slowestStats = res.stats;
       }
       expect(res.itineraries.length, lessThanOrEqualTo(5), reason: '#$num $label exceeded top-5 cap');
       for (final it in res.itineraries) {
@@ -501,7 +504,7 @@ void main() {
     final p95 = elapsedMs[(elapsedMs.length * 0.95).floor().clamp(0, elapsedMs.length - 1)];
     final maxMs = elapsedMs.last;
     // ignore: avoid_print
-    print('[T13 perf] 19 golden HK queries (warm): mean=${mean.toStringAsFixed(2)}ms p95=${p95.toStringAsFixed(2)}ms max=${maxMs.toStringAsFixed(2)}ms ($slowestLabel)');
+    print('[T13 perf] 19 golden HK queries (warm): mean=${mean.toStringAsFixed(2)}ms p95=${p95.toStringAsFixed(2)}ms max=${maxMs.toStringAsFixed(2)}ms ($slowestLabel exp=${slowestStats?.expandedStates} cand=${slowestStats?.candidatesBeforePareto} bt=${slowestStats?.prunedBacktrack} dom=${slowestStats?.prunedDominance})');
     expect(mean, lessThan(25.0));
     expect(maxMs, lessThan(150.0));
   });
@@ -722,7 +725,7 @@ void main() {
     const regular = RoutingRoute(routeUid: 'KMB:1A:O:1', operatorCode: 'KMB', mode: 'bus', routeCode: '1A', bound: 'O', svcType: '1');
     expect(isElderlyConcessionExcluded(regular), isFalse);
 
-    // 4. AEL isolation: domestic trip Kowloon -> Tsing Yi MUST NOT board AEL.
+    // 4. AEL / premium dominance via Pareto + fallback isolation (no blanket hard ban!).
     final graph = _buildGoldenHkGraph();
     final resDomestic = JourneyRouter(graph).plan(
       RoutingQuery(
@@ -733,6 +736,8 @@ void main() {
     );
     expect(resDomestic.itineraries, isNotEmpty);
     expect(resDomestic.itineraries.every((it) => it.transitLegs.every((l) => l.operatorCode != 'AEL')), isTrue);
+    // Dominated AEL is demoted to isolated fallbackItineraries (isHigherFareFallback == true).
+    expect(resDomestic.fallbackItineraries.any((it) => it.isHigherFareFallback && it.transitLegs.any((l) => l.operatorCode == 'AEL')), isTrue);
 
     // 5. Fallback isolation flag fields default false / 0 on primary Pareto results.
     for (final it in resDomestic.itineraries) {
@@ -753,5 +758,181 @@ void main() {
       resTunnel.itineraries.every((it) => !it.walkLegs.any((w) => w.isMtrInterchange && it.transitLegs.isEmpty)),
       isTrue,
     );
+  });
+
+  test('T13-fix1: circular wrap, one-way vs two-way section fares, AEL non-banned when sole fast option, curve guard, branch & joint-op dedup', () {
+    final dt = DateTime(2026, 12, 28, 9, 0);
+
+    // 1. Circular route (296A): A -> B -> C -> D -> A (wrapped segment C -> B without dup stop).
+    final circGraph = RoutingGraph(
+      stops: const [
+        RoutingStop(stopUid: 'KMB:CA', operatorCode: 'KMB', mode: 'bus', stopCode: 'CA', nameZh: '甲', nameEn: 'A', lat: 22.3100, lon: 114.2500),
+        RoutingStop(stopUid: 'KMB:CB', operatorCode: 'KMB', mode: 'bus', stopCode: 'CB', nameZh: '乙', nameEn: 'B', lat: 22.3180, lon: 114.2580),
+        RoutingStop(stopUid: 'KMB:CC', operatorCode: 'KMB', mode: 'bus', stopCode: 'CC', nameZh: '丙', nameEn: 'C', lat: 22.3260, lon: 114.2500),
+        RoutingStop(stopUid: 'KMB:CD', operatorCode: 'KMB', mode: 'bus', stopCode: 'CD', nameZh: '丁', nameEn: 'D', lat: 22.3180, lon: 114.2420),
+      ],
+      routes: const [
+        RoutingRoute(routeUid: 'KMB:296A:O:1', operatorCode: 'KMB', mode: 'bus', routeCode: '296A', bound: 'O', svcType: '1', origZh: '循環', destEn: 'CIRCULAR'),
+      ],
+      routeStops: const [
+        RoutingRouteStop(routeUid: 'KMB:296A:O:1', seq: 1, stopUid: 'KMB:CA'),
+        RoutingRouteStop(routeUid: 'KMB:296A:O:1', seq: 2, stopUid: 'KMB:CB'),
+        RoutingRouteStop(routeUid: 'KMB:296A:O:1', seq: 3, stopUid: 'KMB:CC'),
+        RoutingRouteStop(routeUid: 'KMB:296A:O:1', seq: 4, stopUid: 'KMB:CD'),
+        RoutingRouteStop(routeUid: 'KMB:296A:O:1', seq: 5, stopUid: 'KMB:CA'),
+      ],
+      fareStages: const [
+        RoutingFareStage(routeUid: 'KMB:296A:O:1', fromSeq: 1, toSeq: 5, dayType: 'ALL', fareFullCents: 560),
+      ],
+    );
+    final resCirc = JourneyRouter(circGraph).plan(
+      RoutingQuery(
+        origin: _pt('co', 'C', 22.3260, 114.2500),
+        destination: _pt('cd', 'B', 22.3180, 114.2580),
+        departureTime: dt,
+        config: const RoutingConfig(maxAccessWalkMeters: 200, maxEgressWalkMeters: 200),
+      ),
+    );
+    expect(resCirc.itineraries, isNotEmpty);
+    final circLeg = resCirc.itineraries.first.transitLegs.single;
+    expect(circLeg.routeCode, '296A');
+    expect(circLeg.fromSeq, 3);
+    expect(circLeg.toSeq, 2); // Wrapped around terminus cleanly!
+    expect(circLeg.fareCents, 560);
+
+    // 2. One-way vs two-way section fares.
+    const xhRoute = RoutingRoute(routeUid: 'KMB+CTB:930:O:1', operatorCode: 'KMB+CTB', mode: 'bus', routeCode: '930', bound: 'O', svcType: '1', isJointOp: true);
+    const stagesOneWay = [
+      RoutingFareStage(routeUid: 'KMB+CTB:930:O:1', fromSeq: 1, toSeq: 4, dayType: 'ALL', fareFullCents: 2580, isTwoWaySection: false),
+      RoutingFareStage(routeUid: 'KMB+CTB:930:O:1', fromSeq: 1, toSeq: 2, dayType: 'ALL', fareFullCents: 1100, isTwoWaySection: false),
+      RoutingFareStage(routeUid: 'KMB+CTB:930:O:1', fromSeq: 3, toSeq: 4, dayType: 'ALL', fareFullCents: 980, isTwoWaySection: false),
+    ];
+    // Alighting early (1 -> 2) with one-way stages STILL charges full fare 2580!
+    final earlyOneWay = resolveLegFare(
+      route: xhRoute, fromStopUid: 'S1', toStopUid: 'S2', fromSeq: 1, toSeq: 2, routeMaxSeq: 4,
+      date: dt, isPublicHoliday: false, fareMatrixByPair: const {}, fareStages: stagesOneWay,
+    );
+    expect(earlyOneWay.cents, 2580);
+    expect(earlyOneWay.source, 'fare_stage:one_way:ALL');
+    // Boarding mid-route (3 -> 4) lowers fare to 980!
+    final midBoard = resolveLegFare(
+      route: xhRoute, fromStopUid: 'S3', toStopUid: 'S4', fromSeq: 3, toSeq: 4, routeMaxSeq: 4,
+      date: dt, isPublicHoliday: false, fareMatrixByPair: const {}, fareStages: stagesOneWay,
+    );
+    expect(midBoard.cents, 980);
+    // Explicit two-way section fare (1 -> 2) DOES lower fare on early alight!
+    const stagesTwoWay = [
+      RoutingFareStage(routeUid: 'KMB+CTB:930:O:1', fromSeq: 1, toSeq: 4, dayType: 'ALL', fareFullCents: 2580, isTwoWaySection: false),
+      RoutingFareStage(routeUid: 'KMB+CTB:930:O:1', fromSeq: 1, toSeq: 2, dayType: 'ALL', fareFullCents: 1100, isTwoWaySection: true),
+    ];
+    final earlyTwoWay = resolveLegFare(
+      route: xhRoute, fromStopUid: 'S1', toStopUid: 'S2', fromSeq: 1, toSeq: 2, routeMaxSeq: 4,
+      date: dt, isPublicHoliday: false, fareMatrixByPair: const {}, fareStages: stagesTwoWay,
+    );
+    expect(earlyTwoWay.cents, 1100);
+    expect(earlyTwoWay.source, 'fare_stage:two_way:ALL');
+
+    // 3. AEL is NOT blanket hard-banned when it is the sole/only option on a domestic link.
+    final aelOnlyGraph = RoutingGraph(
+      stops: const [
+        RoutingStop(stopUid: 'AEL:KOW', operatorCode: 'AEL', mode: 'ael', stopCode: 'KOW', nameZh: '九龍', nameEn: 'Kowloon', lat: 22.3050, lon: 114.1616),
+        RoutingStop(stopUid: 'AEL:TSY', operatorCode: 'AEL', mode: 'ael', stopCode: 'TSY', nameZh: '青衣', nameEn: 'Tsing Yi', lat: 22.3585, lon: 114.1072),
+      ],
+      routes: const [
+        RoutingRoute(routeUid: 'AEL:AEL:O:1', operatorCode: 'AEL', mode: 'ael', routeCode: 'AEL', bound: 'O', svcType: '1'),
+      ],
+      routeStops: const [
+        RoutingRouteStop(routeUid: 'AEL:AEL:O:1', seq: 1, stopUid: 'AEL:KOW'),
+        RoutingRouteStop(routeUid: 'AEL:AEL:O:1', seq: 2, stopUid: 'AEL:TSY'),
+      ],
+      fareStages: const [
+        RoutingFareStage(routeUid: 'AEL:AEL:O:1', fromSeq: 1, toSeq: 2, dayType: 'ALL', fareFullCents: 7000),
+      ],
+    );
+    final resAelOnly = JourneyRouter(aelOnlyGraph).plan(
+      RoutingQuery(origin: _pt('k', 'Kowloon', 22.3050, 114.1616), destination: _pt('t', 'Tsing Yi', 22.3585, 114.1072), departureTime: dt),
+    );
+    expect(resAelOnly.itineraries, isNotEmpty);
+    expect(resAelOnly.itineraries.first.transitLegs.single.operatorCode, 'AEL');
+
+    // 4. Curved corridor (e.g. Tsing Ma / CHT / TKO arc ~1.6km sideways) is NOT falsely pruned.
+    final curveGraph = RoutingGraph(
+      stops: const [
+        RoutingStop(stopUid: 'KMB:CS1', operatorCode: 'KMB', mode: 'bus', stopCode: 'CS1', nameZh: '起', nameEn: 'Start', lat: 22.3000, lon: 114.1000),
+        RoutingStop(stopUid: 'KMB:CS2', operatorCode: 'KMB', mode: 'bus', stopCode: 'CS2', nameZh: '橋', nameEn: 'Bridge Arc', lat: 22.3160, lon: 114.0880),
+        RoutingStop(stopUid: 'KMB:CS3', operatorCode: 'KMB', mode: 'bus', stopCode: 'CS3', nameZh: '終', nameEn: 'End', lat: 22.3000, lon: 114.0700),
+      ],
+      routes: const [
+        RoutingRoute(routeUid: 'KMB:279X:O:1', operatorCode: 'KMB', mode: 'bus', routeCode: '279X', bound: 'O', svcType: '1'),
+      ],
+      routeStops: const [
+        RoutingRouteStop(routeUid: 'KMB:279X:O:1', seq: 1, stopUid: 'KMB:CS1'),
+        RoutingRouteStop(routeUid: 'KMB:279X:O:1', seq: 2, stopUid: 'KMB:CS2'),
+        RoutingRouteStop(routeUid: 'KMB:279X:O:1', seq: 3, stopUid: 'KMB:CS3'),
+      ],
+      fareStages: const [
+        RoutingFareStage(routeUid: 'KMB:279X:O:1', fromSeq: 1, toSeq: 3, dayType: 'ALL', fareFullCents: 1200),
+      ],
+    );
+    final resCurve = JourneyRouter(curveGraph).plan(
+      RoutingQuery(origin: _pt('s1', 'Start', 22.3000, 114.1000), destination: _pt('s3', 'End', 22.3000, 114.0700), departureTime: dt),
+    );
+    expect(resCurve.itineraries, isNotEmpty);
+    expect(resCurve.itineraries.first.transitLegs.single.routeCode, '279X');
+
+    // 5. MTR branch (EAL LMC/LOW, TKL POA/LHP) & joint-op (KMB+CTB/LWB+CTB) Pareto dedup.
+    final dedupGraph = RoutingGraph(
+      stops: const [
+        RoutingStop(stopUid: 'MTR:EXC', operatorCode: 'MTR', mode: 'mtr', stopCode: 'EXC', nameZh: '會展', nameEn: 'Exhibition', lat: 22.2812, lon: 114.1753),
+        RoutingStop(stopUid: 'MTR:SHS', operatorCode: 'MTR', mode: 'mtr', stopCode: 'SHS', nameZh: '上水', nameEn: 'Sheung Shui', lat: 22.5011, lon: 114.1281),
+        RoutingStop(stopUid: 'MTR:LMC', operatorCode: 'MTR', mode: 'mtr', stopCode: 'LMC', nameZh: '落馬洲', nameEn: 'Lok Ma Chau', lat: 22.5144, lon: 114.0658),
+        RoutingStop(stopUid: 'MTR:LOW', operatorCode: 'MTR', mode: 'mtr', stopCode: 'LOW', nameZh: '羅湖', nameEn: 'Lo Wu', lat: 22.5283, lon: 114.1133),
+        RoutingStop(stopUid: 'KMB:J1', operatorCode: 'KMB', mode: 'bus', stopCode: 'J1', nameZh: '甲', nameEn: 'J1', lat: 22.3200, lon: 114.1700),
+        RoutingStop(stopUid: 'KMB:J2', operatorCode: 'KMB', mode: 'bus', stopCode: 'J2', nameZh: '乙', nameEn: 'J2', lat: 22.2800, lon: 114.1800),
+      ],
+      routes: const [
+        RoutingRoute(routeUid: 'MTR:EAL:O:LMC', operatorCode: 'MTR', mode: 'mtr', routeCode: 'EAL', bound: 'O', svcType: 'LMC'),
+        RoutingRoute(routeUid: 'MTR:EAL:O:LOW', operatorCode: 'MTR', mode: 'mtr', routeCode: 'EAL', bound: 'O', svcType: '1'),
+        RoutingRoute(routeUid: 'KMB:101:O:1', operatorCode: 'KMB', mode: 'bus', routeCode: '101', bound: 'O', svcType: '1'),
+        RoutingRoute(routeUid: 'CTB:101:O:1', operatorCode: 'CTB', mode: 'bus', routeCode: '101', bound: 'O', svcType: '1'),
+        RoutingRoute(routeUid: 'KMB+CTB:101:O:1', operatorCode: 'KMB+CTB', mode: 'bus', routeCode: '101', bound: 'O', svcType: '1', isJointOp: true),
+      ],
+      routeStops: const [
+        RoutingRouteStop(routeUid: 'MTR:EAL:O:LMC', seq: 1, stopUid: 'MTR:EXC'),
+        RoutingRouteStop(routeUid: 'MTR:EAL:O:LMC', seq: 2, stopUid: 'MTR:SHS'),
+        RoutingRouteStop(routeUid: 'MTR:EAL:O:LMC', seq: 3, stopUid: 'MTR:LMC'),
+        RoutingRouteStop(routeUid: 'MTR:EAL:O:LOW', seq: 1, stopUid: 'MTR:EXC'),
+        RoutingRouteStop(routeUid: 'MTR:EAL:O:LOW', seq: 2, stopUid: 'MTR:SHS'),
+        RoutingRouteStop(routeUid: 'MTR:EAL:O:LOW', seq: 3, stopUid: 'MTR:LOW'),
+        RoutingRouteStop(routeUid: 'KMB:101:O:1', seq: 1, stopUid: 'KMB:J1'),
+        RoutingRouteStop(routeUid: 'KMB:101:O:1', seq: 2, stopUid: 'KMB:J2'),
+        RoutingRouteStop(routeUid: 'CTB:101:O:1', seq: 1, stopUid: 'KMB:J1'),
+        RoutingRouteStop(routeUid: 'CTB:101:O:1', seq: 2, stopUid: 'KMB:J2'),
+        RoutingRouteStop(routeUid: 'KMB+CTB:101:O:1', seq: 1, stopUid: 'KMB:J1'),
+        RoutingRouteStop(routeUid: 'KMB+CTB:101:O:1', seq: 2, stopUid: 'KMB:J2'),
+      ],
+      fareStages: const [
+        RoutingFareStage(routeUid: 'MTR:EAL:O:LMC', fromSeq: 1, toSeq: 3, dayType: 'ALL', fareFullCents: 4600),
+        RoutingFareStage(routeUid: 'MTR:EAL:O:LOW', fromSeq: 1, toSeq: 3, dayType: 'ALL', fareFullCents: 4600),
+        RoutingFareStage(routeUid: 'KMB:101:O:1', fromSeq: 1, toSeq: 2, dayType: 'ALL', fareFullCents: 1150),
+        RoutingFareStage(routeUid: 'CTB:101:O:1', fromSeq: 1, toSeq: 2, dayType: 'ALL', fareFullCents: 1150),
+        RoutingFareStage(routeUid: 'KMB+CTB:101:O:1', fromSeq: 1, toSeq: 2, dayType: 'ALL', fareFullCents: 1150),
+      ],
+    );
+    // Shared trunk EXC -> SHS must collapse EAL LMC & LOW branches to 1 slot!
+    final resTrunk = JourneyRouter(dedupGraph).plan(
+      RoutingQuery(origin: _pt('e', 'EXC', 22.2812, 114.1753), destination: _pt('sh', 'SHS', 22.5011, 114.1281), departureTime: dt),
+    );
+    expect(resTrunk.itineraries.length, 1);
+    // Branch destination LMC still routes cleanly to LMC!
+    final resLmc = JourneyRouter(dedupGraph).plan(
+      RoutingQuery(origin: _pt('e', 'EXC', 22.2812, 114.1753), destination: _pt('lmc', 'LMC', 22.5144, 114.0658), departureTime: dt),
+    );
+    expect(resLmc.itineraries.single.transitLegs.single.routeUid, 'MTR:EAL:O:LMC');
+    // Joint-op KMB+CTB:101 + KMB:101 + CTB:101 collapse to 1 Pareto slot!
+    final resJoint = JourneyRouter(dedupGraph).plan(
+      RoutingQuery(origin: _pt('j1', 'J1', 22.3200, 114.1700), destination: _pt('j2', 'J2', 22.2800, 114.1800), departureTime: dt),
+    );
+    expect(resJoint.itineraries.length, 1);
   });
 }

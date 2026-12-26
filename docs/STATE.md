@@ -1,6 +1,6 @@
 # HopHK Transit — Project State
 
-- **last_seq:** 43 (room `66YxwAI1DENA`; prior room `8KuLXDDOrzyh` closed at seq 40)
+- **last_seq:** 47 (room `66YxwAI1DENA`; prior room `8KuLXDDOrzyh` closed at seq 40)
 - **updated_at:** 2026-12-26
 
 ## Locked Decisions
@@ -37,5 +37,5 @@
 | T10b | Live key pinning (`k1`+`k2`), `--prod` build mode, live adapters & publish workflow wiring (fix8 + fix9; live release `data-20261226T131102Z` verified) | PASS (`085727e`) |
 | T11 | Flutter seed (`assets/seed/hophk_seed.db` fixture-built + live Pages URL config) + fail-closed Ed25519 atomic updater & LKG rollback | PASS (`6013ca1`) |
 | T12 | Flutter direct Tier-A ETA adapters (7 live ops + static-only TRAM/FERRY/LRTFeeder) + FTS5/alias route search, detail & stop ETA UI (P1a exit) | PASS (`6013ca1`) |
-| T13 | P1b routing rules (`docs/ROUTING_RULES.md`), pure-Dart offline router core (`app/lib/routing/`), 19-query golden HK tests + perf budget report | IN REVIEW (pending Muse+Gemini dual PASS) |
+| T13 | P1b routing rules (`docs/ROUTING_RULES.md`), pure-Dart offline router core (`app/lib/routing/`), 19-query golden HK tests + perf budget (fix1: circular wrap, one-way/two-way section fares, Pareto AEL/fallback demotion, curve backtrack guard, MTR branch + joint-op dedup) | IN REVIEW (fix1; pending Muse+Gemini dual PASS) |
 | T14 | P1b journey planner UI integration, live ETA top-K enrichment, perf pass | PENDING |

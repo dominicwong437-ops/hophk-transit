@@ -77,18 +77,22 @@ Until full station exit/concourse coordinates land, MTR interchanges use explici
 
 ## 5. Pruning, No-Backtracking & Dominance
 
-### 5.1 Loop & No-Backtracking Pruning
+### 5.1 Loop, Circular Routes & No-Backtracking Guard
 - Never re-board an already-used `route_uid` or revisit a previously visited `stop_uid` in the same itinerary.
-- **Backtracking check:** once a transit leg moves materially opposite to the destination (beyond `maxBacktrackMeters = 1200 m` and `detourRatio > 1.35`), stop extending that leg (`break`) so itineraries cannot skip past backtracking intermediate stops.
+- **Circular routes (循環線, e.g. `296A`/`98A`):** auto-detected via `isCircular`, repeated first/last terminus, or `Circular`/`循環` label. Router wraps modulo `loopLen` (deduplicating the terminus copy) without assuming `boardSeq < alightSeq` and selects the shortest valid loop segment without duplicate-stop loops.
+- **Backtracking false-positive guard:** legitimate curved corridors (Tsing Ma Bridge, Cross-Harbour Tunnel, TKO Tunnel) may briefly arc outward within `maxCorridorCurveMeters = 3500 m`. Router breaks mid-leg only on true backward heading reversal (`cos < -0.25` beyond `maxBacktrackMeters = 1200 m` and `detourRatio > 1.35`) or extreme overshoot beyond the curve allowance, and prunes **backward transfer reversals** before queueing the next round.
 - **Paid-area tunnel rule:** `CEN↔HOK` (8 min) and `TST↔ETS` (10 min) are **ride-only** interchanges — never emitted as walk-only journeys.
-- **AEL isolation:** domestic MTR journeys (neither origin nor destination near Airport / AsiaWorld-Expo) **never** board separate-fare Airport Express (`AEL`).
+- **AEL / premium handling (no blanket hard ban):** separate-fare `AEL` and cross-harbour/airport/border services are evaluated through fare-accurate Pareto ranking and demoted to `isHigherFareFallback` (isolated in `RoutingResult.fallbackItineraries`) when a comparable non-premium local option exists. Optional `isolateAelToAirportTrips` defaults to `false`.
 
-### 5.2 Fare Rules, Elderly Exclusion List & BBI
+### 5.2 Fare Rules, One-Way vs Two-Way Section Fares, Elderly Exclusion List & BBI
 - **Adult fares only** (elderly, JoyYou $2, child, student, and PWD concessionary fares are excluded by default).
 - **2026-04-03 elderly-concession exclusion list** (explicit helper `isElderlyConcessionExcluded`): Airport `A*`/`NA*`, Racecourse `848/868/869/872/872X/887/888/889/891/893`, Express `P960/P968`, Tourist `H1/H2/H3/H4/HK1`.
+- **One-way vs two-way section fares (`RoutingFareStage.isTwoWaySection`):**
+  - Default `false` (**one-way**, standard HK rule): boarding mid-route lowers fare (`st.fromSeq <= fromSeq`), while alighting early on cross-harbour/long routes **still charges full fare** from the boarding point (`st.toSeq >= routeMaxSeq`).
+  - Explicit `true` (**two-way**): allows a lower short-span fare when `st.fromSeq <= fromSeq && st.toSeq >= toSeq` (alighting early lowers fare).
 - Resolution priority per transit leg:
   1. `fare_matrix` matching `(from_stop_uid, to_stop_uid, "oct_adult")` (fallback `"single_adult"`).
-  2. `fare_stage` section fare matching `from_seq <= boardSeq && to_seq >= alightSeq` for the applicable `day_type` (holiday/Sunday vs weekday; fallback `"ALL"`), using `fare_full_cents`.
+  2. `fare_stage` section fare matching the applicable `day_type` (holiday/Sunday vs weekday; fallback `"ALL"`), using `fare_full_cents`. Wrapped circular segments (`toSeq < fromSeq`) use the boarding-point stage covering `[fromSeq, routeMaxSeq]`.
   3. Otherwise **`fareCents = null` (`FareStatus.unknown`) — NEVER `0`**.
 - **Explicit BBI only:** inter-route transfer discounts apply **only** when explicit `bbi_scheme_id` / `bbi_group` data matches across consecutive legs. Never guess discounts.
 
@@ -97,13 +101,14 @@ Until full station exit/concourse coordinates land, MTR interchanges use explici
   - Cross-harbour buses (route code matching `1xx`/`6xx`/`9xx`/`3xx`/`N1xx`/`N6xx`/`N9xx` joint/harbour patterns when origin and destination are on the same side of Victoria Harbour)
   - Airport / express airport routes (`AEL`, `LWB` `A*`/`E*`/`NA*`, `CTB` `A*`/`E*`/`NA*`)
   - Border / Lok Ma Chau routes (`B*`, `svc_type = "LMC"`)
-- When both endpoints are **same-side** (e.g. both Kowloon/NT or both HK Island) and straight-line distance is short/medium, or when a non-premium itinerary already achieves comparable time (`<= 1.25×` slower) at a materially lower fare, premium/overpriced itineraries (e.g. cross-harbour bus for **Tsuen Wan → Elements**) are pruned/dominated.
+- When both endpoints are **same-side** (e.g. both Kowloon/NT or both HK Island) and straight-line distance is short/medium, or when a non-premium itinerary already achieves comparable time (`<= 1.25×` slower) at a materially lower fare, premium/overpriced itineraries (e.g. cross-harbour bus for **Tsuen Wan → Elements**, or domestic `AEL` vs `TCL`) are demoted to `isHigherFareFallback = true` and moved into `RoutingResult.fallbackItineraries`.
 - **Fallback isolation flags** on `JourneyItinerary`: `isHigherFareFallback`, `isWalkRadiusFallback`, and `backtrackPenaltySec`. Overpriced / over-radius fallback itineraries MUST remain isolated and never mix into the primary Pareto set.
 
 ---
 
-## 6. Pareto Ranking
+## 6. Pareto Ranking & Branch / Joint-Op Deduplication
 
+- **Canonical dedup key:** `${mode}:${routeCode}:${fromStopUid}->${toStopUid}` collapses MTR trunk branches (`EAL` `LMC`/`LOW`, `TKL` `POA`/`LHP`) and joint-op duplicates (`KMB+CTB`/`LWB+CTB` vs single-op entries) on the exact same corridor segment so they never waste multiple Pareto slots.
 - Retain the **non-dominated Pareto frontier** over `(totalTimeSec, comparableFare, transfers)`, capped at **top 5** primary (non-fallback) itineraries.
 - **Unknown-fare safety:** unknown fare is **never** coerced to `0`. An unknown-fare itinerary cannot dominate a known-fare itinerary on fare alone; a known-fare itinerary only dominates an unknown-fare itinerary when it is at least as fast and uses no more transfers.
 - **Deterministic tie-breakers:** fewest transfers → least total walk distance → lexicographical itinerary key.

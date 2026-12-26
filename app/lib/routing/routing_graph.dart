@@ -73,6 +73,19 @@ class RoutingGraph {
     for (final entry in rawRs.entries) {
       entry.value.sort((a, b) => a.seq.compareTo(b.seq));
       routeStopsByRoute[entry.key] = entry.value;
+      if (entry.value.isNotEmpty) {
+        routeMaxSeq[entry.key] = entry.value.last.seq;
+      }
+      final route = this.routes[entry.key]!;
+      final firstLastSame = entry.value.length >= 3 &&
+          entry.value.first.stopUid == entry.value.last.stopUid;
+      final namedCircular = route.destEn.toUpperCase().contains('CIRCULAR') ||
+          route.origEn.toUpperCase().contains('CIRCULAR') ||
+          route.destZh.contains('循環') ||
+          route.origZh.contains('循環');
+      if (route.isCircular || firstLastSame || namedCircular) {
+        circularRoutes.add(entry.key);
+      }
       for (final rs in entry.value) {
         routesByStop
             .putIfAbsent(rs.stopUid, () => [])
@@ -127,6 +140,8 @@ class RoutingGraph {
   final Map<String, RoutingStop> stops = {};
   final Map<String, RoutingRoute> routes = {};
   final Map<String, RouteClass> routeClasses = {};
+  final Set<String> circularRoutes = {};
+  final Map<String, int> routeMaxSeq = {};
   final Map<String, List<RoutingRouteStop>> routeStopsByRoute = {};
   final Map<String, List<RouteServingEntry>> routesByStop = {};
 

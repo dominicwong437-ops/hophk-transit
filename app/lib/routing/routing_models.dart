@@ -96,9 +96,11 @@ class RoutingConfig {
     this.defaultWaitSec = 600,
     this.maxBacktrackMeters = 1200.0,
     this.maxBacktrackRatio = 1.35,
+    this.maxCorridorCurveMeters = 3500.0,
+    this.backtrackCosineThreshold = -0.25,
     this.requireScheduleWhenMissing = false,
     this.enforceDominance = true,
-    this.isolateAelToAirportTrips = true,
+    this.isolateAelToAirportTrips = false,
     this.dominantTimeRatio = 1.25,
     this.urbanDefault = true,
     this.inVehicleSpeedMpsByMode = defaultInVehicleSpeedMps,
@@ -133,14 +135,20 @@ class RoutingConfig {
   final double maxBacktrackMeters;
   final double maxBacktrackRatio;
 
+  /// Extra mid-leg tolerance for legitimate curved corridors (Tsing Ma, CHT, TKO bridges/tunnels).
+  final double maxCorridorCurveMeters;
+
+  /// Cosine threshold below which a leg/transfer step is heading materially backwards (< 0).
+  final double backtrackCosineThreshold;
+
   /// If true, routes lacking service_calendar rows are treated as inactive.
   final bool requireScheduleWhenMissing;
 
-  /// Reject/prune overpriced premium routes for short/same-side trips when a cheaper
-  /// non-premium alternative exists within [dominantTimeRatio].
+  /// Demote overpriced/dominated premium routes (incl. AEL/cross-harbour/border) to
+  /// `isHigherFareFallback` via Pareto dominance rather than blanket hard bans.
   final bool enforceDominance;
 
-  /// Domestic MTR journeys must never board separate-fare Airport Express (AEL).
+  /// Optional strict domestic AEL hard-ban override (default false — use Pareto/fallback demotion).
   final bool isolateAelToAirportTrips;
   final double dominantTimeRatio;
 
@@ -255,6 +263,7 @@ class RoutingRoute {
     required this.bound,
     required this.svcType,
     this.isJointOp = false,
+    this.isCircular = false,
     this.origZh = '',
     this.origEn = '',
     this.destZh = '',
@@ -272,6 +281,7 @@ class RoutingRoute {
   final String bound;
   final String svcType;
   final bool isJointOp;
+  final bool isCircular;
   final String origZh;
   final String origEn;
   final String destZh;
@@ -306,6 +316,7 @@ class RoutingFareStage {
     this.fareHalfCents,
     this.concessionEligible,
     this.bbiGroup,
+    this.isTwoWaySection = false,
   });
 
   final String routeUid;
@@ -316,6 +327,11 @@ class RoutingFareStage {
   final int? fareHalfCents;
   final bool? concessionEligible;
   final String? bbiGroup;
+
+  /// True ONLY for explicit two-way section fares (alighting early lowers fare).
+  /// Default false = standard HK one-way section fare (boarding mid-route lowers fare;
+  /// alighting early still charges full fare from the boarding point).
+  final bool isTwoWaySection;
 }
 
 class RoutingFareMatrixEntry {
@@ -594,6 +610,29 @@ class JourneyItinerary {
     }
     return 'HK\$${(totalFareCents! / 100).toStringAsFixed(1)}';
   }
+
+  JourneyItinerary copyWith({
+    bool? isHigherFareFallback,
+    bool? isWalkRadiusFallback,
+    int? backtrackPenaltySec,
+  }) {
+    return JourneyItinerary(
+      legs: legs,
+      totalTimeSec: totalTimeSec,
+      totalWalkMeters: totalWalkMeters,
+      totalWalkSec: totalWalkSec,
+      transfers: transfers,
+      fareStatus: fareStatus,
+      totalFareCents: totalFareCents,
+      knownFareSubtotalCents: knownFareSubtotalCents,
+      hasPremiumRoute: hasPremiumRoute,
+      isHigherFareFallback: isHigherFareFallback ?? this.isHigherFareFallback,
+      isWalkRadiusFallback: isWalkRadiusFallback ?? this.isWalkRadiusFallback,
+      backtrackPenaltySec: backtrackPenaltySec ?? this.backtrackPenaltySec,
+      timeLabel: timeLabel,
+      signature: signature,
+    );
+  }
 }
 
 class RoutingQuery {
@@ -638,8 +677,12 @@ class RoutingResult {
   const RoutingResult({
     required this.itineraries,
     required this.stats,
+    this.fallbackItineraries = const [],
   });
 
   final List<JourneyItinerary> itineraries;
   final RoutingStats stats;
+
+  /// Isolated fallback itineraries (e.g. dominated higher-fare AEL/cross-harbour options).
+  final List<JourneyItinerary> fallbackItineraries;
 }

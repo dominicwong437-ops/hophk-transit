@@ -542,13 +542,36 @@ class JourneyRouter {
 
             // Locate index of boarding seq.
             final startIdx = routeStops.indexWhere((rs) => rs.seq == srv.seq);
-            if (startIdx < 0 || startIdx >= routeStops.length - 1) continue;
+            if (startIdx < 0) continue;
 
+            final isCircularRoute = graph.circularRoutes.contains(route.routeUid);
+            final legTargets = <RoutingRouteStop>[];
+            if (!isCircularRoute) {
+              if (startIdx >= routeStops.length - 1) continue;
+              legTargets.addAll(routeStops.sublist(startIdx + 1));
+            } else {
+              // Circular route (循環線): wrap modulo loopLen without revisiting boardStop or duplicating terminus.
+              final dupTerminus = routeStops.length >= 3 &&
+                  routeStops.first.stopUid == routeStops.last.stopUid;
+              final loopLen = dupTerminus ? routeStops.length - 1 : routeStops.length;
+              if (loopLen < 2) continue;
+              final seenInLeg = <String>{fromStop.stopUid};
+              final startLoopIdx = startIdx % loopLen;
+              for (var step = 1; step < loopLen; step++) {
+                final candRs = routeStops[(startLoopIdx + step) % loopLen];
+                if (seenInLeg.contains(candRs.stopUid)) continue;
+                seenInLeg.add(candRs.stopUid);
+                legTargets.add(candRs);
+              }
+              if (legTargets.isEmpty) continue;
+            }
+
+            final boardDistToDest = bestDistToDest(fromStop.lat, fromStop.lon);
             var cumInVehicle = cfg.boardingPenaltySec.toDouble();
             var prevStop = fromStop;
+            final routeMaxSeq = graph.routeMaxSeq[route.routeUid];
 
-            for (var i = startIdx + 1; i < routeStops.length; i++) {
-              final targetRs = routeStops[i];
+            for (final targetRs in legTargets) {
               final targetStop = graph.stops[targetRs.stopUid];
               if (targetStop == null) continue;
               if (state.visitedStops.contains(targetStop.stopUid)) {
@@ -563,17 +586,23 @@ class JourneyRouter {
                 targetStop.lon,
               );
               cumInVehicle += (segMeters / speed) + cfg.dwellSecPerStop;
+              final stepCos = _directionCosineToAnchor(prevStop, targetStop, query.destination);
               prevStop = targetStop;
 
               final distRem = bestDistToDest(targetStop.lat, targetStop.lon);
               final isEgressStop = egressByStop.containsKey(targetStop.stopUid);
 
-              // No-backtracking pruning: once a transit leg moves materially opposite
-              // to destination (beyond maxBacktrackMeters & maxBacktrackRatio), stop
-              // extending this leg so we cannot teleport past the backtracking detour.
-              if (!isEgressStop &&
-                  distRem > state.minRemainingMeters + cfg.maxBacktrackMeters &&
-                  distRem > state.minRemainingMeters * cfg.maxBacktrackRatio) {
+              // Backtracking false-positive guard:
+              // Legitimate curved corridors (Tsing Ma, CHT, TKO tunnels/bridges) may briefly arc
+              // outward within maxCorridorCurveMeters; only break on true backward heading reversal
+              // or extreme overshoot beyond the curve allowance.
+              final beyondBacktrack = distRem > state.minRemainingMeters + cfg.maxBacktrackMeters &&
+                  distRem > state.minRemainingMeters * cfg.maxBacktrackRatio;
+              final headingBackwards = stepCos < cfg.backtrackCosineThreshold;
+              final beyondCurveAllowance =
+                  distRem > state.minRemainingMeters + cfg.maxCorridorCurveMeters &&
+                      distRem > state.minRemainingMeters * cfg.maxBacktrackRatio;
+              if (!isEgressStop && ((beyondBacktrack && headingBackwards) || beyondCurveAllowance)) {
                 prunedBacktrack++;
                 break;
               }
@@ -585,6 +614,7 @@ class JourneyRouter {
                 toStopUid: targetStop.stopUid,
                 fromSeq: srv.seq,
                 toSeq: targetRs.seq,
+                routeMaxSeq: routeMaxSeq,
                 date: query.departureTime,
                 isPublicHoliday: query.isPublicHoliday,
                 fareMatrixByPair: graph.fareMatrixByPair,
@@ -659,8 +689,11 @@ class JourneyRouter {
                 final fareStatus = newHasUnknown
                     ? (newKnownFare > 0 ? FareStatus.partial : FareStatus.unknown)
                     : FareStatus.known;
+                // Canonical dedup key collapses MTR trunk branches (EAL LMC/LOW, TKL POA/LHP)
+                // and joint-op duplicates (KMB+CTB / LWB+CTB vs single-op) serving the exact
+                // same boarding->alighting corridor segment.
                 final sig = tLegs
-                    .map((l) => '${l.routeUid}@${l.fromStopUid}->${l.toStopUid}')
+                    .map((l) => '${l.mode}:${l.routeCode}:${l.fromStopUid}->${l.toStopUid}')
                     .join('|');
                 candidates.add(
                   JourneyItinerary(
@@ -678,8 +711,17 @@ class JourneyRouter {
                 );
               }
 
-              // Queue for next round if below maxLegs.
+              // Queue for next round if below maxLegs (pruning backward transfer reversals).
               if (round < cfg.maxLegs) {
+                final xferCos = _directionCosineToAnchor(fromStop, targetStop, query.destination);
+                final isBackwardTransfer = !isEgressStop &&
+                    distRem > boardDistToDest + cfg.maxBacktrackMeters &&
+                    distRem > boardDistToDest * cfg.maxBacktrackRatio &&
+                    xferCos < cfg.backtrackCosineThreshold;
+                if (isBackwardTransfer) {
+                  prunedBacktrack++;
+                  continue;
+                }
                 final newVisited = Set<String>.from(state.visitedStops)
                   ..add(fromStop.stopUid)
                   ..add(targetStop.stopUid);
@@ -719,7 +761,10 @@ class JourneyRouter {
     }
     var deduped = bySig.values.toList();
 
-    // 5. Same-side / anti-overpriced-premium dominance filter.
+    // 5. Same-side / anti-overpriced-premium dominance & fallback isolation (no blanket hard ban).
+    // Dominated AEL/cross-harbour/border itineraries are demoted to `isHigherFareFallback = true`
+    // and kept isolated in `fallbackItineraries`, never mixed into primary Pareto.
+    final fallbackItineraries = <JourneyItinerary>[];
     if (cfg.enforceDominance && deduped.length > 1) {
       final nonPremium = deduped.where((it) => !it.hasPremiumRoute).toList();
       if (nonPremium.isNotEmpty) {
@@ -728,24 +773,27 @@ class JourneyRouter {
             .where((i) => i.fareStatus == FareStatus.known && i.totalFareCents != null)
             .map((i) => i.totalFareCents!)
             .fold<int?>(null, (acc, v) => acc == null || v < acc ? v : acc);
-        deduped = deduped.where((it) {
-          if (!it.hasPremiumRoute) return true;
+        final kept = <JourneyItinerary>[];
+        for (final it in deduped) {
+          if (!it.hasPremiumRoute) {
+            kept.add(it);
+            continue;
+          }
           final usesCrossHarbour = it.transitLegs.any((l) => l.routeClass == RouteClass.crossHarbour);
           final strictlySameSideHarbour = sameSide && usesCrossHarbour;
           final nonPremiumCloseInTime = fastestNonPremium <= (it.totalTimeSec * cfg.dominantTimeRatio);
           final strictlyOverpriced = cheapestNonPremium != null &&
               it.totalFareCents != null &&
               it.totalFareCents! > cheapestNonPremium;
-          if (strictlySameSideHarbour && (nonPremiumCloseInTime || strictlyOverpriced)) {
+          if ((strictlySameSideHarbour && (nonPremiumCloseInTime || strictlyOverpriced)) ||
+              (strictlyOverpriced && nonPremiumCloseInTime)) {
             prunedDominance++;
-            return false;
+            fallbackItineraries.add(it.copyWith(isHigherFareFallback: true));
+            continue;
           }
-          if (strictlyOverpriced && nonPremiumCloseInTime) {
-            prunedDominance++;
-            return false;
-          }
-          return true;
-        }).toList();
+          kept.add(it);
+        }
+        deduped = kept;
       }
     }
 
@@ -754,6 +802,9 @@ class JourneyRouter {
     final primaryPool = deduped
         .where((it) => !it.isHigherFareFallback && !it.isWalkRadiusFallback)
         .toList();
+    fallbackItineraries.addAll(
+      deduped.where((it) => it.isHigherFareFallback || it.isWalkRadiusFallback),
+    );
     final pareto = <JourneyItinerary>[];
     primaryPool.sort(_compareItineraries);
     for (final cand in primaryPool) {
@@ -764,10 +815,12 @@ class JourneyRouter {
     }
     pareto.sort(_compareItineraries);
     final top = pareto.take(cfg.maxResults).toList(growable: false);
+    fallbackItineraries.sort(_compareItineraries);
 
     sw.stop();
     return RoutingResult(
       itineraries: top,
+      fallbackItineraries: fallbackItineraries.take(cfg.maxResults).toList(growable: false),
       stats: RoutingStats(
         elapsedMicros: sw.elapsedMicroseconds,
         expandedStates: expandedStates,
@@ -779,6 +832,25 @@ class JourneyRouter {
         candidatesBeforePareto: deduped.length,
       ),
     );
+  }
+
+  /// Cosine of angle between step `(from -> to)` and destination vector `(from -> closest dest entrance)`.
+  /// Positive = moving toward destination, ~0 = perpendicular curve, negative = moving backwards.
+  static double _directionCosineToAnchor(
+    RoutingStop from,
+    RoutingStop to,
+    VenueAnchor dest,
+  ) {
+    final ent = dest.entrances.first;
+    final cosLat = math.cos(from.lat * math.pi / 180.0);
+    final vx = (to.lon - from.lon) * cosLat;
+    final vy = to.lat - from.lat;
+    final dx = (ent.lon - from.lon) * cosLat;
+    final dy = ent.lat - from.lat;
+    final vLen = math.sqrt(vx * vx + vy * vy);
+    final dLen = math.sqrt(dx * dx + dy * dy);
+    if (vLen < 1e-7 || dLen < 1e-7) return 1.0;
+    return (vx * dx + vy * dy) / (vLen * dLen);
   }
 
   bool _shareStopGroup(String stopA, String stopB) {

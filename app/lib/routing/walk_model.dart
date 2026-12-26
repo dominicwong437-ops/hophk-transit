@@ -109,12 +109,14 @@ class WalkModel {
     );
   }
 
+  static final RegExp _railCodeSplit = RegExp(r'[:\-]');
+
   /// Normalize an MTR/AEL stop UID or stopCode to a station code token (e.g. "MTR:ADM" -> "ADM").
   static String normalizeRailStationCode(RoutingStop stop) {
     final code = stop.stopCode.trim().toUpperCase();
     if (code.isNotEmpty) {
       // Strip optional line prefixes like "TWL-ADM" or "MTR:ADM"
-      final parts = code.split(RegExp(r'[:\-]'));
+      final parts = code.split(_railCodeSplit);
       return parts.last;
     }
     final uidParts = stop.stopUid.trim().toUpperCase().split(':');

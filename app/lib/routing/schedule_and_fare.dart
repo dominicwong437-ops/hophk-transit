@@ -200,6 +200,15 @@ class ResolvedFare {
 const Set<String> _adultFareTypes = {'oct_adult', 'single_adult'};
 
 /// Resolve adult fare for a transit leg. Strictly excludes elderly/JoyYou/child/student/PWD fares.
+///
+/// Section fare semantics (HK rule):
+/// - **One-way section fare** (`isTwoWaySection == false`, default): boarding mid-route lowers
+///   the fare (`st.fromSeq <= fromSeq`), while alighting early on cross-harbour/long routes STILL
+///   charges full fare from the boarding point (`st.toSeq >= routeMaxSeq`).
+/// - **Two-way section fare** (`isTwoWaySection == true`): explicit short-span fare allowed when
+///   `st.fromSeq <= fromSeq && st.toSeq >= toSeq` (alighting early lowers fare).
+/// - Wrapped circular segment (`fromSeq > toSeq`): uses the boarding-point stage covering
+///   `[fromSeq, routeMaxSeq]` (never drops or coerces to 0).
 /// Returns `cents: null` (`source: "unknown"`) when unavailable — NEVER 0.
 ResolvedFare resolveLegFare({
   required RoutingRoute route,
@@ -207,6 +216,7 @@ ResolvedFare resolveLegFare({
   required String toStopUid,
   required int fromSeq,
   required int toSeq,
+  int? routeMaxSeq,
   required DateTime date,
   required bool isPublicHoliday,
   required Map<String, List<RoutingFareMatrixEntry>> fareMatrixByPair,
@@ -229,33 +239,53 @@ ResolvedFare resolveLegFare({
         }
       }
     }
-    // Check sanity: ensure any leftover non-adult fare types are never used.
     assert(entries.every((e) => _adultFareTypes.contains(e.fareType) || e.cents >= 0));
   }
 
   // 2) fare_stage section fare (adult full fare only)
   if (fareStages.isNotEmpty) {
     final dayPriority = _dayTypePriority(date, isPublicHoliday);
+    final isWrapped = toSeq < fromSeq;
     RoutingFareStage? best;
     int bestRank = 999;
+    int bestFrom = -1;
     int bestSpan = 1 << 30;
     for (final st in fareStages) {
-      if (st.fromSeq > fromSeq || st.toSeq < toSeq) continue;
       if (st.fareFullCents == null || st.fareFullCents! <= 0) continue;
+
+      final bool eligible;
+      if (st.isTwoWaySection && !isWrapped) {
+        // Explicit two-way section fare: boarding mid-route OR alighting early lowers fare.
+        eligible = st.fromSeq <= fromSeq && st.toSeq >= toSeq;
+      } else {
+        // Default HK one-way section fare: boarding mid-route lowers fare (pick highest st.fromSeq <= fromSeq),
+        // but alighting early still charges full fare to terminus (st.toSeq >= routeMaxSeq).
+        eligible = st.fromSeq <= fromSeq &&
+            (routeMaxSeq == null || st.toSeq >= routeMaxSeq);
+      }
+      if (!eligible) continue;
+
       final dt = st.dayType.trim().toUpperCase();
       int rank = dayPriority.indexOf(dt);
       if (rank < 0) rank = (dt.isEmpty || dt == 'ALL') ? dayPriority.length : 100;
-      final span = (st.toSeq - st.fromSeq);
-      if (rank < bestRank || (rank == bestRank && span < bestSpan)) {
+      final span = st.toSeq - st.fromSeq;
+
+      // Prefer exact dayType -> highest applicable boarding stage (mid-route section) -> tightest span (two-way).
+      final better = rank < bestRank ||
+          (rank == bestRank && st.fromSeq > bestFrom) ||
+          (rank == bestRank && st.fromSeq == bestFrom && span < bestSpan);
+      if (better) {
         best = st;
         bestRank = rank;
+        bestFrom = st.fromSeq;
         bestSpan = span;
       }
     }
     if (best != null) {
+      final kind = best.isTwoWaySection ? 'two_way' : 'one_way';
       return ResolvedFare(
         cents: best.fareFullCents,
-        source: 'fare_stage:${best.dayType}',
+        source: 'fare_stage:$kind:${best.dayType}',
         bbiGroup: best.bbiGroup ?? route.bbiSchemeId,
       );
     }

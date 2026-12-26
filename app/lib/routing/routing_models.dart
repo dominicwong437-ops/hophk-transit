@@ -1,0 +1,602 @@
+// Pure-Dart domain models and configuration for the HopHK Transit offline journey router (T13).
+// See docs/ROUTING_RULES.md for the locked specification.
+
+const Set<String> excludedAgencies = {'DB', 'XB', 'PI', 'PTRAM'};
+
+const Set<String> tierAOperators = {
+  'KMB',
+  'LWB',
+  'CTB',
+  'NLB',
+  'GMB',
+  'MTR',
+  'AEL',
+  'LRT',
+  'MTR_BUS',
+  'TRAM',
+  'FERRY',
+  'LRTFeeder',
+  'KMB+CTB',
+  'LWB+CTB',
+};
+
+enum WalkDistanceSource { verified, estimated }
+
+enum FareStatus { known, partial, unknown }
+
+enum TimeLabel { estimated }
+
+enum RouteClass { regular, crossHarbour, airport, border }
+
+/// An explicit MTR/AEL interchange penalty entry (in seconds).
+class InterchangePenalty {
+  const InterchangePenalty({
+    required this.stationA,
+    required this.stationB,
+    required this.penaltySec,
+  });
+
+  /// Normalized uppercase station code or name token (e.g. "HK", "CEN", "MEF").
+  final String stationA;
+  final String stationB;
+  final int penaltySec;
+}
+
+const List<InterchangePenalty> defaultMtrInterchangeTable = [
+  InterchangePenalty(stationA: 'HOK', stationB: 'CEN', penaltySec: 360),
+  InterchangePenalty(stationA: 'TST', stationB: 'ETS', penaltySec: 360),
+  InterchangePenalty(stationA: 'MEF', stationB: 'MEF', penaltySec: 300),
+  InterchangePenalty(stationA: 'DIH', stationB: 'DIH', penaltySec: 240),
+  InterchangePenalty(stationA: 'ADM', stationB: 'ADM', penaltySec: 240),
+];
+
+/// Configurable routing parameters matching docs/ROUTING_RULES.md.
+class RoutingConfig {
+  const RoutingConfig({
+    this.maxLegs = 4,
+    this.maxResults = 5,
+    this.urbanDetourFactor = 1.30,
+    this.flatDetourFactor = 1.15,
+    this.walkSpeedMps = 1.2,
+    this.slopeFactor = 1.0,
+    this.badWeather = false,
+    this.badWeatherWalkFactor = 1.35,
+    this.maxAccessWalkMeters = 1000.0,
+    this.maxEgressWalkMeters = 1000.0,
+    this.maxTransferWalkMeters = 500.0,
+    this.sameGroupMinTransferSec = 60,
+    this.defaultMtrInterchangeSec = 180,
+    this.interchangeTable = defaultMtrInterchangeTable,
+    this.maxWaitSec = 900,
+    this.defaultWaitSec = 600,
+    this.maxBacktrackMeters = 1200.0,
+    this.maxBacktrackRatio = 1.35,
+    this.requireScheduleWhenMissing = false,
+    this.enforceDominance = true,
+    this.dominantTimeRatio = 1.25,
+    this.urbanDefault = true,
+    this.inVehicleSpeedMpsByMode = defaultInVehicleSpeedMps,
+    this.dwellSecPerStop = 20,
+    this.boardingPenaltySec = 15,
+  });
+
+  final int maxLegs;
+  final int maxResults;
+  final double urbanDetourFactor;
+  final double flatDetourFactor;
+  final double walkSpeedMps;
+
+  /// Hook for uphill/gradient walk penalty (1.0 until DEM/elevation data lands).
+  final double slopeFactor;
+  final bool badWeather;
+  final double badWeatherWalkFactor;
+
+  final double maxAccessWalkMeters;
+  final double maxEgressWalkMeters;
+  final double maxTransferWalkMeters;
+
+  final int sameGroupMinTransferSec;
+  final int defaultMtrInterchangeSec;
+  final List<InterchangePenalty> interchangeTable;
+
+  final int maxWaitSec;
+  final int defaultWaitSec;
+
+  final double maxBacktrackMeters;
+  final double maxBacktrackRatio;
+
+  /// If true, routes lacking service_calendar rows are treated as inactive.
+  final bool requireScheduleWhenMissing;
+
+  /// Reject/prune overpriced premium routes for short/same-side trips when a cheaper
+  /// non-premium alternative exists within [dominantTimeRatio].
+  final bool enforceDominance;
+  final double dominantTimeRatio;
+
+  final bool urbanDefault;
+  final Map<String, double> inVehicleSpeedMpsByMode;
+  final int dwellSecPerStop;
+  final int boardingPenaltySec;
+
+  static const Map<String, double> defaultInVehicleSpeedMps = {
+    'mtr': 11.5,
+    'rail': 11.5,
+    'ael': 18.0,
+    'lrt': 6.5,
+    'tram': 3.5,
+    'ferry': 5.8,
+    'bus': 5.8,
+    'gmb': 6.2,
+    'minibus': 6.2,
+  };
+}
+
+/// Multi-entrance point for malls, MTR stations, universities, and piers.
+class EntrancePoint {
+  const EntrancePoint({
+    required this.id,
+    required this.lat,
+    required this.lon,
+    this.labelEn,
+    this.labelZh,
+    this.slopeFactor,
+  });
+
+  final String id;
+  final double lat;
+  final double lon;
+  final String? labelEn;
+  final String? labelZh;
+  final double? slopeFactor;
+}
+
+/// Origin or destination abstraction supporting multiple entrances with explicit centroid fallback.
+class VenueAnchor {
+  const VenueAnchor({
+    required this.id,
+    required this.nameEn,
+    this.nameZh,
+    required this.entrances,
+    this.isCentroidFallback = false,
+  });
+
+  factory VenueAnchor.centroid({
+    required String id,
+    required String nameEn,
+    String? nameZh,
+    required double lat,
+    required double lon,
+  }) {
+    return VenueAnchor(
+      id: id,
+      nameEn: nameEn,
+      nameZh: nameZh,
+      entrances: [
+        EntrancePoint(id: '$id:centroid', lat: lat, lon: lon, labelEn: nameEn, labelZh: nameZh),
+      ],
+      isCentroidFallback: true,
+    );
+  }
+
+  final String id;
+  final String nameEn;
+  final String? nameZh;
+  final List<EntrancePoint> entrances;
+
+  /// True when no entrance coordinates exist and a single centroid is used as fallback.
+  final bool isCentroidFallback;
+}
+
+class RoutingStop {
+  const RoutingStop({
+    required this.stopUid,
+    required this.operatorCode,
+    required this.mode,
+    required this.stopCode,
+    required this.nameZh,
+    required this.nameEn,
+    required this.lat,
+    required this.lon,
+    this.active = true,
+    this.coordSource,
+  });
+
+  final String stopUid;
+  final String operatorCode;
+  final String mode;
+  final String stopCode;
+  final String nameZh;
+  final String nameEn;
+  final double lat;
+  final double lon;
+  final bool active;
+  final String? coordSource;
+}
+
+class RoutingRoute {
+  const RoutingRoute({
+    required this.routeUid,
+    required this.operatorCode,
+    required this.mode,
+    required this.routeCode,
+    required this.bound,
+    required this.svcType,
+    this.isJointOp = false,
+    this.origZh = '',
+    this.origEn = '',
+    this.destZh = '',
+    this.destEn = '',
+    this.active = true,
+    this.bbiSchemeId,
+    this.routeClassOverride,
+    this.avgSpeedMpsOverride,
+  });
+
+  final String routeUid;
+  final String operatorCode;
+  final String mode;
+  final String routeCode;
+  final String bound;
+  final String svcType;
+  final bool isJointOp;
+  final String origZh;
+  final String origEn;
+  final String destZh;
+  final String destEn;
+  final bool active;
+  final String? bbiSchemeId;
+  final RouteClass? routeClassOverride;
+  final double? avgSpeedMpsOverride;
+}
+
+class RoutingRouteStop {
+  const RoutingRouteStop({
+    required this.routeUid,
+    required this.seq,
+    required this.stopUid,
+    this.hasEta = false,
+  });
+
+  final String routeUid;
+  final int seq;
+  final String stopUid;
+  final bool hasEta;
+}
+
+class RoutingFareStage {
+  const RoutingFareStage({
+    required this.routeUid,
+    required this.fromSeq,
+    required this.toSeq,
+    required this.dayType,
+    this.fareFullCents,
+    this.fareHalfCents,
+    this.concessionEligible,
+    this.bbiGroup,
+  });
+
+  final String routeUid;
+  final int fromSeq;
+  final int toSeq;
+  final String dayType;
+  final int? fareFullCents;
+  final int? fareHalfCents;
+  final bool? concessionEligible;
+  final String? bbiGroup;
+}
+
+class RoutingFareMatrixEntry {
+  const RoutingFareMatrixEntry({
+    required this.fromStopUid,
+    required this.toStopUid,
+    required this.fareType,
+    required this.cents,
+    this.operatorCode,
+    this.routeUid,
+  });
+
+  final String fromStopUid;
+  final String toStopUid;
+  final String fareType;
+  final int cents;
+  final String? operatorCode;
+  final String? routeUid;
+}
+
+class RoutingServiceCalendar {
+  const RoutingServiceCalendar({
+    required this.routeUid,
+    required this.serviceId,
+    required this.mon,
+    required this.tue,
+    required this.wed,
+    required this.thu,
+    required this.fri,
+    required this.sat,
+    required this.sun,
+    required this.ph,
+    required this.startDate,
+    required this.endDate,
+    this.specialTag,
+  });
+
+  final String routeUid;
+  final String serviceId;
+  final bool mon;
+  final bool tue;
+  final bool wed;
+  final bool thu;
+  final bool fri;
+  final bool sat;
+  final bool sun;
+  final bool ph;
+  final String startDate; // YYYYMMDD or YYYY-MM-DD
+  final String endDate;
+  final String? specialTag;
+}
+
+class RoutingCalendarDate {
+  const RoutingCalendarDate({
+    required this.serviceId,
+    required this.date,
+    required this.exceptionType,
+  });
+
+  final String serviceId;
+  final String date; // YYYYMMDD or YYYY-MM-DD
+  final int exceptionType; // 1 = added, 2 = removed
+}
+
+class RoutingFrequency {
+  const RoutingFrequency({
+    required this.routeUid,
+    required this.serviceId,
+    required this.startTime,
+    required this.endTime,
+    required this.headwaySec,
+  });
+
+  final String routeUid;
+  final String serviceId;
+  final String startTime;
+  final String endTime;
+  final int headwaySec;
+}
+
+class RoutingFirstLast {
+  const RoutingFirstLast({
+    required this.routeUid,
+    required this.dayType,
+    required this.firstTime,
+    required this.lastTime,
+  });
+
+  final String routeUid;
+  final String dayType;
+  final String firstTime;
+  final String lastTime;
+}
+
+class RoutingStopGroupMember {
+  const RoutingStopGroupMember({
+    required this.groupId,
+    required this.stopUid,
+  });
+
+  final String groupId;
+  final String stopUid;
+}
+
+/// Optional explicit BBI discount rule (applied ONLY when explicit data matches).
+class ExplicitBbiDiscount {
+  const ExplicitBbiDiscount({
+    required this.fromSchemeId,
+    required this.toSchemeId,
+    required this.discountCents,
+  });
+
+  final String fromSchemeId;
+  final String toSchemeId;
+  final int discountCents;
+}
+
+class WalkEstimate {
+  const WalkEstimate({
+    required this.fromId,
+    required this.toId,
+    required this.straightMeters,
+    required this.effectiveMeters,
+    required this.durationSec,
+    required this.distanceSource,
+    required this.isUrban,
+    required this.badWeatherApplied,
+    required this.slopeFactor,
+  });
+
+  final String fromId;
+  final String toId;
+  final double straightMeters;
+  final double effectiveMeters;
+  final int durationSec;
+  final WalkDistanceSource distanceSource;
+  final bool isUrban;
+  final bool badWeatherApplied;
+  final double slopeFactor;
+}
+
+sealed class JourneyLeg {
+  const JourneyLeg();
+  int get durationSec;
+}
+
+class WalkLeg extends JourneyLeg {
+  const WalkLeg({
+    required this.fromId,
+    required this.toId,
+    required this.fromLabel,
+    required this.toLabel,
+    required this.distanceMeters,
+    required this.durationSec,
+    required this.distanceSource,
+    this.isTransfer = false,
+    this.isMtrInterchange = false,
+    this.isSameStopGroup = false,
+    this.isCentroidFallback = false,
+    this.badWeatherApplied = false,
+    this.slopeFactor = 1.0,
+  });
+
+  final String fromId;
+  final String toId;
+  final String fromLabel;
+  final String toLabel;
+  final double distanceMeters;
+  @override
+  final int durationSec;
+  final WalkDistanceSource distanceSource;
+  final bool isTransfer;
+  final bool isMtrInterchange;
+  final bool isSameStopGroup;
+  final bool isCentroidFallback;
+  final bool badWeatherApplied;
+  final double slopeFactor;
+}
+
+class TransitLeg extends JourneyLeg {
+  const TransitLeg({
+    required this.routeUid,
+    required this.operatorCode,
+    required this.mode,
+    required this.routeCode,
+    required this.bound,
+    required this.routeClass,
+    required this.fromStopUid,
+    required this.fromStopName,
+    required this.fromSeq,
+    required this.toStopUid,
+    required this.toStopName,
+    required this.toSeq,
+    required this.waitSec,
+    required this.inVehicleSec,
+    required this.fareCents,
+    required this.fareKnown,
+    this.fareSource = 'unknown',
+    this.bbiAppliedCents = 0,
+    this.headwayEstimated = true,
+    this.timeLabel = TimeLabel.estimated,
+  });
+
+  final String routeUid;
+  final String operatorCode;
+  final String mode;
+  final String routeCode;
+  final String bound;
+  final RouteClass routeClass;
+  final String fromStopUid;
+  final String fromStopName;
+  final int fromSeq;
+  final String toStopUid;
+  final String toStopName;
+  final int toSeq;
+  final int waitSec;
+  final int inVehicleSec;
+
+  /// Adult fare in HK cents; null when unknown (NEVER 0).
+  final int? fareCents;
+  final bool fareKnown;
+  final String fareSource;
+  final int bbiAppliedCents;
+  final bool headwayEstimated;
+  final TimeLabel timeLabel;
+
+  @override
+  int get durationSec => waitSec + inVehicleSec;
+}
+
+class JourneyItinerary {
+  const JourneyItinerary({
+    required this.legs,
+    required this.totalTimeSec,
+    required this.totalWalkMeters,
+    required this.totalWalkSec,
+    required this.transfers,
+    required this.fareStatus,
+    this.totalFareCents,
+    this.knownFareSubtotalCents = 0,
+    this.hasPremiumRoute = false,
+    this.timeLabel = TimeLabel.estimated,
+    required this.signature,
+  });
+
+  final List<JourneyLeg> legs;
+  final int totalTimeSec;
+  final double totalWalkMeters;
+  final int totalWalkSec;
+  final int transfers;
+
+  /// Non-null only when ALL transit legs have known adult fares (NEVER 0 for unknown).
+  final int? totalFareCents;
+  final int knownFareSubtotalCents;
+  final FareStatus fareStatus;
+  final bool hasPremiumRoute;
+  final TimeLabel timeLabel;
+  final String signature;
+
+  List<TransitLeg> get transitLegs => legs.whereType<TransitLeg>().toList(growable: false);
+  List<WalkLeg> get walkLegs => legs.whereType<WalkLeg>().toList(growable: false);
+
+  String get formattedFareLabel {
+    if (fareStatus == FareStatus.unknown || totalFareCents == null) {
+      return 'unknown';
+    }
+    return 'HK\$${(totalFareCents! / 100).toStringAsFixed(1)}';
+  }
+}
+
+class RoutingQuery {
+  const RoutingQuery({
+    required this.origin,
+    required this.destination,
+    required this.departureTime,
+    this.isPublicHoliday = false,
+    this.config,
+  });
+
+  final VenueAnchor origin;
+  final VenueAnchor destination;
+  final DateTime departureTime;
+  final bool isPublicHoliday;
+  final RoutingConfig? config;
+}
+
+class RoutingStats {
+  const RoutingStats({
+    required this.elapsedMicros,
+    required this.expandedStates,
+    required this.prunedSchedule,
+    required this.prunedBacktrack,
+    required this.prunedDominance,
+    required this.walkCacheHits,
+    required this.walkCacheMisses,
+    required this.candidatesBeforePareto,
+  });
+
+  final int elapsedMicros;
+  final int expandedStates;
+  final int prunedSchedule;
+  final int prunedBacktrack;
+  final int prunedDominance;
+  final int walkCacheHits;
+  final int walkCacheMisses;
+  final int candidatesBeforePareto;
+}
+
+class RoutingResult {
+  const RoutingResult({
+    required this.itineraries,
+    required this.stats,
+  });
+
+  final List<JourneyItinerary> itineraries;
+  final RoutingStats stats;
+}

@@ -1,0 +1,293 @@
+// Schedule (calendar, holiday, calendar_date, first_last, headway/2) and
+// fare rules (adult-only, section fares, unknown != 0, explicit BBI, route class).
+
+import 'dart:math' as math;
+
+import 'routing_models.dart';
+
+/// Parse HH:MM:SS or HH:MM into seconds since service-day midnight (supports >= 24:00:00).
+int? parseServiceSeconds(String? raw) {
+  if (raw == null) return null;
+  final s = raw.trim();
+  if (s.isEmpty) return null;
+  final parts = s.split(':');
+  if (parts.length < 2 || parts.length > 3) return null;
+  final h = int.tryParse(parts[0]);
+  final m = int.tryParse(parts[1]);
+  final sec = parts.length == 3 ? int.tryParse(parts[2]) : 0;
+  if (h == null || m == null || sec == null || h < 0 || m < 0 || m >= 60 || sec < 0 || sec >= 60) {
+    return null;
+  }
+  return h * 3600 + m * 60 + sec;
+}
+
+String formatYyyymmdd(DateTime dt) {
+  final y = dt.year.toString().padLeft(4, '0');
+  final m = dt.month.toString().padLeft(2, '0');
+  final d = dt.day.toString().padLeft(2, '0');
+  return '$y$m$d';
+}
+
+String _normalizeDateToken(String raw) => raw.replaceAll('-', '').trim();
+
+/// Return active service_ids for a route on the given date/holiday flag.
+/// If the route has NO `service_calendar` rows, returns null so caller can apply
+/// `config.requireScheduleWhenMissing`.
+Set<String>? activeServiceIds({
+  required List<RoutingServiceCalendar> calendars,
+  required Map<String, List<RoutingCalendarDate>> exceptionsByServiceDate,
+  required DateTime date,
+  required bool isPublicHoliday,
+}) {
+  if (calendars.isEmpty) return null;
+  final ymd = formatYyyymmdd(date);
+  final active = <String>{};
+  for (final cal in calendars) {
+    final start = _normalizeDateToken(cal.startDate);
+    final end = _normalizeDateToken(cal.endDate);
+    bool inRange = true;
+    if (start.isNotEmpty && ymd.compareTo(start) < 0) inRange = false;
+    if (end.isNotEmpty && ymd.compareTo(end) > 0) inRange = false;
+
+    bool runs = inRange && _runsOnDay(cal, date.weekday, isPublicHoliday);
+
+    final exList = exceptionsByServiceDate['${cal.serviceId}|$ymd'];
+    if (exList != null) {
+      for (final ex in exList) {
+        if (ex.exceptionType == 1) {
+          runs = true;
+        } else if (ex.exceptionType == 2) {
+          runs = false;
+        }
+      }
+    }
+    if (runs) {
+      active.add(cal.serviceId);
+    }
+  }
+  return active;
+}
+
+bool _runsOnDay(RoutingServiceCalendar cal, int weekday, bool isPublicHoliday) {
+  if (isPublicHoliday) return cal.ph;
+  return switch (weekday) {
+    DateTime.monday => cal.mon,
+    DateTime.tuesday => cal.tue,
+    DateTime.wednesday => cal.wed,
+    DateTime.thursday => cal.thu,
+    DateTime.friday => cal.fri,
+    DateTime.saturday => cal.sat,
+    DateTime.sunday => cal.sun,
+    _ => false,
+  };
+}
+
+/// Hard `first_last` gate. Returns true when no `first_last` rows exist for the route,
+/// or when [timeSec] lies inside an applicable `[first_time, last_time]` window
+/// (including overnight post-midnight wrap when `last_time >= 24:00:00`).
+bool isWithinFirstLast({
+  required List<RoutingFirstLast> rows,
+  required int timeSec,
+  required DateTime date,
+  required bool isPublicHoliday,
+}) {
+  if (rows.isEmpty) return true;
+  final preferredTags = _dayTypePriority(date, isPublicHoliday);
+  List<RoutingFirstLast> matching = [];
+  for (final tag in preferredTags) {
+    matching = rows.where((r) => r.dayType.trim().toUpperCase() == tag).toList(growable: false);
+    if (matching.isNotEmpty) break;
+  }
+  if (matching.isEmpty) {
+    matching = rows;
+  }
+  for (final r in matching) {
+    final first = parseServiceSeconds(r.firstTime);
+    final last = parseServiceSeconds(r.lastTime);
+    if (first == null || last == null) continue;
+    if (timeSec >= first && timeSec <= last) return true;
+    // Post-midnight service (e.g. 00:30 checked against 05:30–25:00)
+    if (last >= 86400 && (timeSec + 86400) >= first && (timeSec + 86400) <= last) {
+      return true;
+    }
+  }
+  return false;
+}
+
+List<String> _dayTypePriority(DateTime date, bool isPublicHoliday) {
+  if (isPublicHoliday || date.weekday == DateTime.sunday) {
+    return const ['PH', 'SUN_PH', 'SUNDAY', 'HOL', 'ALL'];
+  }
+  if (date.weekday == DateTime.saturday) {
+    return const ['SAT', 'SATURDAY', 'WK_SAT', 'ALL'];
+  }
+  return const ['WK', 'WEEKDAY', 'MON_FRI', 'ALL'];
+}
+
+/// Expected wait time in seconds: `min(headway_sec / 2, maxWaitSec)`.
+/// Returns `(waitSec, isFromFrequency)`.
+(int, bool) estimateWaitSeconds({
+  required List<RoutingFrequency> frequencies,
+  required Set<String>? activeServices,
+  required int timeSec,
+  required RoutingConfig config,
+}) {
+  int? bestHeadway;
+  for (final f in frequencies) {
+    if (activeServices != null && !activeServices.contains(f.serviceId)) {
+      continue;
+    }
+    if (f.headwaySec <= 0) continue;
+    final start = parseServiceSeconds(f.startTime);
+    final end = parseServiceSeconds(f.endTime);
+    if (start == null || end == null) continue;
+    final inWindow = (timeSec >= start && timeSec <= end) ||
+        (end >= 86400 && (timeSec + 86400) >= start && (timeSec + 86400) <= end);
+    if (inWindow) {
+      if (bestHeadway == null || f.headwaySec < bestHeadway) {
+        bestHeadway = f.headwaySec;
+      }
+    }
+  }
+  if (bestHeadway == null) {
+    return (math.min(config.defaultWaitSec, config.maxWaitSec), false);
+  }
+  final avgWait = (bestHeadway / 2.0).round();
+  return (math.min(avgWait, config.maxWaitSec), true);
+}
+
+class ResolvedFare {
+  const ResolvedFare({
+    required this.cents,
+    required this.source,
+    this.bbiGroup,
+  });
+
+  /// Adult fare in HK cents; null when unknown (NEVER 0).
+  final int? cents;
+  final String source;
+  final String? bbiGroup;
+
+  bool get known => cents != null;
+}
+
+const Set<String> _adultFareTypes = {'oct_adult', 'single_adult'};
+
+/// Resolve adult fare for a transit leg. Strictly excludes elderly/JoyYou/child/student/PWD fares.
+/// Returns `cents: null` (`source: "unknown"`) when unavailable — NEVER 0.
+ResolvedFare resolveLegFare({
+  required RoutingRoute route,
+  required String fromStopUid,
+  required String toStopUid,
+  required int fromSeq,
+  required int toSeq,
+  required DateTime date,
+  required bool isPublicHoliday,
+  required Map<String, List<RoutingFareMatrixEntry>> fareMatrixByPair,
+  required List<RoutingFareStage> fareStages,
+}) {
+  // 1) fare_matrix exact (from_stop_uid, to_stop_uid)
+  final entries = fareMatrixByPair['$fromStopUid|$toStopUid'];
+  if (entries != null && entries.isNotEmpty) {
+    // Prefer oct_adult, then single_adult. Never pick elderly/child/student/joyyou/pwd.
+    for (final preferred in const ['oct_adult', 'single_adult']) {
+      for (final e in entries) {
+        if (e.fareType == preferred &&
+            (e.routeUid == null || e.routeUid!.isEmpty || e.routeUid == route.routeUid) &&
+            e.cents > 0) {
+          return ResolvedFare(
+            cents: e.cents,
+            source: 'fare_matrix:$preferred',
+            bbiGroup: route.bbiSchemeId,
+          );
+        }
+      }
+    }
+    // Check sanity: ensure any leftover non-adult fare types are never used.
+    assert(entries.every((e) => _adultFareTypes.contains(e.fareType) || e.cents >= 0));
+  }
+
+  // 2) fare_stage section fare (adult full fare only)
+  if (fareStages.isNotEmpty) {
+    final dayPriority = _dayTypePriority(date, isPublicHoliday);
+    RoutingFareStage? best;
+    int bestRank = 999;
+    int bestSpan = 1 << 30;
+    for (final st in fareStages) {
+      if (st.fromSeq > fromSeq || st.toSeq < toSeq) continue;
+      if (st.fareFullCents == null || st.fareFullCents! <= 0) continue;
+      final dt = st.dayType.trim().toUpperCase();
+      int rank = dayPriority.indexOf(dt);
+      if (rank < 0) rank = (dt.isEmpty || dt == 'ALL') ? dayPriority.length : 100;
+      final span = (st.toSeq - st.fromSeq);
+      if (rank < bestRank || (rank == bestRank && span < bestSpan)) {
+        best = st;
+        bestRank = rank;
+        bestSpan = span;
+      }
+    }
+    if (best != null) {
+      return ResolvedFare(
+        cents: best.fareFullCents,
+        source: 'fare_stage:${best.dayType}',
+        bbiGroup: best.bbiGroup ?? route.bbiSchemeId,
+      );
+    }
+  }
+
+  // 3) Unknown — NEVER coerce to 0.
+  return ResolvedFare(cents: null, source: 'unknown', bbiGroup: route.bbiSchemeId);
+}
+
+/// Classify a route for same-side/short-trip premium dominance checks.
+RouteClass classifyRoute(RoutingRoute route) {
+  if (route.routeClassOverride != null) return route.routeClassOverride!;
+  final op = route.operatorCode.toUpperCase();
+  final code = route.routeCode.trim().toUpperCase();
+  final svc = route.svcType.trim().toUpperCase();
+
+  // Airport Express & airport bus services.
+  if (op == 'AEL') return RouteClass.airport;
+  if ((op == 'LWB' || op == 'CTB' || op == 'LWB+CTB') &&
+      RegExp(r'^(A|NA|E)\d').hasMatch(code)) {
+    return RouteClass.airport;
+  }
+
+  // Border / Lok Ma Chau routes.
+  if (svc == 'LMC' || RegExp(r'^B\d').hasMatch(code)) {
+    return RouteClass.border;
+  }
+
+  // Cross-harbour buses (joint-op or standard HK 1xx/3xx/6xx/9xx/N1xx/N6xx/N9xx series).
+  final isBus = op == 'KMB' ||
+      op == 'LWB' ||
+      op == 'CTB' ||
+      op == 'KMB+CTB' ||
+      op == 'LWB+CTB';
+  if (isBus &&
+      (route.isJointOp ||
+          RegExp(r'^(N)?(1|3|6|9)\d{2}[A-Z]?$').hasMatch(code))) {
+    return RouteClass.crossHarbour;
+  }
+  return RouteClass.regular;
+}
+
+/// Rough Victoria Harbour latitude divider to tell whether two HK points are same-side
+/// (both HK Island south vs both Kowloon/NT north). Used ONLY for cross-harbour dominance checks.
+bool isLikelyHkIsland(double lat, double lon) {
+  // HK Island corridor sits roughly south of 22.295 (west) -> 22.268 (east), lon 114.11..114.26.
+  if (lon < 114.10 || lon > 114.27) return false;
+  if (lat > 22.294) return false;
+  if (lon > 114.19 && lat > 22.288) return false;
+  return true;
+}
+
+bool isLikelyKowloonOrNt(double lat, double lon) {
+  return lat >= 22.298 || (lon < 114.10 && lat >= 22.29);
+}
+
+bool areSameSideOfHarbour(double lat1, double lon1, double lat2, double lon2) {
+  if (isLikelyHkIsland(lat1, lon1) && isLikelyHkIsland(lat2, lon2)) return true;
+  if (isLikelyKowloonOrNt(lat1, lon1) && isLikelyKowloonOrNt(lat2, lon2)) return true;
+  return false;
+}

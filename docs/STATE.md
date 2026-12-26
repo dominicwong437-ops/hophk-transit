@@ -1,6 +1,6 @@
 # HopHK Transit — Project State
 
-- **last_seq:** 26 (room `66YxwAI1DENA`; prior room `8KuLXDDOrzyh` closed at seq 40)
+- **last_seq:** 38 (room `66YxwAI1DENA`; prior room `8KuLXDDOrzyh` closed at seq 40)
 - **updated_at:** 2026-12-26
 
 ## Locked Decisions
@@ -16,7 +16,8 @@
   - **Live parsing & expected exclusions (T10b-fix8):** Live TD GTFS `trips.txt` omits `direction_id`; `td_gtfs.py`/`tram_ferry.py` deterministically infer `O`/`I` from `<route_id>-<1|2>-...` (ambiguous still quarantines) and `td_gtfs.py` keeps per-route `svc_type` + canonical first-trip `route_stop` dedupe. `mtr.py` maps `LMC-UT`/`LMC-DT` (`svc_type=LMC`) and `TKS-UT`/`TKS-DT` (`svc_type=LHP`), skips blank CSV trailing rows, and tags Racecourse station ID `70` fare pairs `excluded_racecourse_station:70` (non-70 stays `unknown_station`). `fetch_live.py` normalizes live NLB `bound`/`svc_type`/`seq` (keeping `nlb.py` strict). `kmb_lwb.py`/`ctb.py` tag stops cascading from `gtfs_lookup_miss` API-only routes as `orphan_route_from_gtfs_miss` (`orphan_route`/`orphan_stop`/`gap_seq` stay unexpected). Live `--prod` floors updated to ~80% of live-verified counts.
   - **Canonical `route_uid` notes:** `GMB svc_type := route_id` (`= GTFS route_id`), so `route_uid = "GMB:{route_code}:{bound}:{route_id}"` with `route.route_code = "{region}-{route_code}"` in `gmb.py`. `TRAM/FERRY route_code := route_short_name or route_id` in both `td_gtfs.py` and `tram_ferry.py`.
 - **Exclusions:** `DB`, `XB`, `PI`, `PTRAM` (excluded GTFS agencies), MTR Racecourse station ID `70` (`excluded_racecourse_station:70`), KMB/CTB API-only special/event routes (`gtfs_lookup_miss` + cascading `orphan_route_from_gtfs_miss`), KMB upstream defect `76A:O:1` deleted stop `A5CCD492A487E458` + resulting `gap_seq` (expiring allowlist, `recheck_after: 2027-01-26`, GTFS static fallback preserved; all other `orphan_stop`/`gap_seq` stay unexpected), `Fortune` ferry ETA, `HKKF` ETA (Tier B deferred), `TRAM` ETA (no open API).
-- **Phases & Gates:** P1a = T0–T12 (direct ETA + basic search UI; place search & traffic/MTR disruption feeds deferred to P2). Pause after each major phase for fresh handoff + Doll sign-off. Pre-build/pre-deploy gate required before T9/T10/T11/deploys (design check, Muse review PASS, CI green, artifact smoke test, delta sanity, rollback path).
+- **Routing rules (P1b / T13):** Locked in `docs/ROUTING_RULES.md` (Tier-A only, `maxLegs=4`, Haversine × `1.30` urban / `1.15` flat, `1.2 m/s`, slope/bad-weather hooks, direction-aware walk cache, access/egress `1000m`, transfer `500m`, real pole `stop_group` min `60s`, explicit MTR interchange pair table `240–360s` else `180s`, `VenueAnchor` multi-entrance abstraction, calendar/holiday/`first_last` + `headway/2` cap `900s`, no-backtracking prune, adult-only fares w/ `unknown` never `0`, explicit-only BBI, same-side/short-trip premium dominance, unknown-fare-safe Pareto top 5).
+- **Phases & Gates:** P1a = T0–T12 **CLOSED & SIGNED OFF** (`seq 31`; live release `data-20261226T131102Z`: 3,516 routes, 25,048 stops, 65,721 route_stops, 122,841 fare_matrix, 75,459 frequency, 3,012 first_last). P1b = Option A split (`T13` rules + pure-Dart router core + 19 golden queries -> `T14` UI integration + live ETA top-K + perf). Scheduled publish deferred unless Doll requests. Pre-build/pre-deploy gate required before deploys.
 
 ## Task Ladder
 
@@ -33,6 +34,8 @@
 | T8 | Tram/Ferry ETL (`tram_ferry.py`, static-only via TD GTFS) | PASS (`638c3f9`) |
 | T9 | SQLite packaging + quality gates (DDL v2, offline dry-run manifest, quarantine classification) | PASS (`148ebf4`) |
 | T10a | Offline sign/verify, delta gate, rollback, live fetcher, dry-run publish workflow | PASS (`e2e8932`) |
-| T10b | Live key pinning (`k1`+`k2`), `--prod` build mode, live adapters & publish workflow wiring (fix8: live parsers & floors; fix9: expiring allowlist for single upstream KMB `76A:O:1` stop `A5CCD492A487E458` + `gap_seq`, `recheck_after: 2027-01-26`, GTFS fallback preserved) | IN REVIEW (fix9; pending Muse+Gemini dual PASS -> Doll retriggers live `workflow_dispatch`) |
+| T10b | Live key pinning (`k1`+`k2`), `--prod` build mode, live adapters & publish workflow wiring (fix8 + fix9; live release `data-20261226T131102Z` verified) | PASS (`085727e`) |
 | T11 | Flutter seed (`assets/seed/hophk_seed.db` fixture-built + live Pages URL config) + fail-closed Ed25519 atomic updater & LKG rollback | PASS (`6013ca1`) |
 | T12 | Flutter direct Tier-A ETA adapters (7 live ops + static-only TRAM/FERRY/LRTFeeder) + FTS5/alias route search, detail & stop ETA UI (P1a exit) | PASS (`6013ca1`) |
+| T13 | P1b routing rules (`docs/ROUTING_RULES.md`), pure-Dart offline router core (`app/lib/routing/`), 19-query golden HK tests + perf budget report | IN REVIEW (pending Muse+Gemini dual PASS) |
+| T14 | P1b journey planner UI integration, live ETA top-K enrichment, perf pass | PENDING |

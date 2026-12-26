@@ -1,0 +1,790 @@
+// Pure-Dart deterministic multi-criteria offline journey router (T13).
+// Implements docs/ROUTING_RULES.md:
+// - Max 4 transit legs (3 transfers)
+// - Multi-entrance VenueAnchor access/egress (<=1000m) + transfer walks (<=500m)
+// - Real pole-to-pole stop_group transfers (never 0, min 60s)
+// - Explicit MTR interchange pair table (240-360s, else 180s)
+// - Service calendar + holiday + calendar_date + first_last hard gate + headway/2 (cap 15m)
+// - No-backtracking pruning + loop prevention
+// - Adult-only fares (unknown != 0), explicit-only BBI, same-side/short-trip dominance
+// - Non-dominated Pareto frontier capped at top 5 with deterministic tie-breakers
+
+import 'dart:math' as math;
+
+import 'routing_graph.dart';
+import 'routing_models.dart';
+import 'schedule_and_fare.dart';
+import 'walk_model.dart';
+
+class _SearchState {
+  _SearchState({
+    required this.currentStopUid,
+    required this.elapsedSec,
+    required this.totalWalkMeters,
+    required this.totalWalkSec,
+    required this.knownFareCents,
+    required this.hasUnknownFare,
+    required this.legs,
+    required this.usedRoutes,
+    required this.visitedStops,
+    required this.lastRouteScheme,
+    required this.transitLegCount,
+    required this.hasPremiumRoute,
+    required this.minRemainingMeters,
+  });
+
+  final String currentStopUid;
+  final int elapsedSec;
+  final double totalWalkMeters;
+  final int totalWalkSec;
+  final int knownFareCents;
+  final bool hasUnknownFare;
+  final List<JourneyLeg> legs;
+  final Set<String> usedRoutes;
+  final Set<String> visitedStops;
+  final String? lastRouteScheme;
+  final int transitLegCount;
+  final bool hasPremiumRoute;
+  final double minRemainingMeters;
+}
+
+class JourneyRouter {
+  JourneyRouter(this.graph, {this.defaultConfig = const RoutingConfig()});
+
+  final RoutingGraph graph;
+  final RoutingConfig defaultConfig;
+
+  static const int _maxStatesPerStopPerRound = 4;
+  static const int _maxTotalExpandedPerRound = 2500;
+
+  RoutingResult plan(RoutingQuery query) {
+    final sw = Stopwatch()..start();
+    final cfg = query.config ?? defaultConfig;
+    final walk = WalkModel(cfg);
+    final baseTimeSec = query.departureTime.hour * 3600 +
+        query.departureTime.minute * 60 +
+        query.departureTime.second;
+
+    int expandedStates = 0;
+    int prunedSchedule = 0;
+    int prunedBacktrack = 0;
+    int prunedDominance = 0;
+
+    // Precompute best destination entrance reference for fast distance-to-dest pruning.
+    double bestDistToDest(double lat, double lon) {
+      var best = double.infinity;
+      for (final ent in query.destination.entrances) {
+        final d = haversineMeters(lat, lon, ent.lat, ent.lon);
+        if (d < best) best = d;
+      }
+      return best;
+    }
+
+    // Check whether query endpoints are likely on the same side of Victoria Harbour.
+    final origRef = query.origin.entrances.first;
+    final destRef = query.destination.entrances.first;
+    final sameSide = areSameSideOfHarbour(origRef.lat, origRef.lon, destRef.lat, destRef.lon);
+
+    // Precompute active service_ids + first_last eligibility lazily per route.
+    final activeServicesCache = <String, Set<String>?>{};
+    Set<String>? getActiveServices(String routeUid) {
+      if (activeServicesCache.containsKey(routeUid)) {
+        return activeServicesCache[routeUid];
+      }
+      final cals = graph.calendarsByRoute[routeUid] ?? const [];
+      final active = activeServiceIds(
+        calendars: cals,
+        exceptionsByServiceDate: graph.calendarDatesByServiceDate,
+        date: query.departureTime,
+        isPublicHoliday: query.isPublicHoliday,
+      );
+      activeServicesCache[routeUid] = active;
+      return active;
+    }
+
+    // 1. Build initial states from all origin VenueAnchor entrances (<= maxAccessWalkMeters).
+    // If multiple entrances reach the same stop_uid, keep the shortest real walk!
+    final accessByStop = <String, (EntrancePoint, WalkEstimate, RoutingStop)>{};
+    for (final ent in query.origin.entrances) {
+      final rawCap = cfg.maxAccessWalkMeters / math.min(cfg.urbanDetourFactor, cfg.flatDetourFactor);
+      for (final stop in graph.stopsNear(ent.lat, ent.lon, rawCap + 100.0)) {
+        final est = walk.estimate(
+          fromId: ent.id,
+          fromLat: ent.lat,
+          fromLon: ent.lon,
+          toId: stop.stopUid,
+          toLat: stop.lat,
+          toLon: stop.lon,
+          slopeFactor: ent.slopeFactor,
+        );
+        if (est.effectiveMeters > cfg.maxAccessWalkMeters) continue;
+        final prev = accessByStop[stop.stopUid];
+        if (prev == null || est.durationSec < prev.$2.durationSec) {
+          accessByStop[stop.stopUid] = (ent, est, stop);
+        }
+      }
+    }
+
+    // 2. Precompute best egress walk from stops near destination entrances (<= maxEgressWalkMeters).
+    final egressByStop = <String, (EntrancePoint, WalkEstimate)>{};
+    for (final ent in query.destination.entrances) {
+      final rawCap = cfg.maxEgressWalkMeters / math.min(cfg.urbanDetourFactor, cfg.flatDetourFactor);
+      for (final stop in graph.stopsNear(ent.lat, ent.lon, rawCap + 100.0)) {
+        final est = walk.estimate(
+          fromId: stop.stopUid,
+          fromLat: stop.lat,
+          fromLon: stop.lon,
+          toId: ent.id,
+          toLat: ent.lat,
+          toLon: ent.lon,
+          slopeFactor: ent.slopeFactor,
+        );
+        if (est.effectiveMeters > cfg.maxEgressWalkMeters) continue;
+        final prev = egressByStop[stop.stopUid];
+        if (prev == null || est.durationSec < prev.$2.durationSec) {
+          egressByStop[stop.stopUid] = (ent, est);
+        }
+      }
+    }
+
+    final candidates = <JourneyItinerary>[];
+
+    // Direct walk option (only if origin->destination real entrance pair is within maxAccessWalkMeters).
+    WalkEstimate? bestDirectWalk;
+    EntrancePoint? directOrigEnt;
+    EntrancePoint? directDestEnt;
+    for (final oe in query.origin.entrances) {
+      for (final de in query.destination.entrances) {
+        final est = walk.estimate(
+          fromId: oe.id,
+          fromLat: oe.lat,
+          fromLon: oe.lon,
+          toId: de.id,
+          toLat: de.lat,
+          toLon: de.lon,
+          slopeFactor: oe.slopeFactor,
+        );
+        if (est.effectiveMeters <= cfg.maxAccessWalkMeters) {
+          if (bestDirectWalk == null || est.durationSec < bestDirectWalk.durationSec) {
+            bestDirectWalk = est;
+            directOrigEnt = oe;
+            directDestEnt = de;
+          }
+        }
+      }
+    }
+    if (bestDirectWalk != null && directOrigEnt != null && directDestEnt != null) {
+      final leg = WalkLeg(
+        fromId: directOrigEnt.id,
+        toId: directDestEnt.id,
+        fromLabel: directOrigEnt.labelEn ?? query.origin.nameEn,
+        toLabel: directDestEnt.labelEn ?? query.destination.nameEn,
+        distanceMeters: bestDirectWalk.effectiveMeters,
+        durationSec: bestDirectWalk.durationSec,
+        distanceSource: bestDirectWalk.distanceSource,
+        isCentroidFallback: query.origin.isCentroidFallback || query.destination.isCentroidFallback,
+        badWeatherApplied: bestDirectWalk.badWeatherApplied,
+        slopeFactor: bestDirectWalk.slopeFactor,
+      );
+      candidates.add(
+        JourneyItinerary(
+          legs: [leg],
+          totalTimeSec: leg.durationSec,
+          totalWalkMeters: leg.distanceMeters,
+          totalWalkSec: leg.durationSec,
+          transfers: 0,
+          fareStatus: FareStatus.known,
+          totalFareCents: 0,
+          knownFareSubtotalCents: 0,
+          signature: 'WALK:${directOrigEnt.id}->${directDestEnt.id}',
+        ),
+      );
+    }
+
+    // Seed round 0 frontier with access walks.
+    var frontier = <_SearchState>[];
+    final sortedAccessKeys = accessByStop.keys.toList()..sort();
+    for (final stopUid in sortedAccessKeys) {
+      final (ent, est, stop) = accessByStop[stopUid]!;
+      final accessLeg = WalkLeg(
+        fromId: ent.id,
+        toId: stop.stopUid,
+        fromLabel: ent.labelEn ?? query.origin.nameEn,
+        toLabel: stop.nameEn.isNotEmpty ? stop.nameEn : stop.stopUid,
+        distanceMeters: est.effectiveMeters,
+        durationSec: est.durationSec,
+        distanceSource: est.distanceSource,
+        isCentroidFallback: query.origin.isCentroidFallback,
+        badWeatherApplied: est.badWeatherApplied,
+        slopeFactor: est.slopeFactor,
+      );
+      frontier.add(
+        _SearchState(
+          currentStopUid: stop.stopUid,
+          elapsedSec: est.durationSec,
+          totalWalkMeters: est.effectiveMeters,
+          totalWalkSec: est.durationSec,
+          knownFareCents: 0,
+          hasUnknownFare: false,
+          legs: [accessLeg],
+          usedRoutes: const {},
+          visitedStops: {stop.stopUid},
+          lastRouteScheme: null,
+          transitLegCount: 0,
+          hasPremiumRoute: false,
+          minRemainingMeters: bestDistToDest(stop.lat, stop.lon),
+        ),
+      );
+    }
+
+    // Cache transfer neighbors per stop for speed.
+    final transferCache = <String, List<(RoutingStop, WalkLeg)>>{};
+    List<(RoutingStop, WalkLeg)> getTransfers(RoutingStop fromStop) {
+      final cached = transferCache[fromStop.stopUid];
+      if (cached != null) return cached;
+
+      final byTarget = <String, (RoutingStop, WalkLeg)>{};
+      void offer(RoutingStop target, WalkLeg leg) {
+        if (target.stopUid == fromStop.stopUid) return;
+        final prev = byTarget[target.stopUid];
+        if (prev == null || leg.durationSec < prev.$2.durationSec) {
+          byTarget[target.stopUid] = (target, leg);
+        }
+      }
+
+      // A) Explicit MTR / AEL interchange table entries & same-station interchanges.
+      if (WalkModel.isRailSystemStop(fromStop)) {
+        final code = WalkModel.normalizeRailStationCode(fromStop);
+        final candidateCodes = <String>{code};
+        for (final entry in cfg.interchangeTable) {
+          if (entry.stationA.toUpperCase() == code) {
+            candidateCodes.add(entry.stationB.toUpperCase());
+          } else if (entry.stationB.toUpperCase() == code) {
+            candidateCodes.add(entry.stationA.toUpperCase());
+          }
+        }
+        final railTargets = <String, RoutingStop>{};
+        for (final c in candidateCodes) {
+          for (final s in graph.railStopsByCode[c] ?? const <RoutingStop>[]) {
+            railTargets[s.stopUid] = s;
+          }
+        }
+        final nameKey = fromStop.nameEn.trim().toUpperCase();
+        if (nameKey.isNotEmpty) {
+          for (final s in graph.railStopsByName[nameKey] ?? const <RoutingStop>[]) {
+            railTargets[s.stopUid] = s;
+          }
+        }
+        for (final target in railTargets.values) {
+          if (target.stopUid == fromStop.stopUid) continue;
+          final penalty = walk.mtrInterchangePenaltySec(fromStop, target);
+          if (penalty == null) continue;
+          final est = walk.estimate(
+            fromId: fromStop.stopUid,
+            fromLat: fromStop.lat,
+            fromLon: fromStop.lon,
+            toId: target.stopUid,
+            toLat: target.lat,
+            toLon: target.lon,
+          );
+          final dist = est.effectiveMeters > 0.0 ? est.effectiveMeters : 1.0;
+          offer(
+            target,
+            WalkLeg(
+              fromId: fromStop.stopUid,
+              toId: target.stopUid,
+              fromLabel: fromStop.nameEn,
+              toLabel: target.nameEn,
+              distanceMeters: dist,
+              durationSec: math.max(penalty, est.durationSec),
+              distanceSource: est.distanceSource,
+              isTransfer: true,
+              isMtrInterchange: true,
+              badWeatherApplied: est.badWeatherApplied,
+              slopeFactor: est.slopeFactor,
+            ),
+          );
+        }
+      }
+
+      // B) Same stop_group transfers (real pole-to-pole distance, never 0, min 60s).
+      for (final gid in graph.groupsByStop[fromStop.stopUid] ?? const <String>[]) {
+        for (final memberUid in graph.groupMembersByGroup[gid] ?? const <String>[]) {
+          if (memberUid == fromStop.stopUid) continue;
+          final target = graph.stops[memberUid];
+          if (target == null) continue;
+          final est = walk.estimateSameGroupTransfer(fromStop, target);
+          if (est.effectiveMeters > cfg.maxTransferWalkMeters) continue;
+          offer(
+            target,
+            WalkLeg(
+              fromId: fromStop.stopUid,
+              toId: target.stopUid,
+              fromLabel: fromStop.nameEn,
+              toLabel: target.nameEn,
+              distanceMeters: est.effectiveMeters,
+              durationSec: est.durationSec,
+              distanceSource: est.distanceSource,
+              isTransfer: true,
+              isSameStopGroup: true,
+              badWeatherApplied: est.badWeatherApplied,
+              slopeFactor: est.slopeFactor,
+            ),
+          );
+        }
+      }
+
+      // C) Spatial walk transfer within maxTransferWalkMeters (exact pole-to-pole).
+      final rawCap = cfg.maxTransferWalkMeters / math.min(cfg.urbanDetourFactor, cfg.flatDetourFactor);
+      for (final target in graph.stopsNear(fromStop.lat, fromStop.lon, rawCap + 80.0)) {
+        if (target.stopUid == fromStop.stopUid) continue;
+        final mtrPenalty = walk.mtrInterchangePenaltySec(fromStop, target);
+        if (mtrPenalty != null) continue; // Already handled in (A).
+        final est = walk.estimate(
+          fromId: fromStop.stopUid,
+          fromLat: fromStop.lat,
+          fromLon: fromStop.lon,
+          toId: target.stopUid,
+          toLat: target.lat,
+          toLon: target.lon,
+        );
+        if (est.effectiveMeters > cfg.maxTransferWalkMeters) continue;
+        final nonZeroDist = est.effectiveMeters > 0.0 ? est.effectiveMeters : 1.0;
+        final sameGroup = _shareStopGroup(fromStop.stopUid, target.stopUid);
+        final dur = sameGroup
+            ? math.max(cfg.sameGroupMinTransferSec, est.durationSec)
+            : est.durationSec;
+        offer(
+          target,
+          WalkLeg(
+            fromId: fromStop.stopUid,
+            toId: target.stopUid,
+            fromLabel: fromStop.nameEn,
+            toLabel: target.nameEn,
+            distanceMeters: nonZeroDist,
+            durationSec: dur,
+            distanceSource: est.distanceSource,
+            isTransfer: true,
+            isSameStopGroup: sameGroup,
+            badWeatherApplied: est.badWeatherApplied,
+            slopeFactor: est.slopeFactor,
+          ),
+        );
+      }
+
+      final result = byTarget.values.toList()
+        ..sort((a, b) => a.$1.stopUid.compareTo(b.$1.stopUid));
+      transferCache[fromStop.stopUid] = result;
+      return result;
+    }
+
+    // 3. Round-based expansion up to cfg.maxLegs transit legs.
+    for (var round = 1; round <= cfg.maxLegs && frontier.isNotEmpty; round++) {
+      final nextBuckets = <String, List<_SearchState>>{};
+      var expandedThisRound = 0;
+
+      // Sort deterministically by elapsedSec so bounded expansion favors promising paths.
+      frontier.sort((a, b) {
+        final c = a.elapsedSec.compareTo(b.elapsedSec);
+        if (c != 0) return c;
+        return a.currentStopUid.compareTo(b.currentStopUid);
+      });
+
+      for (final state in frontier) {
+        if (expandedThisRound >= _maxTotalExpandedPerRound) break;
+        final boardStop = graph.stops[state.currentStopUid];
+        if (boardStop == null) continue;
+
+        // Build boarding points: direct current stop + valid transfer stops (only after >=1 transit leg).
+        WalkLeg? sameStationRailXfer;
+        if (state.transitLegCount >= 1 && WalkModel.isRailSystemStop(boardStop)) {
+          final penalty = walk.mtrInterchangePenaltySec(boardStop, boardStop);
+          if (penalty != null) {
+            sameStationRailXfer = WalkLeg(
+              fromId: boardStop.stopUid,
+              toId: boardStop.stopUid,
+              fromLabel: boardStop.nameEn,
+              toLabel: boardStop.nameEn,
+              distanceMeters: 1.0,
+              durationSec: penalty,
+              distanceSource: WalkDistanceSource.estimated,
+              isTransfer: true,
+              isMtrInterchange: true,
+              badWeatherApplied: cfg.badWeather,
+              slopeFactor: cfg.slopeFactor,
+            );
+          }
+        }
+        final boardOptions = <(RoutingStop, WalkLeg?)>[(boardStop, sameStationRailXfer)];
+        if (state.transitLegCount >= 1) {
+          for (final (tStop, tWalk) in getTransfers(boardStop)) {
+            if (state.visitedStops.contains(tStop.stopUid)) continue;
+            boardOptions.add((tStop, tWalk));
+          }
+        }
+
+        for (final (fromStop, baseXferWalk) in boardOptions) {
+          final servings = graph.routesByStop[fromStop.stopUid];
+          if (servings == null || servings.isEmpty) continue;
+
+          for (final srv in servings) {
+            if (state.usedRoutes.contains(srv.routeUid)) continue;
+            final route = graph.routes[srv.routeUid];
+            if (route == null) continue;
+            final routeStops = graph.routeStopsByRoute[srv.routeUid];
+            if (routeStops == null || routeStops.length < 2) continue;
+
+            // Only apply same-station MTR interchange penalty when actually boarding another rail line.
+            final isRailToRail = route.operatorCode.toUpperCase() == 'MTR' ||
+                route.operatorCode.toUpperCase() == 'AEL';
+            final xferWalk = (baseXferWalk != null &&
+                    baseXferWalk.fromId == baseXferWalk.toId &&
+                    baseXferWalk.isMtrInterchange &&
+                    !isRailToRail)
+                ? null
+                : baseXferWalk;
+            final xferSec = xferWalk?.durationSec ?? 0;
+            final xferDist = xferWalk?.distanceMeters ?? 0.0;
+            final boardTimeSec = baseTimeSec + state.elapsedSec + xferSec;
+
+            // Active service calendar + holiday check.
+            final activeSvcs = getActiveServices(route.routeUid);
+            if (activeSvcs == null) {
+              if (cfg.requireScheduleWhenMissing) {
+                prunedSchedule++;
+                continue;
+              }
+            } else if (activeSvcs.isEmpty) {
+              prunedSchedule++;
+              continue;
+            }
+
+            // Hard first_last gate.
+            final flRows = graph.firstLastByRoute[route.routeUid] ?? const [];
+            if (!isWithinFirstLast(
+              rows: flRows,
+              timeSec: boardTimeSec,
+              date: query.departureTime,
+              isPublicHoliday: query.isPublicHoliday,
+            )) {
+              prunedSchedule++;
+              continue;
+            }
+
+            // Estimate wait time = min(headway/2, maxWaitSec).
+            final freqs = graph.frequenciesByRoute[route.routeUid] ?? const [];
+            final (waitSec, fromFreq) = estimateWaitSeconds(
+              frequencies: freqs,
+              activeServices: activeSvcs,
+              timeSec: boardTimeSec,
+              config: cfg,
+            );
+
+            final rClass = graph.routeClasses[route.routeUid] ?? RouteClass.regular;
+            final isPremium = rClass != RouteClass.regular;
+            final modeKey = route.mode.trim().toLowerCase();
+            final speed = route.avgSpeedMpsOverride ??
+                cfg.inVehicleSpeedMpsByMode[modeKey] ??
+                5.8;
+
+            // Locate index of boarding seq.
+            final startIdx = routeStops.indexWhere((rs) => rs.seq == srv.seq);
+            if (startIdx < 0 || startIdx >= routeStops.length - 1) continue;
+
+            var cumInVehicle = cfg.boardingPenaltySec.toDouble();
+            var prevStop = fromStop;
+
+            for (var i = startIdx + 1; i < routeStops.length; i++) {
+              final targetRs = routeStops[i];
+              final targetStop = graph.stops[targetRs.stopUid];
+              if (targetStop == null) continue;
+              if (state.visitedStops.contains(targetStop.stopUid)) {
+                prevStop = targetStop;
+                continue;
+              }
+
+              final segMeters = haversineMeters(
+                prevStop.lat,
+                prevStop.lon,
+                targetStop.lat,
+                targetStop.lon,
+              );
+              cumInVehicle += (segMeters / speed) + cfg.dwellSecPerStop;
+              prevStop = targetStop;
+
+              final distRem = bestDistToDest(targetStop.lat, targetStop.lon);
+              final isEgressStop = egressByStop.containsKey(targetStop.stopUid);
+
+              // No-backtracking pruning: once a transit leg moves materially opposite
+              // to destination (beyond maxBacktrackMeters & maxBacktrackRatio), stop
+              // extending this leg so we cannot teleport past the backtracking detour.
+              if (!isEgressStop &&
+                  distRem > state.minRemainingMeters + cfg.maxBacktrackMeters &&
+                  distRem > state.minRemainingMeters * cfg.maxBacktrackRatio) {
+                prunedBacktrack++;
+                break;
+              }
+
+              final inVehSec = math.max(30, cumInVehicle.round());
+              final fare = resolveLegFare(
+                route: route,
+                fromStopUid: fromStop.stopUid,
+                toStopUid: targetStop.stopUid,
+                fromSeq: srv.seq,
+                toSeq: targetRs.seq,
+                date: query.departureTime,
+                isPublicHoliday: query.isPublicHoliday,
+                fareMatrixByPair: graph.fareMatrixByPair,
+                fareStages: graph.fareStagesByRoute[route.routeUid] ?? const [],
+              );
+
+              final bbiDiscount = state.transitLegCount >= 1
+                  ? graph.lookupExplicitBbiDiscount(state.lastRouteScheme, fare.bbiGroup ?? route.bbiSchemeId)
+                  : 0;
+              final legFare = fare.cents == null ? null : math.max(0, fare.cents! - bbiDiscount);
+
+              final tLeg = TransitLeg(
+                routeUid: route.routeUid,
+                operatorCode: route.operatorCode,
+                mode: route.mode,
+                routeCode: route.routeCode,
+                bound: route.bound,
+                routeClass: rClass,
+                fromStopUid: fromStop.stopUid,
+                fromStopName: fromStop.nameEn.isNotEmpty ? fromStop.nameEn : fromStop.stopUid,
+                fromSeq: srv.seq,
+                toStopUid: targetStop.stopUid,
+                toStopName: targetStop.nameEn.isNotEmpty ? targetStop.nameEn : targetStop.stopUid,
+                toSeq: targetRs.seq,
+                waitSec: waitSec,
+                inVehicleSec: inVehSec,
+                fareCents: legFare,
+                fareKnown: fare.known,
+                fareSource: fare.source,
+                bbiAppliedCents: bbiDiscount,
+                headwayEstimated: fromFreq,
+              );
+
+              final newLegs = <JourneyLeg>[...state.legs];
+              if (xferWalk != null) newLegs.add(xferWalk);
+              newLegs.add(tLeg);
+
+              final newElapsed = state.elapsedSec + xferSec + waitSec + inVehSec;
+              final newWalkMeters = state.totalWalkMeters + xferDist;
+              final newWalkSec = state.totalWalkSec + xferSec;
+              final newKnownFare = state.knownFareCents + (legFare ?? 0);
+              final newHasUnknown = state.hasUnknownFare || !fare.known;
+              final newPremium = state.hasPremiumRoute || isPremium;
+
+              expandedStates++;
+              expandedThisRound++;
+
+              // Record finished candidate if target stop can egress to destination.
+              final egress = egressByStop[targetStop.stopUid];
+              if (egress != null) {
+                final (destEnt, egressEst) = egress;
+                final egressLeg = WalkLeg(
+                  fromId: targetStop.stopUid,
+                  toId: destEnt.id,
+                  fromLabel: targetStop.nameEn.isNotEmpty ? targetStop.nameEn : targetStop.stopUid,
+                  toLabel: destEnt.labelEn ?? query.destination.nameEn,
+                  distanceMeters: egressEst.effectiveMeters,
+                  durationSec: egressEst.durationSec,
+                  distanceSource: egressEst.distanceSource,
+                  isCentroidFallback: query.destination.isCentroidFallback,
+                  badWeatherApplied: egressEst.badWeatherApplied,
+                  slopeFactor: egressEst.slopeFactor,
+                );
+                final finalLegs = <JourneyLeg>[...newLegs, egressLeg];
+                final totalTime = newElapsed + egressLeg.durationSec;
+                final totalWalkM = newWalkMeters + egressLeg.distanceMeters;
+                final totalWalkS = newWalkSec + egressLeg.durationSec;
+                final tLegs = finalLegs.whereType<TransitLeg>().toList(growable: false);
+                final fareStatus = newHasUnknown
+                    ? (newKnownFare > 0 ? FareStatus.partial : FareStatus.unknown)
+                    : FareStatus.known;
+                final sig = tLegs
+                    .map((l) => '${l.routeUid}@${l.fromStopUid}->${l.toStopUid}')
+                    .join('|');
+                candidates.add(
+                  JourneyItinerary(
+                    legs: finalLegs,
+                    totalTimeSec: totalTime,
+                    totalWalkMeters: totalWalkM,
+                    totalWalkSec: totalWalkS,
+                    transfers: math.max(0, tLegs.length - 1),
+                    fareStatus: fareStatus,
+                    totalFareCents: newHasUnknown ? null : newKnownFare,
+                    knownFareSubtotalCents: newKnownFare,
+                    hasPremiumRoute: newPremium,
+                    signature: sig,
+                  ),
+                );
+              }
+
+              // Queue for next round if below maxLegs.
+              if (round < cfg.maxLegs) {
+                final newVisited = Set<String>.from(state.visitedStops)
+                  ..add(fromStop.stopUid)
+                  ..add(targetStop.stopUid);
+                final newRoutes = Set<String>.from(state.usedRoutes)..add(route.routeUid);
+                final ns = _SearchState(
+                  currentStopUid: targetStop.stopUid,
+                  elapsedSec: newElapsed,
+                  totalWalkMeters: newWalkMeters,
+                  totalWalkSec: newWalkSec,
+                  knownFareCents: newKnownFare,
+                  hasUnknownFare: newHasUnknown,
+                  legs: newLegs,
+                  usedRoutes: newRoutes,
+                  visitedStops: newVisited,
+                  lastRouteScheme: fare.bbiGroup ?? route.bbiSchemeId,
+                  transitLegCount: state.transitLegCount + 1,
+                  hasPremiumRoute: newPremium,
+                  minRemainingMeters: math.min(state.minRemainingMeters, distRem),
+                );
+                _insertBounded(nextBuckets, ns);
+              }
+            }
+          }
+        }
+      }
+
+      frontier = nextBuckets.values.expand((e) => e).toList();
+    }
+
+    // 4. Deduplicate by signature (keep fastest).
+    final bySig = <String, JourneyItinerary>{};
+    for (final it in candidates) {
+      final prev = bySig[it.signature];
+      if (prev == null || _compareItineraries(it, prev) < 0) {
+        bySig[it.signature] = it;
+      }
+    }
+    var deduped = bySig.values.toList();
+
+    // 5. Same-side / anti-overpriced-premium dominance filter.
+    if (cfg.enforceDominance && deduped.length > 1) {
+      final nonPremium = deduped.where((it) => !it.hasPremiumRoute).toList();
+      if (nonPremium.isNotEmpty) {
+        final fastestNonPremium = nonPremium.map((i) => i.totalTimeSec).reduce(math.min);
+        final cheapestNonPremium = nonPremium
+            .where((i) => i.fareStatus == FareStatus.known && i.totalFareCents != null)
+            .map((i) => i.totalFareCents!)
+            .fold<int?>(null, (acc, v) => acc == null || v < acc ? v : acc);
+        deduped = deduped.where((it) {
+          if (!it.hasPremiumRoute) return true;
+          final usesCrossHarbour = it.transitLegs.any((l) => l.routeClass == RouteClass.crossHarbour);
+          final strictlySameSideHarbour = sameSide && usesCrossHarbour;
+          final nonPremiumCloseInTime = fastestNonPremium <= (it.totalTimeSec * cfg.dominantTimeRatio);
+          final strictlyOverpriced = cheapestNonPremium != null &&
+              it.totalFareCents != null &&
+              it.totalFareCents! > cheapestNonPremium;
+          if (strictlySameSideHarbour && (nonPremiumCloseInTime || strictlyOverpriced)) {
+            prunedDominance++;
+            return false;
+          }
+          if (strictlyOverpriced && nonPremiumCloseInTime) {
+            prunedDominance++;
+            return false;
+          }
+          return true;
+        }).toList();
+      }
+    }
+
+    // 6. Pareto frontier over (totalTimeSec, fare, transfers), unknown-fare safe.
+    final pareto = <JourneyItinerary>[];
+    deduped.sort(_compareItineraries);
+    for (final cand in deduped) {
+      final dominated = pareto.any((existing) => _dominates(existing, cand));
+      if (!dominated) {
+        pareto.add(cand);
+      }
+    }
+    pareto.sort(_compareItineraries);
+    final top = pareto.take(cfg.maxResults).toList(growable: false);
+
+    sw.stop();
+    return RoutingResult(
+      itineraries: top,
+      stats: RoutingStats(
+        elapsedMicros: sw.elapsedMicroseconds,
+        expandedStates: expandedStates,
+        prunedSchedule: prunedSchedule,
+        prunedBacktrack: prunedBacktrack,
+        prunedDominance: prunedDominance,
+        walkCacheHits: walk.cacheHits,
+        walkCacheMisses: walk.cacheMisses,
+        candidatesBeforePareto: deduped.length,
+      ),
+    );
+  }
+
+  bool _shareStopGroup(String stopA, String stopB) {
+    final gA = graph.groupsByStop[stopA];
+    final gB = graph.groupsByStop[stopB];
+    if (gA == null || gB == null) return false;
+    for (final g in gA) {
+      if (gB.contains(g)) return true;
+    }
+    return false;
+  }
+
+  void _insertBounded(Map<String, List<_SearchState>> buckets, _SearchState ns) {
+    final list = buckets.putIfAbsent(ns.currentStopUid, () => []);
+    list.add(ns);
+    if (list.length > _maxStatesPerStopPerRound) {
+      list.sort((a, b) {
+        final c = a.elapsedSec.compareTo(b.elapsedSec);
+        if (c != 0) return c;
+        final fc = a.knownFareCents.compareTo(b.knownFareCents);
+        if (fc != 0) return fc;
+        return a.transitLegCount.compareTo(b.transitLegCount);
+      });
+      list.removeRange(_maxStatesPerStopPerRound, list.length);
+    }
+  }
+
+  /// Strict Pareto dominance with unknown-fare safety:
+  /// - Unknown fare NEVER coerces to 0.
+  /// - An unknown-fare itinerary cannot dominate a known-fare itinerary on fare alone.
+  /// - A known-fare itinerary dominates an unknown-fare itinerary only if time & transfers <=.
+  static bool _dominates(JourneyItinerary a, JourneyItinerary b) {
+    if (a.totalTimeSec > b.totalTimeSec) return false;
+    if (a.transfers > b.transfers) return false;
+
+    final aKnown = a.fareStatus == FareStatus.known && a.totalFareCents != null;
+    final bKnown = b.fareStatus == FareStatus.known && b.totalFareCents != null;
+
+    if (aKnown && bKnown) {
+      if (a.totalFareCents! > b.totalFareCents!) return false;
+      final strictlyBetter = a.totalTimeSec < b.totalTimeSec ||
+          a.totalFareCents! < b.totalFareCents! ||
+          a.transfers < b.transfers;
+      return strictlyBetter;
+    }
+    if (aKnown && !bKnown) {
+      return a.totalTimeSec <= b.totalTimeSec && a.transfers <= b.transfers;
+    }
+    if (!aKnown && bKnown) {
+      return false; // Unknown fare must NEVER falsely dominate a known-fare route.
+    }
+    // Both unknown: compare time & transfers only.
+    return a.totalTimeSec < b.totalTimeSec || a.transfers < b.transfers;
+  }
+
+  static int _compareItineraries(JourneyItinerary a, JourneyItinerary b) {
+    final t = a.totalTimeSec.compareTo(b.totalTimeSec);
+    if (t != 0) return t;
+    final x = a.transfers.compareTo(b.transfers);
+    if (x != 0) return x;
+    final w = a.totalWalkMeters.compareTo(b.totalWalkMeters);
+    if (w != 0) return w;
+    final aFare = a.totalFareCents ?? (1 << 30);
+    final bFare = b.totalFareCents ?? (1 << 30);
+    final f = aFare.compareTo(bFare);
+    if (f != 0) return f;
+    return a.signature.compareTo(b.signature);
+  }
+}

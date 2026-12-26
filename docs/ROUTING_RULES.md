@@ -1,0 +1,137 @@
+# HopHK Transit — Routing Rules (P1b / T13)
+
+Status: **Locked for T13 router core** (Room `66YxwAI1DENA` `seq 34`–`38`, Doll spot-checked).
+Applies to the pure-Dart offline journey router in `app/lib/routing/`. No UI changes in T13 (UI & live-ETA top-K enrichment land in T14).
+
+---
+
+## 1. Scope, Modes & Exclusions
+
+- **Tier-A operators only** (`licence_tier == "A"` in `pipeline/source_register.yaml`):
+  - Bus: `KMB`, `LWB`, `CTB`, `NLB`, `GMB`, `MTR_BUS`, `LRTFeeder`, joint-op `KMB+CTB`, `LWB+CTB`
+  - Rail: `MTR`, `AEL`, `LRT`
+  - Tram / Ferry: `TRAM`, `FERRY` (static-only, `has_eta = 0`)
+- **Hard exclusions** (MUST be dropped on graph load and never appear in any itinerary): `DB`, `XB`, `PI`, `PTRAM`.
+- **No live ETA in router core:** Routing runs purely offline against DDL v2 static data (`route`, `stop`, `route_stop`, `stop_group`, `physical_stop_group`, `fare_stage`, `fare_matrix`, `service_calendar`, `calendar_date`, `frequency`, `first_last`). All offline duration totals are labelled `estimated`. Live ETA enrichment runs post-routing on the top-K itineraries (T14).
+- **Maximum legs:** `maxLegs = 4` (at most **3 transfers**) by default; Pareto ranking penalizes extra transfers.
+
+---
+
+## 2. Walking, Poles & Transfers
+
+### 2.1 Walk Distance & Speed
+- Base straight-line distance: Haversine (metres).
+- **Detour factor** (configurable via `RoutingConfig`):
+  - Urban default: `1.30`
+  - Flat / waterfront / open path: `1.15`
+- **Walk speed:** `1.2 m/s` default (configurable for user preference).
+- **Slope / gradient penalty hook:** configurable `slopeFactor` (default `1.0`). Documented gap until DEM/elevation data lands in a later phase.
+- **Bad-weather walk penalty toggle:** configurable `badWeather` flag applying `badWeatherWalkFactor` (default `1.35`) to outdoor walk time.
+- **Verified vs estimated label:** every `WalkLeg` records `distanceSource` (`verified` | `estimated`). P1b emits `estimated` until OSM/exit walk graph data lands.
+- **Direction-aware walk cache:** walk estimates are cached by `(fromId, toId, urbanFlag, badWeather, slopeBucket)` — never symmetric `(a, b) == (b, a)` — so future asymmetric uphill/downhill penalties never collide.
+
+### 2.2 Distance Caps
+- **Max access / egress walk:** `1000 m` (effective walk distance).
+- **Max transfer walk:** `500 m` (effective walk distance).
+
+### 2.3 Pole Identity & Same-`stop_group` Transfers
+- **Same-name poles are NEVER merged.** Transfers always reference exact `from_stop_uid` → `to_stop_uid`.
+- **Same `stop_group` transfer:** uses real pole-to-pole walk distance (never `0 m` / `0 s`), with a minimum transfer penalty of **`60 s`** (configurable).
+
+### 2.4 MTR Interchange Pair Table
+Until station exit/concourse coordinates land, MTR interchanges use an explicit station-pair penalty table (configurable; all values in seconds):
+
+| Interchange pair | Penalty | Notes |
+|---|---:|---|
+| Hong Kong ↔ Central | `360 s` | Long paid-area subway link |
+| Tsim Sha Tsui ↔ East Tsim Sha Tsui | `360 s` | Long pedestrian subway (unpaid transfer) |
+| Mei Foo | `300 s` | Long corridor between TWL & TML |
+| Diamond Hill | `240 s` | Deep concourse transfer between KTL & TML |
+| Admiralty | `240 s` | Multi-level deep station interchange |
+| Other MTR / AEL interchanges | `180 s` | Centroid-only fallback (documented gap) |
+
+---
+
+## 3. Multi-Entrance Venue Abstraction
+
+- Origins and destinations are modelled as `VenueAnchor` objects holding zero or more `EntrancePoint` coordinates (malls, MTR stations, universities, piers).
+- The router computes real access/egress walks from every eligible entrance to nearby transit poles and chooses the best real entrance — **never treating a single centroid as an exit** when entrance coordinates exist.
+- When only a centroid is available (P1b default before exit coords land), the anchor sets `isCentroidFallback = true` so callers/UI can surface the gap transparently.
+
+---
+
+## 4. Schedule, Wait & Calendar Model
+
+- Supports arbitrary query `DateTime` plus explicit public holiday flag (`isPublicHoliday`).
+- **Active service check:** evaluates `service_calendar` (`mon`..`sun`, `ph`, `start_date`..`end_date`) combined with `calendar_date` exceptions (`exception_type = 1` added, `2` removed). If a route has no calendar rows in a minimal fixture/dataset, it is treated as `unknown_schedule` (configurable strictness; defaults to allowed only when `service_calendar` table has no rows for that route).
+- **`first_last` hard gate:** transit legs departing outside `[first_time, last_time]` are pruned. Times ≥ `24:00:00` are supported for overnight/post-midnight services.
+- **Expected wait time:** `min(headway_sec / 2, 900 s)` (capped at **15 minutes**). When no matching `frequency` window covers the departure time, a fallback default wait (`600 s`) is used and marked estimated.
+- **All offline durations carry `timeLabel = "estimated"`.**
+
+---
+
+## 5. Pruning, No-Backtracking & Dominance
+
+### 5.1 Loop & No-Backtracking Pruning
+- Never re-board an already-used `route_uid` or revisit a previously visited `stop_uid` in the same itinerary.
+- **Backtracking check:** reject a candidate transit leg that materially increases straight-line distance toward the destination (beyond `maxBacktrackMeters = 1200 m` and `detourRatio > 1.35`) just to transfer back.
+
+### 5.2 Fare Rules & BBI
+- **Adult fares only** (elderly, JoyYou $2, child, student, and PWD concessionary fares are excluded by default).
+- Resolution priority per transit leg:
+  1. `fare_matrix` matching `(from_stop_uid, to_stop_uid, "oct_adult")` (fallback `"single_adult"`).
+  2. `fare_stage` section fare matching `from_seq <= boardSeq && to_seq >= alightSeq` for the applicable `day_type` (holiday/Sunday vs weekday; fallback `"ALL"`), using `fare_full_cents`.
+  3. Otherwise **`fareCents = null` (`FareStatus.unknown`) — NEVER `0`**.
+- **Explicit BBI only:** inter-route transfer discounts apply **only** when explicit `bbi_scheme_id` / `bbi_group` data matches across consecutive legs. Never guess discounts.
+
+### 5.3 Mode / Fare Dominance (Anti-Overpriced Short Trips)
+- Routes classified as **premium / special-purpose**:
+  - Cross-harbour buses (route code matching `1xx`/`6xx`/`9xx`/`3xx`/`N1xx`/`N6xx`/`N9xx` joint/harbour patterns when origin and destination are on the same side of Victoria Harbour)
+  - Airport / express airport routes (`AEL`, `LWB` `A*`/`E*`/`NA*`, `CTB` `A*`/`E*`/`NA*`)
+  - Border / Lok Ma Chau routes (`B*`, `svc_type = "LMC"`)
+- When both endpoints are **same-side** (e.g. both Kowloon/NT or both HK Island) and straight-line distance is short/medium, or when a non-premium itinerary already achieves comparable time (`<= 1.25×` slower) at a materially lower fare, premium/overpriced itineraries (e.g. cross-harbour bus for **Tsuen Wan → Elements**) are pruned/dominated.
+
+---
+
+## 6. Pareto Ranking
+
+- Retain the **non-dominated Pareto frontier** over `(totalTimeSec, comparableFare, transfers)`, capped at **top 5** itineraries.
+- **Unknown-fare safety:** unknown fare is **never** coerced to `0`. An unknown-fare itinerary cannot dominate a known-fare itinerary on fare alone; a known-fare itinerary only dominates an unknown-fare itinerary when it is at least as fast and uses no more transfers.
+- **Deterministic tie-breakers:** fewest transfers → least total walk distance → lexicographical itinerary key.
+
+---
+
+## 7. Known Gaps (Documented for Later Phases)
+
+- MTR station exit coordinates (centroid-only fallback + explicit interchange pair table).
+- Real pedestrian network & DEM/elevation gradient data (`estimated` Haversine × detour + `slopeFactor` hook).
+- Complete operator BBI discount tables (`bbi_scheme_id`/`bbi_group` populated incrementally).
+- Place/POI search & traffic/MTR disruption feeds (deferred to P2).
+
+---
+
+## 8. Golden HK Test Queries (19 Corridors)
+
+Fixtures in `app/test/routing_golden_test.dart` verify mode/leg sanity, no-backtracking, excluded-agency rejection, fare transparency, and anti-overpriced dominance (not exact transient timetables):
+
+| # | Origin → Destination | Key assertion |
+|---:|---|---|
+| 1 | Central → Tsim Sha Tsui | Direct harbour crossing (`MTR` or `FERRY`); no absurd multi-transfer loop |
+| 2 | HKU → CUHK | Rail path via MTR interchange (`Admiralty`/`Central-HK` penalty applied) |
+| 3 | Tuen Mun → Airport | `LWB`/`MTR`+`AEL` airport link accepted (genuine airport trip) |
+| 4 | Tai Mei Tuk → Tai Po Market | Direct `KMB` bus/minibus corridor, same-side non-premium |
+| 5 | Sheung Shui → Central | `MTR` East Rail Line direct/1-transfer corridor |
+| 6 | Tseung Kwan O → Wan Chai | Cross-harbour `MTR` or `CTB`/`KMB+CTB` corridor |
+| 7 | Mui Wo → Central | Tier-A `FERRY` (`DB` excluded; NOT Discovery Bay) |
+| 8 | Cheung Chau → Mong Kok | `FERRY` → `MTR`/bus transfer via Central |
+| 9 | Yuen Long → Tuen Mun | `LRT` corridor (≤1 transfer) |
+| 10 | Kennedy Town → Chai Wan | `MTR` Island Line with `TRAM` alternative in Pareto set |
+| 11 | Sha Tin → Tsuen Wan | Direct bus/rail, no HK Island detour |
+| 12 | Kwun Tong → Airport | Rail/airport bus corridor accepted (genuine airport trip) |
+| 13 | Tai O → Tung Chung | `NLB` corridor |
+| 14 | Ma On Shan → Hung Hom | `MTR` Tuen Ma Line direct corridor |
+| 15 | Wong Tai Sin → Ocean Park | `MTR` interchange via Admiralty/Diamond Hill (`>=240s` penalty) |
+| 16 | Tsing Yi → Disneyland | `MTR` transfer corridor |
+| 17 | Fanling → HKU | `MTR` cross-harbour via Admiralty |
+| 18 | Aberdeen → Causeway Bay | Same-side HK Island bus/GMB; no cross-harbour bus |
+| 19 | Tsuen Wan → Elements | Same-side `MTR`/bus; **MUST NOT** pick overpriced cross-harbour bus |

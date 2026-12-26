@@ -700,6 +700,12 @@ void main() {
           firstTime: '22:00:00',
           lastTime: '25:00:00',
         ),
+        RoutingFirstLast(
+          routeUid: 'CTB:N99:O:1',
+          dayType: 'sun',
+          firstTime: '06:00:00',
+          lastTime: '23:30:00',
+        ),
       ];
       final statusNearLast = computeServiceDotStatus(
         firstLastRows: rows,

@@ -11,14 +11,16 @@ import 'adapters/lrt_eta_adapter.dart';
 import 'adapters/mtr_bus_eta_adapter.dart';
 import 'adapters/mtr_eta_adapter.dart';
 import 'adapters/nlb_eta_adapter.dart';
+import 'adapters/sun_ferry_eta_adapter.dart';
+import 'adapters/tram_eta_adapter.dart';
 import 'eta_adapter.dart';
 import 'eta_models.dart';
 
-/// Coordinates direct Tier-A ETA lookups across all 7 live HK operator families.
+/// Coordinates direct Tier-A ETA lookups (plus Doll-approved HK Tramways `B_eta_exception`).
 ///
 /// Guarantees:
-/// - Strict Tier-A only: TRAM, FERRY, and LRTFeeder (`has_eta == 0`) immediately
-///   return [EtaStatus.staticOnly] with ZERO network requests.
+/// - Unmapped TRAM/FERRY stops/routes and LRTFeeder immediately return [EtaStatus.staticOnly]
+///   with ZERO network requests.
 /// - Per-request timeout enforcement.
 /// - Per-operator fault isolation: exceptions or timeouts in one operator never
 ///   propagate or disrupt concurrent requests for other operators.
@@ -35,6 +37,8 @@ class EtaCoordinator {
     MtrEtaAdapter? mtrAdapter,
     LrtEtaAdapter? lrtAdapter,
     MtrBusEtaAdapter? mtrBusAdapter,
+    TramEtaAdapter? tramAdapter,
+    SunFerryEtaAdapter? sunFerryAdapter,
   }) : _httpClient = httpClient ?? http.Client(),
        _ownsClient = httpClient == null,
        _clock = clock ?? DateTime.now,
@@ -44,7 +48,9 @@ class EtaCoordinator {
        _gmbAdapter = gmbAdapter ?? const GmbEtaAdapter(),
        _mtrAdapter = mtrAdapter ?? const MtrEtaAdapter(),
        _lrtAdapter = lrtAdapter ?? const LrtEtaAdapter(),
-       _mtrBusAdapter = mtrBusAdapter ?? const MtrBusEtaAdapter();
+       _mtrBusAdapter = mtrBusAdapter ?? const MtrBusEtaAdapter(),
+       _tramAdapter = tramAdapter ?? TramEtaAdapter(),
+       _sunFerryAdapter = sunFerryAdapter ?? SunFerryEtaAdapter();
 
   final http.Client _httpClient;
   final bool _ownsClient;
@@ -59,8 +65,10 @@ class EtaCoordinator {
   final MtrEtaAdapter _mtrAdapter;
   final LrtEtaAdapter _lrtAdapter;
   final MtrBusEtaAdapter _mtrBusAdapter;
+  final TramEtaAdapter _tramAdapter;
+  final SunFerryEtaAdapter _sunFerryAdapter;
 
-  /// Resolves the appropriate Tier-A adapter for [query], or `null` if unsupported.
+  /// Resolves the appropriate ETA adapter for [query], or `null` if static-only/unsupported.
   EtaAdapter? resolveAdapter(EtaQuery query) {
     if (TierAEtaGuard.isStaticOnly(query)) return null;
     final op = query.operatorCode.trim();
@@ -86,6 +94,10 @@ class EtaCoordinator {
         return _lrtAdapter;
       case 'MTR_BUS':
         return _mtrBusAdapter;
+      case 'TRAM':
+        return _tramAdapter;
+      case 'FERRY':
+        return _sunFerryAdapter;
       default:
         return null;
     }

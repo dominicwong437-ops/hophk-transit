@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import '../config/app_config.dart';
 import 'eta_models.dart';
+import 'tram_ferry_mappings.dart';
 
 typedef ClockFn = DateTime Function();
 
@@ -26,7 +27,8 @@ abstract class EtaAdapter {
 
 /// Runtime enforcement of Tier-A-only ETA API hosts from `pipeline/source_register.yaml`.
 ///
-/// Explicitly forbids Tier-B (`HKKF`) and excluded (`Fortune`, `TRAM`) hosts.
+/// Explicitly forbids unverified/gap/audited-none ferry hosts (HKKF, Fortune, Star Ferry).
+/// HK Tramways (`api.hktramways.com`) is isolated under [TramExceptionEtaGuard] per Doll `seq 66`.
 class TierAEtaGuard {
   TierAEtaGuard._();
 
@@ -34,11 +36,10 @@ class TierAEtaGuard {
     'data.etabus.gov.hk',
     'rt.data.gov.hk',
     'data.etagmb.gov.hk',
+    'www.sunferry.com.hk',
   };
 
   static const Set<String> staticOnlyOperators = {
-    'TRAM',
-    'FERRY',
     'LRTFeeder',
   };
 
@@ -51,7 +52,19 @@ class TierAEtaGuard {
   }
 
   static bool isStaticOnly(EtaQuery query) {
-    return !query.hasEta || staticOnlyOperators.contains(query.operatorCode);
+    if (staticOnlyOperators.contains(query.operatorCode)) return true;
+    final op = query.operatorCode.trim().toUpperCase();
+    // Mapped TRAM stops use the Doll-approved B_eta_exception adapter (seq 66);
+    // unmapped stops fail closed to Static Only.
+    if (op == 'TRAM') {
+      return !isTramEtaSupported(query.stopCode);
+    }
+    // Only the 8 verified Tier-A Sun Ferry directed routes support live ETA;
+    // all other ferries (HKKF/Fortune gap, Star Ferry/Kaito audited-none) fail closed.
+    if (op == 'FERRY') {
+      return !isSunFerryEtaSupported(query.routeCode, query.bound);
+    }
+    return !query.hasEta;
   }
 }
 

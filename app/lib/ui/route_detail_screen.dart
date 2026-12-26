@@ -4,6 +4,7 @@ import '../data/models.dart';
 import '../data/transit_repository.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
+import '../eta/tram_ferry_mappings.dart';
 import 'stop_eta_screen.dart';
 import 'widgets/eta_status_chip.dart';
 import 'widgets/operator_badge.dart';
@@ -224,7 +225,12 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
 
   Widget _buildStopTile(RouteDetail detail, RouteStopEntry entry) {
     final stop = entry.stop;
-    final hasLiveEta = entry.hasEta && detail.route.supportsLiveEta;
+    final op = detail.route.operatorCode;
+    final hasLiveEta = op == 'TRAM'
+        ? isTramEtaSupported(stop.stopCode)
+        : op == 'FERRY'
+            ? detail.route.supportsLiveEta
+            : (entry.hasEta && detail.route.supportsLiveEta);
     return Card(
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),

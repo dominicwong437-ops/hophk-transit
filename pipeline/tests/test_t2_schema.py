@@ -39,9 +39,13 @@ def test_source_register_schema_and_tiers():
     assert by_id["nlb_stop"]["licence_tier"] == "A"
     assert by_id["nlb_eta"]["licence_tier"] == "A"
 
-    # HKKF = Tier B, Fortune = excluded, DB/XB/PI/PTRAM = excluded
-    assert by_id["hkkf_route"]["licence_tier"] == "B"
-    assert by_id["fortune_ferry"]["licence_tier"] == "excluded"
+    # T20 ferry/tram verified tiers (core static stays strict Tier-A)
+    assert by_id["hkkf_route"]["licence_tier"] == "A"
+    assert by_id["hkkf_eta"]["licence_tier"] == "A"
+    assert by_id["sunferry_eta"]["licence_tier"] == "A"
+    assert by_id["fortune_ferry"]["licence_tier"] == "A"
+    assert by_id["tram_eta"]["licence_tier"] == "B_eta_exception"
+    assert by_id["star_ferry_eta"]["licence_tier"] == "excluded"
     assert by_id["gtfs_excluded_agencies"]["licence_tier"] == "excluded"
 
     # GTFS note must not falsely claim MTR heavy/AEL/LRT-rail coverage
@@ -51,8 +55,10 @@ def test_source_register_schema_and_tiers():
     # Helper skips non-Tier-A entries
     tier_a_ids = {e["source_id"] for e in filter_tier_a(data)}
     assert "nlb_route" in tier_a_ids
-    assert "hkkf_route" not in tier_a_ids
-    assert "fortune_ferry" not in tier_a_ids
+    assert "hkkf_route" in tier_a_ids
+    assert "sunferry_eta" in tier_a_ids
+    assert "tram_eta" not in tier_a_ids
+    assert "star_ferry_eta" not in tier_a_ids
     assert "gtfs_excluded_agencies" not in tier_a_ids
 
 

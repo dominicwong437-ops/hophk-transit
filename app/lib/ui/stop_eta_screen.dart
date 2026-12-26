@@ -45,7 +45,10 @@ class _StopEtaScreenState extends State<StopEtaScreen> {
       stopCode: widget.stopEntry.stop.stopCode,
       stopUid: widget.stopEntry.stop.stopUid,
       svcType: widget.route.svcType,
-      hasEta: widget.stopEntry.hasEta && widget.route.supportsLiveEta,
+      hasEta: (widget.route.operatorCode == 'TRAM' ||
+              widget.route.operatorCode == 'FERRY')
+          ? widget.route.supportsLiveEta
+          : (widget.stopEntry.hasEta && widget.route.supportsLiveEta),
       seq: widget.stopEntry.seq,
       origEn: widget.route.origEn,
       destEn: widget.route.destEn,
@@ -209,13 +212,23 @@ class _StopEtaScreenState extends State<StopEtaScreen> {
                 _buildErrorCard(res)
               else if (res.entries.isEmpty)
                 _buildEmptyCard(res)
-              else
+              else ...[
                 ...res.entries.asMap().entries.map(
                   (kv) => Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: _buildEtaEntryCard(kv.key + 1, kv.value, res.isStale),
                   ),
                 ),
+                if (res.message != null && res.message!.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2, left: 4),
+                    child: Text(
+                      res.message!,
+                      key: const Key('stop_eta_attribution'),
+                      style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                    ),
+                  ),
+              ],
             ],
             if (widget.firstLast.isNotEmpty) ...[
               const SizedBox(height: 16),

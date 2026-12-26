@@ -1,4 +1,6 @@
-// Domain models for HopHK Transit static SQLite records (DDL v2).
+// Domain models for HopHK Transit static SQLite records (DDL v2/v3).
+
+import '../eta/tram_ferry_mappings.dart';
 
 class TransitRoute {
   const TransitRoute({
@@ -37,10 +39,13 @@ class TransitRoute {
   /// Optional stop name that matched during FTS5/alias search.
   final String? matchedStopName;
 
-  bool get supportsLiveEta =>
-      operatorCode != 'TRAM' &&
-      operatorCode != 'FERRY' &&
-      operatorCode != 'LRTFeeder';
+  bool get supportsLiveEta {
+    if (operatorCode == 'LRTFeeder') return false;
+    if (operatorCode == 'FERRY') {
+      return isSunFerryEtaSupported(routeCode, bound);
+    }
+    return true;
+  }
 
   String get boundLabel => bound == 'I' ? 'Inbound' : 'Outbound';
 

@@ -371,8 +371,8 @@ def test_fetch_live_tier_a_security_retry_cache_and_fanout(tmp_path: Path):
         sleeper=fake_sleep,
     )
 
-    # Tier-B and excluded sources rejected before any transport call
-    for bad_sid in ("hkkf_route", "fortune_ferry", "tram_eta", "gtfs_excluded_agencies"):
+    # Non-Tier-A (B_eta_exception / excluded) sources rejected before any transport call
+    for bad_sid in ("tram_eta", "star_ferry_eta", "gtfs_excluded_agencies"):
         with pytest.raises(FetchError):
             fetcher.fetch_one(bad_sid, f"{bad_sid}.json")
 

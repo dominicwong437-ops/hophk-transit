@@ -309,24 +309,46 @@
 - source_id: tram_eta
   operator: TRAM
   data_type: eta
-  url: null
+  url: https://api.hktramways.com/api/v1/tram-eta/{station_code}/{direction}
   method: GET
-  licence_tier: excluded
-  licence_url: null
-  checked_at: "2026-12-26T02:22:20Z"
-  http_status: null
-  notes: "No open DATA.GOV.HK ETA endpoint verified; excluded from P1a."
+  licence_tier: B_eta_exception
+  licence_url: https://www.hktramways.com/en/disclaimer
+  checked_at: "2026-12-26T21:55:00Z"
+  http_status: 200
+  notes: "Doll-approved isolated operator_web ETA exception (T20, seq 66) — core static TRAM routes/stops/fares stay strict Tier-A TD GTFS. Verified live HTTP 200 JSON (eta_type ACTUAL|SCHEDULED, arriving_in mins, route_stations). Direction is eastbound|westbound. NO hardcoded API keys. 117/117 TD GTFS TRAM:99xxx poles mapped in app/lib/eta/tram_ferry_mappings.dart. Unmapped fail-closed to Static Only."
 
 - source_id: hkkf_route
   operator: HKKF
   data_type: static
   url: https://www.hkkfeta.com/opendata/route/
   method: GET
-  licence_tier: B
-  licence_url: https://www.hkkfeta.com/opendata/
-  checked_at: "2026-12-26T02:22:20Z"
+  licence_tier: A
+  licence_url: https://data.gov.hk/en-data/dataset/hkkf-hkkfdata-hkkf-eta-data
+  checked_at: "2026-12-26T21:55:00Z"
   http_status: 200
-  notes: "Deferred: fixture may stay in repo, MUST NOT ship/use in app/pipeline until terms verified Tier A."
+  notes: "Re-verified on DATA.GOV.HK (dataset hkkf-hkkfdata-hkkf-eta-data, DATA.GOV.HK Terms). HTTP 200 JSON returns 4 routes. Static DB stays TD GTFS; live ETA adapter deferred as gap (see hkkf_eta)."
+
+- source_id: hkkf_eta
+  operator: HKKF
+  data_type: eta
+  url: https://www.hkkfeta.com/opendata/eta/
+  method: GET
+  licence_tier: A
+  licence_url: https://data.gov.hk/en-data/dataset/hkkf-hkkfdata-hkkf-eta-data
+  checked_at: "2026-12-26T21:58:00Z"
+  http_status: 422
+  notes: "DATA.GOV.HK Tier-A dataset (hkkf-hkkfdata-hkkf-eta-data). Live ETA adapter GAP: /opendata/eta/ returns HTTP 422 'Incorrect parameter' / timeout without official API data-dictionary query schema; do NOT ship guessing adapter."
+
+- source_id: sunferry_eta
+  operator: SUN_FERRY
+  data_type: eta
+  url: https://www.sunferry.com.hk/eta/?route={route_code}
+  method: GET
+  licence_tier: A
+  licence_url: https://data.gov.hk/en-data/dataset/sunferry-eta-eta
+  checked_at: "2026-12-26T21:56:00Z"
+  http_status: 200
+  notes: "DATA.GOV.HK Tier-A dataset (sunferry-eta-eta, DATA.GOV.HK Terms, updated every 1 min). Verified HTTP 200 JSON on 8 directed routes: CECC/CCCE (FERRY:7005), CEMW/MWCE (FERRY:7006), NPHH/HHNP (FERRY:7019), NPKC/KCNP (FERRY:7020). Inter-island codes not yet exposed -> HTTP 500/422 gap."
 
 - source_id: ferry_gtfs
   operator: FERRY_GTFS
@@ -337,18 +359,29 @@
   licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_11-gtfs-headway
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
-  notes: "Scheduled ferry routes via TD GTFS agency_id=FERRY."
+  notes: "Scheduled ferry routes via TD GTFS agency_id=FERRY (104 directed routes, 58 route families)."
 
 - source_id: fortune_ferry
   operator: FORTUNE_FERRY
-  data_type: static
+  data_type: eta
+  url: https://www.hongkongwatertaxi.com.hk/eta/?route={route_code}
+  method: GET
+  licence_tier: A
+  licence_url: https://data.gov.hk/en-data/dataset/ff-fortune-schedule2
+  checked_at: "2026-12-26T21:55:00Z"
+  http_status: 403
+  notes: "DATA.GOV.HK Tier-A datasets (ff-fortune-schedule2, ff-watertaxi-schedule2). Live ETA adapter GAP: hongkongwatertaxi.com.hk returned HTTP 403 from VM (WAF/UA block); legacy fortuneferry.com.hk/eta/ returned HTTP 502. No bypass/scraping."
+
+- source_id: star_ferry_eta
+  operator: STAR_FERRY
+  data_type: eta
   url: null
   method: GET
   licence_tier: excluded
-  licence_url: null
-  checked_at: "2026-12-26T02:22:20Z"
+  licence_url: https://data.gov.hk/en-data/dataset/starferry-starferry-ferry-service-timetables-and-fare-tables-of-star-ferry
+  checked_at: "2026-12-26T21:55:00Z"
   http_status: null
-  notes: "Excluded in P1a (unstable/unverified terms)."
+  notes: "Audited-none (T20): DATA.GOV.HK publishes static Star Ferry timetables/fares only; no live ETA dataset exists."
 
 - source_id: gtfs_excluded_agencies
   operator: DB/XB/PI/PTRAM

@@ -84,7 +84,7 @@ void main() {
       final tramOnly = await repo.searchRoutes(operatorFilter: 'TRAM');
       expect(tramOnly, isNotEmpty);
       expect(tramOnly.every((r) => r.operatorCode == 'TRAM'), isTrue);
-      expect(tramOnly.every((r) => !r.supportsLiveEta), isTrue);
+      expect(tramOnly.every((r) => r.supportsLiveEta), isTrue);
     });
 
     test('getRouteDetail loads stops, sibling directions, and fares', () async {
@@ -188,12 +188,12 @@ void main() {
       await tester.tap(tramChip);
       await settleWithRealAsync(tester);
 
-      expect(find.text('Static'), findsWidgets);
+      expect(find.text('ETA'), findsWidgets);
       await tester.tap(find.textContaining('Kennedy Town').first);
       await settleWithRealAsync(tester);
 
-      // Now on RouteDetailScreen -> tap first stop -> StopEtaScreen displays Static Only.
-      expect(find.text('Static Only'), findsOneWidget);
+      // Now on RouteDetailScreen -> Live ETA badge shown; tapping fixture stop (unmapped code) fails closed to Static Only.
+      expect(find.text('Live ETA'), findsWidgets);
       await tester.tap(find.byType(ListTile).first);
       await settleWithRealAsync(tester);
 

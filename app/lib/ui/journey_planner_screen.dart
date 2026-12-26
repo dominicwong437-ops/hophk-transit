@@ -9,6 +9,7 @@ import '../disruptions/disruption_coordinator.dart';
 import '../disruptions/disruption_models.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
+import '../eta/tram_ferry_mappings.dart';
 import '../places/place_models.dart';
 import '../places/place_search_service.dart';
 import '../routing/routing.dart';
@@ -368,14 +369,16 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
         if (queryByKey.containsKey(key)) continue;
         final stop = graph?.stops[leg.fromStopUid];
         final route = graph?.routes[leg.routeUid];
-        final supportsEta = leg.operatorCode != 'TRAM' &&
-            leg.operatorCode != 'FERRY' &&
-            leg.operatorCode != 'LRTFeeder';
+        final stopCode = stop?.stopCode ?? leg.fromStopUid.split(':').last;
+        final supportsEta = leg.operatorCode != 'LRTFeeder' &&
+            (leg.operatorCode != 'FERRY' ||
+                isSunFerryEtaSupported(leg.routeCode, leg.bound)) &&
+            (leg.operatorCode != 'TRAM' || isTramEtaSupported(stopCode));
         queryByKey[key] = EtaQuery(
           operatorCode: leg.operatorCode,
           routeCode: leg.routeCode,
           bound: leg.bound,
-          stopCode: stop?.stopCode ?? leg.fromStopUid.split(':').last,
+          stopCode: stopCode,
           stopUid: leg.fromStopUid,
           svcType: route?.svcType ?? '1',
           hasEta: supportsEta,

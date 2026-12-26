@@ -83,6 +83,8 @@ WIKI_OP_TEMPLATE_MAP: dict[str, str] = {
     "NLB": "NLB",
     "GMB": "GMB",
     "HKGMB": "GMB",
+    "KNGMB": "GMB",
+    "NTGMB": "GMB",
     "CHT": "KMB+CTB",
     "EHT": "KMB+CTB",
     "WHC": "KMB+CTB",
@@ -95,6 +97,12 @@ WIKI_OP_TEMPLATE_MAP: dict[str, str] = {
     "LRTFEEDER": "MTR_BUS",
     "TRAM": "TRAM",
     "FERRY": "FERRY",
+}
+
+WIKI_GMB_REGION_PREFIX: dict[str, str] = {
+    "HKGMB": "HKI-",
+    "KNGMB": "KLN-",
+    "NTGMB": "NT-",
 }
 
 CONFIDENCE_RANK: dict[str, int] = {
@@ -395,7 +403,9 @@ def parse_kmb_bbi(
                 match_method = "any_stop"
                 ic_stop_code = None
             else:
-                m_code = re.search(r"\(([A-Z]{2}\d{3})\)", xchange.upper())
+                m_code = re.search(r"\(\s*([A-Z]{2}\d{3})\s*\)?\s*$", xchange.upper())
+                if not m_code:
+                    m_code = re.search(r"\(\s*([A-Z]{2}\d{3})\s*\)", xchange.upper())
                 if m_code:
                     match_method = "exact_stop_code"
                     ic_stop_code = m_code.group(1)
@@ -645,22 +655,32 @@ def parse_ctb_bbi(
 # ---------------------------------------------------------------------------
 
 def _extract_single_route(cell: str) -> tuple[str, str] | None:
-    """Extract a single (operator, route_code) from simple wiki cells like `{{CTB|1}}` or `{{MTR_BUS|506}}`."""
-    # Strip trailing direction notes in fullwidth parentheses.
+    """Extract a single (operator, route_code) from wiki cells like `{{CTB|1}}` or `{{HKGMB|4M}}`."""
     main = re.sub(r"（.*?）|\(.*?\)", "", cell).strip()
     matches = re.findall(r"\{\{\s*([A-Za-z_]+)\s*\|\s*([A-Za-z0-9]+)\s*\}\}", main)
     if len(matches) != 1:
         return None
     tmpl, rcode = matches[0]
-    op = WIKI_OP_TEMPLATE_MAP.get(tmpl.upper())
+    t_up = tmpl.upper()
+    op = WIKI_OP_TEMPLATE_MAP.get(t_up)
     if op is None:
         return None
-    return (op, rcode.upper())
+    rc_up = rcode.upper()
+    prefix = WIKI_GMB_REGION_PREFIX.get(t_up)
+    if prefix:
+        rc_up = f"{prefix}{rc_up}"
+    return (op, rc_up)
 
 
 def _clean_wiki_text(cell: str) -> str:
-    txt = re.sub(r"\[\[([^|\]]+\|)?([^\]]+)\]\]", r"\2", cell)
+    txt = re.sub(r"<!--.*?-->", "", cell, flags=re.S)
+    txt = re.sub(r"\{\{\s*[Rr]ef\s*\|[^}]*\}\}", "", txt)
+    txt = re.sub(r"<ref[^>]*>.*?</ref>", "", txt, flags=re.S | re.I)
+    txt = re.sub(r"<ref[^/>]*/>", "", txt, flags=re.I)
+    txt = re.sub(r"\[\[([^|\]]+\|)?([^\]]+)\]\]", r"\2", txt)
     txt = re.sub(r"\{\{\s*[Bb][Tt]\s*\|\s*([^}]+)\}\}", r"\1", txt)
+    txt = re.sub(r"\{\{\s*[Ss]tn\s*\|\s*([^}|]+)(?:\|[^}]*)?\}\}", r"\1站", txt)
+    txt = re.sub(r"'''?", "", txt)
     txt = re.sub(r"<[^>]+>", " ", txt)
     return re.sub(r"\s+", " ", txt).strip()
 
@@ -671,6 +691,336 @@ def _parse_wiki_window(cell: str) -> int | None:
         return None
     val = int(m.group(1))
     return val if val > 0 else None
+
+
+def _strip_cell_attr(cell_raw: str) -> tuple[int, int, str]:
+    """Return (rowspan, colspan, content) for a MediaWiki table cell."""
+    rspan = 1
+    cspan = 1
+    if "|" in cell_raw and not cell_raw.lstrip().startswith(("[[", "{{", "'''[[", "'''{{")):
+        attr, content = cell_raw.split("|", 1)
+        if re.search(r"\b(rowspan|colspan|width|style|align|class)\s*=", attr, re.I):
+            m_rs = re.search(r"rowspan\s*=\s*['\"]?(\d+)", attr, re.I)
+            m_cs = re.search(r"colspan\s*=\s*['\"]?(\d+)", attr, re.I)
+            if m_rs:
+                rspan = max(1, int(m_rs.group(1)))
+            if m_cs:
+                cspan = max(1, int(m_cs.group(1)))
+            return rspan, cspan, content.strip()
+    return rspan, cspan, cell_raw.strip()
+
+
+def _parse_mtr_interchange_table(
+    tbl_body: str,
+    *,
+    page_title: str,
+    rev_id: str,
+    source_id: str,
+    source_url: str,
+    fetched_at: str,
+    recheck_after: str,
+    effective_from: str | None,
+    effective_to: str | None,
+) -> tuple[list[BbiRule], list[dict[str, Any]]]:
+    """Parse live hkrail `港鐵轉乘優惠` MTR-centric tables (colspan=3 + rowspan)."""
+    rules: list[BbiRule] = []
+    quarantine: list[dict[str, Any]] = []
+    rows = re.split(r"\n\|-[^\n]*\n", tbl_body)
+    rowspans: dict[int, tuple[int, str]] = {}
+
+    for row_text in rows:
+        lines = [ln.strip() for ln in row_text.splitlines() if ln.strip() and not ln.strip().startswith("|-")]
+        if not lines or all(ln.startswith("!") for ln in lines):
+            continue
+        raw_cells: list[str] = []
+        for ln in lines:
+            if ln.startswith("!"):
+                continue
+            if ln.startswith("|"):
+                raw_cells.append(ln[1:].strip())
+        if not raw_cells:
+            continue
+
+        cols: list[str] = []
+        rc_idx = 0
+        col_i = 0
+        while col_i < 7:
+            if col_i in rowspans:
+                rem, val = rowspans[col_i]
+                cols.append(val)
+                if rem <= 1:
+                    del rowspans[col_i]
+                else:
+                    rowspans[col_i] = (rem - 1, val)
+                col_i += 1
+                continue
+            if rc_idx >= len(raw_cells):
+                break
+            rspan, cspan, cell_text = _strip_cell_attr(raw_cells[rc_idx])
+            rc_idx += 1
+            for offset in range(cspan):
+                if col_i + offset >= 7:
+                    break
+                cols.append(cell_text)
+                if rspan > 1:
+                    rowspans[col_i + offset] = (rspan - 1, cell_text)
+            col_i += cspan
+
+        if len(cols) < 6:
+            quarantine.append({
+                "source_id": source_id,
+                "reason": "short_wiki_row",
+                "page": page_title,
+                "raw": " | ".join(cols)[:120],
+            })
+            continue
+
+        route_pair = _extract_single_route(cols[0])
+        if route_pair is None:
+            quarantine.append({
+                "source_id": source_id,
+                "reason": "unparseable_wiki_route",
+                "page": page_title,
+                "from_raw": cols[0][:60],
+                "to_raw": "MTR",
+            })
+            continue
+
+        op, rcode = route_pair
+        station_clean = _clean_wiki_text(cols[4])
+        disc_clean = _clean_wiki_text(cols[5])
+        if "／" in disc_clean or "/" in disc_clean:
+            quarantine.append({
+                "source_id": source_id,
+                "reason": "tiered_wiki_discount",
+                "page": page_title,
+                "route": f"{op}:{rcode}",
+                "raw": disc_clean[:60],
+            })
+            continue
+        m_amt = re.fullmatch(r"\$([0-9]+(?:\.[0-9]+)?)", disc_clean)
+        if not m_amt:
+            quarantine.append({
+                "source_id": source_id,
+                "reason": "unparseable_discount",
+                "page": page_title,
+                "route": f"{op}:{rcode}",
+                "raw": disc_clean[:60],
+            })
+            continue
+        amount_cents = _parse_cents(m_amt.group(1))
+        if amount_cents is None:
+            continue
+
+        disc_order = resolve_discount_order("MTR", op, source_kind="wiki")
+        if disc_order is None:
+            quarantine.append({
+                "source_id": source_id,
+                "reason": "unknown_discount_order",
+                "page": page_title,
+                "from_op": "MTR",
+                "from_route": "*",
+                "to_op": op,
+                "to_route": rcode,
+                "raw": disc_clean[:60],
+            })
+            continue
+
+        # Handle multi-station interchange cells like `啟德站／宋皇臺站`
+        stations = [s.strip() for s in re.split(r"[／/]", station_clean) if s.strip()]
+        if not stations:
+            stations = [""]
+        for st_name in stations:
+            for (f_op, f_r, t_op, t_r) in (
+                ("MTR", "*", op, rcode),
+                (op, rcode, "MTR", "*"),
+            ):
+                rid = _make_rule_id(
+                    source_id=source_id,
+                    scheme_id=f"WIKI:{page_title}",
+                    from_op=f_op,
+                    from_route=f_r,
+                    from_bound=None,
+                    to_op=t_op,
+                    to_route=t_r,
+                    to_bound=None,
+                    interchange_name=st_name,
+                    discount_type="fixed_off",
+                    amount_cents=amount_cents,
+                    window_min=60,
+                )
+                rules.append(
+                    BbiRule(
+                        rule_id=rid,
+                        scheme_id=f"WIKI:{page_title}",
+                        from_op=f_op,
+                        from_route=f_r,
+                        from_bound=None,
+                        to_op=t_op,
+                        to_route=t_r,
+                        to_bound=None,
+                        interchange_stop_uid=None,
+                        interchange_group_id=None,
+                        interchange_name=st_name or None,
+                        match_method="unresolved_name" if st_name else "any_stop",
+                        window_min=60,
+                        discount_type="fixed_off",
+                        amount_cents=amount_cents,
+                        discount_order=disc_order,
+                        adult_octopus_only=1,
+                        max_successive=1,
+                        source_id=source_id,
+                        confidence="community_wiki",
+                        source_url=source_url,
+                        rev_id=rev_id,
+                        raw_discount_text=f"減 ${m_amt.group(1)}",
+                        fetched_at=fetched_at,
+                        effective_from=effective_from,
+                        effective_to=effective_to,
+                        recheck_after=recheck_after,
+                    )
+                )
+    return rules, quarantine
+
+
+def _parse_fandom_scheme_page(
+    wikitext: str,
+    *,
+    page_title: str,
+    rev_id: str,
+    source_id: str,
+    source_url: str,
+    fetched_at: str,
+    recheck_after: str,
+    effective_from: str | None,
+    effective_to: str | None,
+) -> tuple[list[BbiRule], list[dict[str, Any]]] | None:
+    """Parse live hkbus scheme pages (`九巴與香港電車轉乘優惠計劃`, `九巴與進智公交轉乘優惠計劃`)."""
+    wt_clean = re.sub(r"<!--.*?-->", "", wikitext, flags=re.S)
+    if page_title.strip() == "九巴與香港電車轉乘優惠計劃":
+        bus_codes = sorted(set(re.findall(r"\{\{\s*(?:CHT|EHT|WHC|KMB)\s*\|\s*([A-Za-z0-9]+)\s*\}\}", wt_clean)))
+        if not bus_codes:
+            return None
+        m_amt = re.search(r"車資折扣[，,]即\$([0-9]+(?:\.[0-9]+)?)", wt_clean)
+        tram_cents = _parse_cents(m_amt.group(1)) if m_amt else 330
+        rules: list[BbiRule] = []
+        for raw_c in bus_codes:
+            rc = raw_c.upper()
+            # Bus -> Tram: free, 180 min; Tram -> Bus: fixed_off $3.3, 60 min (KMB-offered, JoyYou excluded).
+            for f_op, f_r, t_op, t_r, d_type, amt, win, rtxt in (
+                ("KMB", rc, "TRAM", "*", "free", None, 180, "免費 [joyyou_excluded]"),
+                ("TRAM", "*", "KMB", rc, "fixed_off", tram_cents, 60, f"減 ${(tram_cents or 0)/100:.1f} [joyyou_excluded]"),
+            ):
+                rid = _make_rule_id(
+                    source_id=source_id,
+                    scheme_id=f"WIKI:{page_title}",
+                    from_op=f_op,
+                    from_route=f_r,
+                    from_bound=None,
+                    to_op=t_op,
+                    to_route=t_r,
+                    to_bound=None,
+                    interchange_name=None,
+                    discount_type=d_type,
+                    amount_cents=amt,
+                    window_min=win,
+                )
+                rules.append(
+                    BbiRule(
+                        rule_id=rid,
+                        scheme_id=f"WIKI:{page_title}",
+                        from_op=f_op,
+                        from_route=f_r,
+                        from_bound=None,
+                        to_op=t_op,
+                        to_route=t_r,
+                        to_bound=None,
+                        interchange_stop_uid=None,
+                        interchange_group_id=None,
+                        interchange_name=None,
+                        match_method="any_stop",
+                        window_min=win,
+                        discount_type=d_type,
+                        amount_cents=amt,
+                        discount_order="before_concession",
+                        adult_octopus_only=1,
+                        max_successive=1,
+                        source_id=source_id,
+                        confidence="community_wiki",
+                        source_url=source_url,
+                        rev_id=rev_id,
+                        raw_discount_text=rtxt,
+                        fetched_at=fetched_at,
+                        effective_from=effective_from,
+                        effective_to=effective_to,
+                        recheck_after=recheck_after,
+                    )
+                )
+        return rules, []
+
+    if page_title.strip() == "九巴與進智公交轉乘優惠計劃":
+        tables = list(re.finditer(r"\{\|[^\n]*wikitable[^\n]*\n(.*?)\n\|\}", wt_clean, re.S))
+        if len(tables) < 2:
+            return None
+        bus_codes = sorted(set(re.findall(r"\{\{\s*(?:CHT|EHT|WHC|KMB)\s*\|\s*([A-Za-z0-9]+)\s*\}\}", tables[0].group(1))))
+        gmb_codes = sorted(set(f"HKI-{c.upper()}" for c in re.findall(r"\{\{\s*HKGMB\s*\|\s*([A-Za-z0-9]+)\s*\}\}", tables[1].group(1))))
+        if not bus_codes or not gmb_codes:
+            return None
+        m_amt = re.search(r"可獲\$([0-9]+(?:\.[0-9]+)?)折扣", wt_clean)
+        cents = _parse_cents(m_amt.group(1)) if m_amt else 100
+        raw_txt = f"減 ${(cents or 0)/100:.1f} [joyyou_excluded]"
+        rules = []
+        for bc_raw in bus_codes:
+            bc = bc_raw.upper()
+            for gc in gmb_codes:
+                for f_op, f_r, t_op, t_r in (("KMB", bc, "GMB", gc), ("GMB", gc, "KMB", bc)):
+                    rid = _make_rule_id(
+                        source_id=source_id,
+                        scheme_id=f"WIKI:{page_title}",
+                        from_op=f_op,
+                        from_route=f_r,
+                        from_bound=None,
+                        to_op=t_op,
+                        to_route=t_r,
+                        to_bound=None,
+                        interchange_name=None,
+                        discount_type="fixed_off",
+                        amount_cents=cents,
+                        window_min=180,
+                    )
+                    rules.append(
+                        BbiRule(
+                            rule_id=rid,
+                            scheme_id=f"WIKI:{page_title}",
+                            from_op=f_op,
+                            from_route=f_r,
+                            from_bound=None,
+                            to_op=t_op,
+                            to_route=t_r,
+                            to_bound=None,
+                            interchange_stop_uid=None,
+                            interchange_group_id=None,
+                            interchange_name=None,
+                            match_method="any_stop",
+                            window_min=180,
+                            discount_type="fixed_off",
+                            amount_cents=cents,
+                            discount_order="before_concession",
+                            adult_octopus_only=1,
+                            max_successive=1,
+                            source_id=source_id,
+                            confidence="community_wiki",
+                            source_url=source_url,
+                            rev_id=rev_id,
+                            raw_discount_text=raw_txt,
+                            fetched_at=fetched_at,
+                            effective_from=effective_from,
+                            effective_to=effective_to,
+                            recheck_after=recheck_after,
+                        )
+                    )
+        return rules, []
+    return None
 
 
 def parse_fandom_bbi_wikitext(
@@ -684,18 +1034,48 @@ def parse_fandom_bbi_wikitext(
     effective_from: str | None = None,
     effective_to: str | None = None,
 ) -> tuple[list[BbiRule], list[dict[str, Any]]]:
-    """Conservatively parse simple 7-col HK Bus / Rail Wiki BBI tables.
-
-    Handles `rowspan` carry-forward. Any multi-route, unknown template,
-    unparseable discount/window cell, or unknown discount_order is quarantined
-    fail-closed (never guessed).
+    """Parse HK Bus / Rail Wiki BBI tables (7-col bus schema, hkrail MTR-centric tables,
+    and hkbus cross-operator scheme pages). Any ambiguous/multi-route/unknown discount_order
+    row is quarantined fail-closed (never guessed).
     """
+    recheck_after = _iso_date_plus_days(fetched_at, DEFAULT_WIKI_RECHECK_DAYS)
+    scheme_res = _parse_fandom_scheme_page(
+        wikitext,
+        page_title=page_title,
+        rev_id=rev_id,
+        source_id=source_id,
+        source_url=source_url,
+        fetched_at=fetched_at,
+        recheck_after=recheck_after,
+        effective_from=effective_from,
+        effective_to=effective_to,
+    )
+    if scheme_res is not None:
+        return scheme_res
+
     rules: list[BbiRule] = []
     quarantine: list[dict[str, Any]] = []
-    recheck_after = _iso_date_plus_days(fetched_at, DEFAULT_WIKI_RECHECK_DAYS)
 
     for tbl_m in re.finditer(r"\{\|[^\n]*wikitable[^\n]*\n(.*?)\n\|\}", wikitext, re.S):
         tbl_body = tbl_m.group(1)
+        if ("指定轉車站" in tbl_body and "成人可享每程優惠" in tbl_body) and (
+            "小巴路綫" in tbl_body or "巴士路綫" in tbl_body
+        ):
+            r_sub, q_sub = _parse_mtr_interchange_table(
+                tbl_body,
+                page_title=page_title,
+                rev_id=rev_id,
+                source_id=source_id,
+                source_url=source_url,
+                fetched_at=fetched_at,
+                recheck_after=recheck_after,
+                effective_from=effective_from,
+                effective_to=effective_to,
+            )
+            rules.extend(r_sub)
+            quarantine.extend(q_sub)
+            continue
+
         rows = re.split(r"\n\|-[^\n]*\n", tbl_body)
         rowspans: dict[int, tuple[int, str]] = {}
         for row_text in rows:
@@ -725,20 +1105,11 @@ def parse_fandom_bbi_wikitext(
                     continue
                 if rc_idx >= len(raw_cells):
                     break
-                cell_raw = raw_cells[rc_idx]
+                rspan, _cspan, cell_text = _strip_cell_attr(raw_cells[rc_idx])
                 rc_idx += 1
-                span = 1
-                if "|" in cell_raw and not cell_raw.startswith(("[[", "{{")):
-                    attr, content = cell_raw.split("|", 1)
-                    m_rs = re.search(r"rowspan\s*=\s*['\"]?(\d+)", attr, re.I)
-                    if m_rs:
-                        span = int(m_rs.group(1))
-                    cell_text = content.strip()
-                else:
-                    cell_text = cell_raw
                 cols.append(cell_text)
-                if span > 1:
-                    rowspans[col_i] = (span - 1, cell_text)
+                if rspan > 1:
+                    rowspans[col_i] = (rspan - 1, cell_text)
 
             if len(cols) < 6:
                 quarantine.append({
@@ -901,14 +1272,53 @@ def _norm_name(s: str | None) -> str:
     return re.sub(r"[\s,、\-()（）]", "", s.strip().upper())
 
 
+def _norm_stop_name(s: str | None) -> str:
+    if not s:
+        return ""
+    out = s.strip().upper().replace("邨", "村")
+    out = out.replace("巴士總站", "").replace("總站", "").replace("轉車站", "").replace("站", "")
+    out = re.sub(r"[\s,、\-–—·\.。()（）\[\]]", "", out)
+    # Canonical HK tunnel shorthands used in KMB BBI JSON vs official stop API names.
+    if out == "西隧":
+        return "西區海底隧道"
+    if out == "東隧":
+        return "東區海底隧道"
+    if out == "紅隧":
+        return "紅磡海底隧道"
+    return out
+
+
+def _extract_kmb_legacy_code_and_name(raw_name: str) -> tuple[str | None, str]:
+    m = re.search(r"\(\s*([A-Z]{2}\d{3})\s*\)?\s*$", raw_name.upper())
+    if not m:
+        m = re.search(r"\(\s*([A-Z]{2}\d{3})\s*\)", raw_name.upper())
+    code = m.group(1) if m else None
+    clean = re.sub(r"\(\s*[A-Z]{2}\d{3}\s*\)?", "", raw_name, flags=re.I).strip()
+    return code, clean
+
+
 def resolve_bbi_rules_against_db(
     conn: sqlite3.Connection,
     rules: list[BbiRule],
 ) -> tuple[list[BbiRule], dict[str, int]]:
-    """Resolve interchange_stop_uid / group_id and measure route/stop resolution rates."""
+    """Resolve interchange_stop_uid / group_id deterministically and measure resolution rates.
+
+    Pass 1: exact stop_code, joint-op aware route+bound stop name match (collapsing multi-bay
+            hits when all share exactly 1 physical_stop_group), collecting votes for KMB legacy
+            5-char codes (e.g. YT562, KC714).
+    Pass 2: apply unambiguous legacy_code -> stop_uid map (100% consensus or >=85% w/ >=3 votes),
+            then exact global name / stop_group fallback. Ambiguous stays unresolved (never guessed).
+    """
+    from collections import defaultdict
+
     route_codes: set[tuple[str, str]] = set()
     for op, rcode in conn.execute("SELECT operator, route_code FROM route"):
-        route_codes.add((str(op or "").upper(), str(rcode or "").upper()))
+        op_u = str(op or "").upper()
+        rc_u = str(rcode or "").upper()
+        route_codes.add((op_u, rc_u))
+        if "+" in op_u:
+            for part in op_u.split("+"):
+                route_codes.add((part.strip(), rc_u))
 
     stops_by_code: dict[str, str] = {}
     stops_by_name_zh: dict[str, str] = {}
@@ -927,61 +1337,160 @@ def resolve_bbi_rules_against_db(
         if nen and nen not in stops_by_name_en:
             stops_by_name_en[nen] = su
 
+    stop_to_groups: dict[str, set[str]] = defaultdict(set)
+    for gid, su in conn.execute("SELECT group_id, stop_uid FROM physical_stop_group"):
+        stop_to_groups[str(su)].add(str(gid))
+
     groups_by_name: dict[str, str] = {}
     for gid, gzh, gen in conn.execute("SELECT group_id, name_zh, name_en FROM stop_group"):
         if gzh:
             groups_by_name[_norm_name(gzh)] = str(gid)
+            groups_by_name[_norm_stop_name(gzh)] = str(gid)
         if gen:
             groups_by_name[_norm_name(gen)] = str(gid)
+
+    # Index route_stop poles by (op, route_code, bound), expanding joint-op routes.
+    route_stops_idx: dict[tuple[str, str, str], list[tuple[str, str, str]]] = defaultdict(list)
+    for op, rc, bound, su, nzh, nen in conn.execute(
+        """
+        SELECT r.operator, r.route_code, r.bound, s.stop_uid, s.name_zh, s.name_en
+        FROM route r
+        JOIN route_stop rs ON rs.route_uid = r.route_uid
+        JOIN stop s ON s.stop_uid = rs.stop_uid
+        WHERE r.operator IN ('KMB', 'LWB', 'CTB', 'KMB+CTB', 'LWB+CTB', 'MTR', 'GMB')
+        """
+    ):
+        op_u = str(op or "").upper()
+        rc_u = str(rc or "").upper()
+        b_u = str(bound or "").upper()
+        entry = (str(su), _norm_stop_name(nzh), _norm_name(nen))
+        ops = [p.strip() for p in op_u.split("+")] if "+" in op_u else [op_u]
+        for o in ops:
+            route_stops_idx[(o, rc_u, b_u)].append(entry)
+            route_stops_idx[(o, rc_u, "")].append(entry)
+
+    def _match_route_poles(r: BbiRule, clean_name: str) -> tuple[str | None, str | None, str | None]:
+        """Return (stop_uid, group_id, match_method) or (None, None, None)."""
+        rs = route_stops_idx.get((r.from_op.upper(), r.from_route.upper(), (r.from_bound or "").upper()))
+        if not rs:
+            rs = route_stops_idx.get((r.from_op.upper(), r.from_route.upper(), ""))
+        if not rs:
+            return None, None, None
+        n_full = _norm_stop_name(clean_name)
+        parts = [_norm_stop_name(p) for p in re.split(r"\s*[-–—]\s*", clean_name) if p.strip()]
+        n_sub = parts[-1] if len(parts) >= 2 and len(parts[-1]) >= 2 else ""
+        n_en = _norm_name(clean_name)
+        hits: set[str] = set()
+        for su, s_zh, s_en in rs:
+            if n_full and s_zh and (n_full == s_zh or n_full in s_zh or s_zh in n_full):
+                hits.add(su)
+            elif n_sub and s_zh and (n_sub == s_zh or n_sub in s_zh):
+                hits.add(su)
+            elif n_en and s_en and len(n_en) >= 4 and (n_en == s_en or n_en in s_en):
+                hits.add(su)
+        if len(hits) == 1:
+            return next(iter(hits)), None, "route_name_match"
+        if len(hits) > 1:
+            if all(stop_to_groups.get(su) for su in hits):
+                common = set.intersection(*(stop_to_groups[su] for su in hits))
+                if len(common) == 1:
+                    return None, next(iter(common)), "stop_group"
+        return None, None, None
+
+    # Pass 1: collect direct deterministic matches + legacy-code consensus votes.
+    pass1_results: list[tuple[str | None, str | None, str | None, str | None]] = []
+    code_votes: dict[str, Counter[str]] = defaultdict(Counter)
+    for r in rules:
+        if r.match_method == "any_stop":
+            pass1_results.append((None, None, "any_stop", None))
+            continue
+        if r.match_method == "exact_stop_code" and r.interchange_stop_uid and r.interchange_stop_uid.startswith("CODE:"):
+            raw_code = r.interchange_stop_uid[5:]
+            mapped = stops_by_code.get(raw_code)
+            if mapped:
+                pass1_results.append((mapped, None, "exact_stop_code", raw_code))
+                continue
+            _, clean_name = _extract_kmb_legacy_code_and_name(r.interchange_name or "")
+            su, gid, mm = _match_route_poles(r, clean_name) if clean_name else (None, None, None)
+            if mm == "route_name_match" and su:
+                code_votes[raw_code][su] += 1
+            pass1_results.append((su, gid, mm, raw_code))
+            continue
+        if r.match_method == "unresolved_name" and r.interchange_name:
+            lcode, clean_name = _extract_kmb_legacy_code_and_name(r.interchange_name)
+            su, gid, mm = _match_route_poles(r, clean_name)
+            if mm == "route_name_match" and su and lcode:
+                code_votes[lcode][su] += 1
+            pass1_results.append((su, gid, mm, lcode))
+            continue
+        pass1_results.append((r.interchange_stop_uid, r.interchange_group_id, r.match_method, None))
+
+    # Build strict unambiguous legacy_code -> stop_uid map.
+    unambig_legacy_map: dict[str, str] = {}
+    for code, cnt in code_votes.items():
+        if len(cnt) == 1:
+            unambig_legacy_map[code] = next(iter(cnt))
+        else:
+            top, top_n = cnt.most_common(1)[0]
+            total_n = sum(cnt.values())
+            if top_n >= 3 and (top_n / total_n) >= 0.85:
+                unambig_legacy_map[code] = top
 
     resolved: list[BbiRule] = []
     route_ok = 0
     stop_ok = 0
-    for r in rules:
-        if (r.from_op.upper(), r.from_route.upper()) in route_codes and (
-            r.to_op.upper(),
-            r.to_route.upper(),
-        ) in route_codes:
+    for r, (p_su, p_gid, p_mm, lcode) in zip(rules, pass1_results):
+        from_ok = r.from_route == "*" or (r.from_op.upper(), r.from_route.upper()) in route_codes
+        to_ok = r.to_route == "*" or (r.to_op.upper(), r.to_route.upper()) in route_codes
+        if from_ok and to_ok:
             route_ok += 1
 
-        stop_uid = r.interchange_stop_uid
-        group_id = r.interchange_group_id
-        method = r.match_method
+        stop_uid = p_su
+        group_id = p_gid
+        method = p_mm or "unresolved_name"
 
-        if method == "exact_stop_code" and stop_uid and stop_uid.startswith("CODE:"):
-            raw_code = stop_uid[5:]
-            mapped = stops_by_code.get(raw_code)
-            if mapped:
-                stop_uid = mapped
+        if stop_uid or group_id or method == "any_stop":
+            stop_ok += 1
+        elif lcode and lcode in unambig_legacy_map:
+            stop_uid = unambig_legacy_map[lcode]
+            method = "legacy_code_map"
+            stop_ok += 1
+        elif r.interchange_name:
+            _, clean_name = _extract_kmb_legacy_code_and_name(r.interchange_name)
+            norm_raw = _norm_name(clean_name)
+            norm_st = _norm_stop_name(clean_name)
+            if norm_raw in stops_by_name_zh:
+                stop_uid = stops_by_name_zh[norm_raw]
+                method = "name_match"
+                stop_ok += 1
+            elif norm_raw in stops_by_name_en:
+                stop_uid = stops_by_name_en[norm_raw]
+                method = "name_match"
+                stop_ok += 1
+            elif norm_raw in groups_by_name:
+                group_id = groups_by_name[norm_raw]
+                method = "stop_group"
+                stop_ok += 1
+            elif norm_st in groups_by_name:
+                group_id = groups_by_name[norm_st]
+                method = "stop_group"
                 stop_ok += 1
             else:
                 stop_uid = None
                 method = "unresolved_name"
-        elif method == "any_stop":
-            stop_ok += 1
-        elif method == "unresolved_name" and r.interchange_name:
-            norm = _norm_name(r.interchange_name)
-            if norm in stops_by_name_zh:
-                stop_uid = stops_by_name_zh[norm]
-                method = "name_match"
-                stop_ok += 1
-            elif norm in stops_by_name_en:
-                stop_uid = stops_by_name_en[norm]
-                method = "name_match"
-                stop_ok += 1
-            elif norm in groups_by_name:
-                group_id = groups_by_name[norm]
-                method = "stop_group"
-                stop_ok += 1
-        elif stop_uid or group_id:
-            stop_ok += 1
+        else:
+            stop_uid = None
+            method = "unresolved_name"
 
+        # Drop redundant raw interchange_name once resolved (saves ~3 MB in live v3 SQLite).
+        kept_name = r.interchange_name if method == "unresolved_name" else None
         resolved.append(
             BbiRule(
                 **{
                     **r.__dict__,
                     "interchange_stop_uid": stop_uid,
                     "interchange_group_id": group_id,
+                    "interchange_name": kept_name,
                     "match_method": method,
                 }
             )
@@ -990,6 +1499,8 @@ def resolve_bbi_rules_against_db(
     return resolved, {
         "route_resolved_count": route_ok,
         "stop_resolved_count": stop_ok,
+        "legacy_codes_mapped": len(unambig_legacy_map),
+        "legacy_codes_ambiguous": len(code_votes) - len(unambig_legacy_map),
     }
 
 
@@ -1176,29 +1687,60 @@ def load_bbi_to_sqlite(
     resolved_rules, res_stats = resolve_bbi_rules_against_db(conn, deduped_rules)
 
     conn.execute("DELETE FROM bbi_rule")
+    conn.execute("DELETE FROM bbi_source_meta")
+    conn.execute("DELETE FROM bbi_text")
+
+    meta_ids: dict[tuple[str, str, str | None, str | None, str, str], int] = {}
+    text_ids: dict[str, int] = {}
+
+    def _get_meta_id(r: BbiRule) -> int:
+        key = (r.source_id, r.confidence, r.source_url, r.rev_id, r.fetched_at, r.recheck_after)
+        mid = meta_ids.get(key)
+        if mid is None:
+            mid = len(meta_ids) + 1
+            meta_ids[key] = mid
+            conn.execute(
+                """
+                INSERT INTO bbi_source_meta (meta_id, source_id, confidence, source_url, rev_id, fetched_at, recheck_after)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (mid, r.source_id, r.confidence, r.source_url, r.rev_id, r.fetched_at, r.recheck_after),
+            )
+        return mid
+
+    def _get_text_id(text: str) -> int:
+        tid = text_ids.get(text)
+        if tid is None:
+            tid = len(text_ids) + 1
+            text_ids[text] = tid
+            conn.execute("INSERT INTO bbi_text (text_id, text) VALUES (?, ?)", (tid, text))
+        return tid
+
     conn.executemany(
         """
         INSERT INTO bbi_rule (
-            rule_id, scheme_id, from_op, from_route, from_bound, to_op, to_route, to_bound,
+            id, meta_id, scheme_text_id, from_op, from_route, from_bound, to_op, to_route, to_bound,
             interchange_stop_uid, interchange_group_id, interchange_name, match_method,
             window_min, discount_type, amount_cents, discount_order, adult_octopus_only,
-            max_successive, source_id, confidence, source_url, rev_id, raw_discount_text,
-            fetched_at, effective_from, effective_to, recheck_after
+            max_successive, raw_text_id, effective_from, effective_to
         ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )
         """,
         [
             (
-                r.rule_id, r.scheme_id, r.from_op, r.from_route, r.from_bound,
-                r.to_op, r.to_route, r.to_bound, r.interchange_stop_uid,
-                r.interchange_group_id, r.interchange_name, r.match_method,
-                r.window_min, r.discount_type, r.amount_cents, r.discount_order,
-                r.adult_octopus_only, r.max_successive, r.source_id, r.confidence,
-                r.source_url, r.rev_id, r.raw_discount_text, r.fetched_at,
-                r.effective_from, r.effective_to, r.recheck_after,
+                idx,
+                _get_meta_id(r),
+                _get_text_id(r.scheme_id) if r.scheme_id else None,
+                r.from_op, r.from_route, r.from_bound,
+                r.to_op, r.to_route, r.to_bound,
+                r.interchange_stop_uid, r.interchange_group_id, r.interchange_name,
+                r.match_method, r.window_min, r.discount_type, r.amount_cents,
+                r.discount_order, r.adult_octopus_only, r.max_successive,
+                _get_text_id(r.raw_discount_text),
+                r.effective_from, r.effective_to,
             )
-            for r in resolved_rules
+            for idx, r in enumerate(resolved_rules, start=1)
         ],
     )
 
@@ -1206,7 +1748,9 @@ def load_bbi_to_sqlite(
     total_final = len(resolved_rules)
     q_reasons = Counter(str(q.get("reason") or "unknown") for q in all_quarantine)
     by_op: Counter[str] = Counter()
+    by_method: Counter[str] = Counter()
     for r in resolved_rules:
+        by_method[r.match_method] += 1
         for op in {r.from_op.upper(), r.to_op.upper()}:
             by_op[op] += 1
 
@@ -1222,9 +1766,14 @@ def load_bbi_to_sqlite(
         "stop_resolved_count": res_stats["stop_resolved_count"],
         "route_resolution_rate": round(res_stats["route_resolved_count"] / total_final, 4) if total_final else 0.0,
         "stop_resolution_rate": round(res_stats["stop_resolved_count"] / total_final, 4) if total_final else 0.0,
+        "legacy_codes_mapped": res_stats.get("legacy_codes_mapped", 0),
+        "legacy_codes_ambiguous": res_stats.get("legacy_codes_ambiguous", 0),
+        "match_method_counts": dict(sorted(by_method.items())),
         "deduped_count": deduped_count,
         "precedence_overrides": overrides,
         "by_operator": dict(sorted(by_op.items())),
         "audited_none_operators": list(AUDITED_NONE_OPERATORS),
         "by_source": by_source,
+        "bbi_source_meta_count": len(meta_ids),
+        "bbi_text_count": len(text_ids),
     }

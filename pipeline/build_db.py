@@ -805,7 +805,14 @@ def evaluate_gates(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bbi_rule'"
     ).fetchone() is not None
     if has_bbi_tbl:
-        for (sid,) in conn.execute("SELECT DISTINCT source_id FROM bbi_rule").fetchall():
+        has_bbi_meta = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bbi_source_meta'"
+        ).fetchone() is not None
+        if has_bbi_meta:
+            q_src = "SELECT DISTINCT m.source_id FROM bbi_rule r JOIN bbi_source_meta m ON m.meta_id = r.meta_id"
+        else:
+            q_src = "SELECT DISTINCT source_id FROM bbi_rule"
+        for (sid,) in conn.execute(q_src).fetchall():
             if str(sid) not in bbi_exc_ids:
                 bbi_violations.append({"table": "bbi_rule", "source_id": str(sid)})
     record(

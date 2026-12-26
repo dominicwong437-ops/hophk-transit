@@ -324,20 +324,20 @@
   method: GET
   licence_tier: A
   licence_url: https://data.gov.hk/en-data/dataset/hkkf-hkkfdata-hkkf-eta-data
-  checked_at: "2026-12-26T21:55:00Z"
+  checked_at: "2026-12-26T22:12:13Z"
   http_status: 200
-  notes: "Re-verified on DATA.GOV.HK (dataset hkkf-hkkfdata-hkkf-eta-data, DATA.GOV.HK Terms). HTTP 200 JSON returns 4 routes. Static DB stays TD GTFS; live ETA adapter deferred as gap (see hkkf_eta)."
+  notes: "Re-verified on DATA.GOV.HK (dataset hkkf-hkkfdata-hkkf-eta-data, DATA.GOV.HK Terms). HTTP 200 JSON returns 4 routes (1: Central-SKW, 2: Central-YSW, 3: Central-PC, 4: PC-HLC). Static DB stays TD GTFS."
 
 - source_id: hkkf_eta
   operator: HKKF
   data_type: eta
-  url: https://www.hkkfeta.com/opendata/eta/
+  url: https://www.hkkfeta.com/opendata/eta/{route_id}/{direction}
   method: GET
   licence_tier: A
   licence_url: https://data.gov.hk/en-data/dataset/hkkf-hkkfdata-hkkf-eta-data
-  checked_at: "2026-12-26T21:58:00Z"
-  http_status: 422
-  notes: "DATA.GOV.HK Tier-A dataset (hkkf-hkkfdata-hkkf-eta-data). Live ETA adapter GAP: /opendata/eta/ returns HTTP 422 'Incorrect parameter' / timeout without official API data-dictionary query schema; do NOT ship guessing adapter."
+  checked_at: "2026-12-26T22:16:20Z"
+  http_status: 200
+  notes: "DATA.GOV.HK Tier-A dataset (hkkf-hkkfdata-hkkf-eta-data). Official HKKF_ETA_Data_Dictionary.pdf v1.3 (2026-03-23) §2.4 documents /opendata/eta/{route_id}/{outbound|inbound}. Verified live HTTP 200 JSON on routes 1..4 (empty data: [] at ~06:16 HKT before first Sunday sailing). Mapped 8/104 directed GTFS FERRY routes: 7008 (1), 7009 (2), 7007 (3), 7014 (4, pier-guarded to 101109/101324)."
 
 - source_id: sunferry_eta
   operator: SUN_FERRY
@@ -346,9 +346,9 @@
   method: GET
   licence_tier: A
   licence_url: https://data.gov.hk/en-data/dataset/sunferry-eta-eta
-  checked_at: "2026-12-26T21:56:00Z"
+  checked_at: "2026-12-26T22:16:07Z"
   http_status: 200
-  notes: "DATA.GOV.HK Tier-A dataset (sunferry-eta-eta, DATA.GOV.HK Terms, updated every 1 min). Verified HTTP 200 JSON on 8 directed routes: CECC/CCCE (FERRY:7005), CEMW/MWCE (FERRY:7006), NPHH/HHNP (FERRY:7019), NPKC/KCNP (FERRY:7020). Inter-island codes not yet exposed -> HTTP 500/422 gap."
+  notes: "DATA.GOV.HK Tier-A dataset (sunferry-eta-eta, DATA.GOV.HK Terms, updated every 1 min). Verified HTTP 200 JSON on 8 directed routes: CECC/CCCE (FERRY:7005), CEMW/MWCE (FERRY:7006), NPHH/HHNP (FERRY:7019), NPKC/KCNP (FERRY:7020). Inter-island codes gap: CKAN data_dictionary PDF (SunFerry_ETA_API_Specification_and_Data_Dictionary.pdf) returns HTTP 404; 25+ probed inter-island codes return HTTP 500/422."
 
 - source_id: ferry_gtfs
   operator: FERRY_GTFS
@@ -368,9 +368,9 @@
   method: GET
   licence_tier: A
   licence_url: https://data.gov.hk/en-data/dataset/ff-fortune-schedule2
-  checked_at: "2026-12-26T21:55:00Z"
+  checked_at: "2026-12-26T22:17:01Z"
   http_status: 403
-  notes: "DATA.GOV.HK Tier-A datasets (ff-fortune-schedule2, ff-watertaxi-schedule2). Live ETA adapter GAP: hongkongwatertaxi.com.hk returned HTTP 403 from VM (WAF/UA block); legacy fortuneferry.com.hk/eta/ returned HTTP 502. No bypass/scraping."
+  notes: "DATA.GOV.HK Tier-A datasets (ff-fortune-schedule2, ff-watertaxi-schedule2). Live ETA adapter GAP: Cloudflare HTTP 403 blocks both hongkongwatertaxi.com.hk/eta/?route=CEHH and official PDF (Watertaxi_FortuneFerry_ETA_API_Specification_and_Data_Dictionary.pdf) from VM; legacy fortuneferry.com.hk/eta/ returned HTTP 502. No WAF bypass/scraping."
 
 - source_id: star_ferry_eta
   operator: STAR_FERRY

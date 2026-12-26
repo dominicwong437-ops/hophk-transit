@@ -65,16 +65,39 @@ Future<RoutingGraph> loadRoutingGraphFromDb(
       "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bbi_rule' LIMIT 1",
     );
     if (tblCheck.isNotEmpty) {
-      final bbiRows = await db.rawQuery('''
-        SELECT rule_id, scheme_id, from_op, from_route, from_bound,
-               to_op, to_route, to_bound,
-               interchange_stop_uid, interchange_group_id, interchange_name, match_method,
-               window_min, discount_type, amount_cents, discount_order,
-               adult_octopus_only, max_successive,
-               source_id, confidence, source_url, rev_id, raw_discount_text,
-               fetched_at, effective_from, effective_to, recheck_after
-        FROM bbi_rule
-      ''');
+      final metaCheck = await db.rawQuery(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bbi_source_meta' LIMIT 1",
+      );
+      final List<Map<String, Object?>> bbiRows;
+      if (metaCheck.isNotEmpty) {
+        bbiRows = await db.rawQuery('''
+          SELECT ('bbi:' || r.id) AS rule_id,
+                 st.text AS scheme_id,
+                 r.from_op, r.from_route, r.from_bound,
+                 r.to_op, r.to_route, r.to_bound,
+                 r.interchange_stop_uid, r.interchange_group_id, r.interchange_name, r.match_method,
+                 r.window_min, r.discount_type, r.amount_cents, r.discount_order,
+                 r.adult_octopus_only, r.max_successive,
+                 m.source_id, m.confidence, m.source_url, m.rev_id,
+                 rt.text AS raw_discount_text,
+                 m.fetched_at, r.effective_from, r.effective_to, m.recheck_after
+          FROM bbi_rule r
+          JOIN bbi_source_meta m ON m.meta_id = r.meta_id
+          JOIN bbi_text rt ON rt.text_id = r.raw_text_id
+          LEFT JOIN bbi_text st ON st.text_id = r.scheme_text_id
+        ''');
+      } else {
+        bbiRows = await db.rawQuery('''
+          SELECT rule_id, scheme_id, from_op, from_route, from_bound,
+                 to_op, to_route, to_bound,
+                 interchange_stop_uid, interchange_group_id, interchange_name, match_method,
+                 window_min, discount_type, amount_cents, discount_order,
+                 adult_octopus_only, max_successive,
+                 source_id, confidence, source_url, rev_id, raw_discount_text,
+                 fetched_at, effective_from, effective_to, recheck_after
+          FROM bbi_rule
+        ''');
+      }
       for (final row in bbiRows) {
         final parsed = BbiRule.tryFromDbRow(row);
         if (parsed != null && isBbiRuleActive(parsed, nowUtc: evalNow)) {

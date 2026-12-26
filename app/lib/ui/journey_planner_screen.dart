@@ -372,7 +372,11 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
         final stopCode = stop?.stopCode ?? leg.fromStopUid.split(':').last;
         final supportsEta = leg.operatorCode != 'LRTFeeder' &&
             (leg.operatorCode != 'FERRY' ||
-                isSunFerryEtaSupported(leg.routeCode, leg.bound)) &&
+                isFerryEtaSupported(
+                  leg.routeCode,
+                  leg.bound,
+                  stopCode: stopCode,
+                )) &&
             (leg.operatorCode != 'TRAM' || isTramEtaSupported(stopCode));
         queryByKey[key] = EtaQuery(
           operatorCode: leg.operatorCode,

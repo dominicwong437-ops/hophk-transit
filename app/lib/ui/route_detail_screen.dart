@@ -229,7 +229,11 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     final hasLiveEta = op == 'TRAM'
         ? isTramEtaSupported(stop.stopCode)
         : op == 'FERRY'
-            ? detail.route.supportsLiveEta
+            ? isFerryEtaSupported(
+                detail.route.routeCode,
+                detail.route.bound,
+                stopCode: stop.stopCode,
+              )
             : (entry.hasEta && detail.route.supportsLiveEta);
     return Card(
       child: ListTile(

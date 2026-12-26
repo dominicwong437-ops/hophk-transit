@@ -190,13 +190,30 @@ CREATE VIRTUAL TABLE IF NOT EXISTS stop_rtree USING rtree(
     max_lon
 );
 
--- Isolated BBI / interchange-discount rule layer (DDL v3, T19a).
+-- Isolated BBI / interchange-discount rule layer (DDL v3, T19a + T19c normalized).
 -- Populated solely from Doll-approved Option 2 B_bbi_exception sources
--- (operator_web: KMB/CTB BBI JSONs; community_wiki: hkbus.fandom.com CC BY-SA).
+-- (operator_web: KMB/CTB BBI JSONs; community_wiki: hkbus/hkrail.fandom.com CC BY-SA).
 -- Core Tier-A tables remain strictly untouched.
+CREATE TABLE IF NOT EXISTS bbi_source_meta (
+    meta_id INTEGER PRIMARY KEY,
+    source_id TEXT NOT NULL,
+    confidence TEXT NOT NULL CHECK (confidence IN ('operator_web', 'community_wiki')),
+    source_url TEXT,
+    rev_id TEXT,
+    fetched_at TEXT NOT NULL,
+    recheck_after TEXT NOT NULL,
+    UNIQUE (source_id, source_url, rev_id, fetched_at, recheck_after)
+);
+
+CREATE TABLE IF NOT EXISTS bbi_text (
+    text_id INTEGER PRIMARY KEY,
+    text TEXT NOT NULL UNIQUE
+);
+
 CREATE TABLE IF NOT EXISTS bbi_rule (
-    rule_id TEXT PRIMARY KEY,
-    scheme_id TEXT,
+    id INTEGER PRIMARY KEY,
+    meta_id INTEGER NOT NULL REFERENCES bbi_source_meta(meta_id),
+    scheme_text_id INTEGER REFERENCES bbi_text(text_id),
     from_op TEXT NOT NULL,
     from_route TEXT NOT NULL,
     from_bound TEXT,
@@ -217,16 +234,11 @@ CREATE TABLE IF NOT EXISTS bbi_rule (
     ),
     adult_octopus_only INTEGER NOT NULL DEFAULT 1,
     max_successive INTEGER NOT NULL DEFAULT 1,
-    source_id TEXT NOT NULL,
-    confidence TEXT NOT NULL CHECK (confidence IN ('operator_web', 'community_wiki')),
-    source_url TEXT,
-    rev_id TEXT,
-    raw_discount_text TEXT NOT NULL,
-    fetched_at TEXT NOT NULL,
+    raw_text_id INTEGER NOT NULL REFERENCES bbi_text(text_id),
     effective_from TEXT,
-    effective_to TEXT,
-    recheck_after TEXT NOT NULL
+    effective_to TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_bbi_rule_from_to
     ON bbi_rule(from_op, from_route, to_op, to_route);
+
 

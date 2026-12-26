@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
 import 'adapters/ctb_eta_adapter.dart';
 import 'adapters/gmb_eta_adapter.dart';
+import 'adapters/hkkf_eta_adapter.dart';
 import 'adapters/kmb_eta_adapter.dart';
 import 'adapters/lrt_eta_adapter.dart';
 import 'adapters/mtr_bus_eta_adapter.dart';
@@ -15,6 +16,7 @@ import 'adapters/sun_ferry_eta_adapter.dart';
 import 'adapters/tram_eta_adapter.dart';
 import 'eta_adapter.dart';
 import 'eta_models.dart';
+import 'tram_ferry_mappings.dart';
 
 /// Coordinates direct Tier-A ETA lookups (plus Doll-approved HK Tramways `B_eta_exception`).
 ///
@@ -39,6 +41,7 @@ class EtaCoordinator {
     MtrBusEtaAdapter? mtrBusAdapter,
     TramEtaAdapter? tramAdapter,
     SunFerryEtaAdapter? sunFerryAdapter,
+    HkkfEtaAdapter? hkkfAdapter,
   }) : _httpClient = httpClient ?? http.Client(),
        _ownsClient = httpClient == null,
        _clock = clock ?? DateTime.now,
@@ -50,7 +53,8 @@ class EtaCoordinator {
        _lrtAdapter = lrtAdapter ?? const LrtEtaAdapter(),
        _mtrBusAdapter = mtrBusAdapter ?? const MtrBusEtaAdapter(),
        _tramAdapter = tramAdapter ?? TramEtaAdapter(),
-       _sunFerryAdapter = sunFerryAdapter ?? SunFerryEtaAdapter();
+       _sunFerryAdapter = sunFerryAdapter ?? SunFerryEtaAdapter(),
+       _hkkfAdapter = hkkfAdapter ?? HkkfEtaAdapter();
 
   final http.Client _httpClient;
   final bool _ownsClient;
@@ -67,6 +71,7 @@ class EtaCoordinator {
   final MtrBusEtaAdapter _mtrBusAdapter;
   final TramEtaAdapter _tramAdapter;
   final SunFerryEtaAdapter _sunFerryAdapter;
+  final HkkfEtaAdapter _hkkfAdapter;
 
   /// Resolves the appropriate ETA adapter for [query], or `null` if static-only/unsupported.
   EtaAdapter? resolveAdapter(EtaQuery query) {
@@ -97,7 +102,17 @@ class EtaCoordinator {
       case 'TRAM':
         return _tramAdapter;
       case 'FERRY':
-        return _sunFerryAdapter;
+        if (isSunFerryEtaSupported(query.routeCode, query.bound)) {
+          return _sunFerryAdapter;
+        }
+        if (isHkkfEtaSupported(
+          query.routeCode,
+          query.bound,
+          stopCode: query.stopCode,
+        )) {
+          return _hkkfAdapter;
+        }
+        return null;
       default:
         return null;
     }

@@ -37,6 +37,7 @@ class TierAEtaGuard {
     'rt.data.gov.hk',
     'data.etagmb.gov.hk',
     'www.sunferry.com.hk',
+    'www.hkkfeta.com',
   };
 
   static const Set<String> staticOnlyOperators = {
@@ -59,10 +60,14 @@ class TierAEtaGuard {
     if (op == 'TRAM') {
       return !isTramEtaSupported(query.stopCode);
     }
-    // Only the 8 verified Tier-A Sun Ferry directed routes support live ETA;
-    // all other ferries (HKKF/Fortune gap, Star Ferry/Kaito audited-none) fail closed.
+    // Only the 16 verified Tier-A directed ferry routes (Sun Ferry 8 + HKKF 8, pier-guarded on 7014)
+    // support live ETA; all other ferries (Fortune/inter-island gap, Star Ferry/Kaito audited-none) fail closed.
     if (op == 'FERRY') {
-      return !isSunFerryEtaSupported(query.routeCode, query.bound);
+      return !isFerryEtaSupported(
+        query.routeCode,
+        query.bound,
+        stopCode: query.stopCode,
+      );
     }
     return !query.hasEta;
   }

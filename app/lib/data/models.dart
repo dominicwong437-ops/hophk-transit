@@ -42,7 +42,7 @@ class TransitRoute {
   bool get supportsLiveEta {
     if (operatorCode == 'LRTFeeder') return false;
     if (operatorCode == 'FERRY') {
-      return isSunFerryEtaSupported(routeCode, bound);
+      return isFerryEtaSupported(routeCode, bound);
     }
     return true;
   }

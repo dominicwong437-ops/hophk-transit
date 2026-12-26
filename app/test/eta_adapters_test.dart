@@ -351,10 +351,29 @@ void main() {
       expect(httpCalls, equals(0));
     });
 
-    test('TierAEtaGuard blocks Tier-B HKKF and non-Tier-A hosts', () {
+    test('TierAEtaGuard allows verified Tier-A ferry hosts and blocks non-Tier-A/gap/HTTP hosts', () {
       expect(
         () => TierAEtaGuard.assertTierAUri(
-          Uri.parse('https://www.hkkfeta.com/opendata/route/'),
+          Uri.parse('https://www.hkkfeta.com/opendata/eta/1/outbound'),
+        ),
+        returnsNormally,
+      );
+      expect(
+        () => TierAEtaGuard.assertTierAUri(
+          Uri.parse('https://www.sunferry.com.hk/eta/?route=CECC'),
+        ),
+        returnsNormally,
+      );
+      // Isolated B_eta_exception tram host, WAF-gap Fortune, Star Ferry, and plaintext HTTP stay blocked
+      expect(
+        () => TierAEtaGuard.assertTierAUri(
+          Uri.parse('https://api.hktramways.com/api/v1/tram-eta/66W/westbound'),
+        ),
+        throwsStateError,
+      );
+      expect(
+        () => TierAEtaGuard.assertTierAUri(
+          Uri.parse('https://www.hongkongwatertaxi.com.hk/eta/?route=CEHH'),
         ),
         throwsStateError,
       );

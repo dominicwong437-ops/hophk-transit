@@ -146,10 +146,113 @@ const Map<String, String> kSunFerryRouteCodeMap = {
   '7020:I': 'KCNP', // Kowloon City -> North Point (West)
 };
 
-/// Lookup helper returning true when a FERRY route has a verified live ETA code.
+/// Verified DATA.GOV.HK Tier-A HKKF ETA route mapping (`hkkf-hkkfdata-hkkf-eta-data`).
+/// Official spec: `HKKF_ETA_Data_Dictionary.pdf` v1.3 §2.4 (`/opendata/eta/{route_id}/{direction}`).
+class HkkfRouteMapping {
+  const HkkfRouteMapping({
+    required this.routeId,
+    required this.direction,
+    required this.destinationEn,
+    required this.destinationZh,
+    this.allowedStopCodes,
+  });
+
+  final int routeId;
+  final String direction; // 'outbound' or 'inbound'
+  final String destinationEn;
+  final String destinationZh;
+
+  /// Optional pier allowlist (used on FERRY:7014 where HKKF route 4 covers only Peng Chau <-> Hei Ling Chau).
+  final Set<String>? allowedStopCodes;
+}
+
+/// Verified DATA.GOV.HK Tier-A HKKF ETA routes (8 directed GTFS FERRY routes).
+/// Direction verified against `HKKF_ETA_Data_Dictionary.pdf` v1.3 + live `/opendata/route/`
+/// and TD GTFS `route_stop` piers in live DB `20261226T131102Z`.
+const Map<String, HkkfRouteMapping> kHkkfRouteMap = {
+  '7008:O': HkkfRouteMapping(
+    routeId: 1,
+    direction: 'outbound',
+    destinationEn: 'Sok Kwu Wan',
+    destinationZh: '索罟灣',
+  ),
+  '7008:I': HkkfRouteMapping(
+    routeId: 1,
+    direction: 'inbound',
+    destinationEn: 'Central',
+    destinationZh: '中環',
+  ),
+  '7009:O': HkkfRouteMapping(
+    routeId: 2,
+    direction: 'outbound',
+    destinationEn: 'Yung Shue Wan',
+    destinationZh: '榕樹灣',
+  ),
+  '7009:I': HkkfRouteMapping(
+    routeId: 2,
+    direction: 'inbound',
+    destinationEn: 'Central',
+    destinationZh: '中環',
+  ),
+  '7007:O': HkkfRouteMapping(
+    routeId: 3,
+    direction: 'outbound',
+    destinationEn: 'Peng Chau',
+    destinationZh: '坪洲',
+  ),
+  '7007:I': HkkfRouteMapping(
+    routeId: 3,
+    direction: 'inbound',
+    destinationEn: 'Central',
+    destinationZh: '中環',
+  ),
+  // FERRY:7014 is Central -> Peng Chau -> Hei Ling Chau in TD GTFS; HKKF route_id=4 is strictly Peng Chau <-> Hei Ling Chau.
+  '7014:O': HkkfRouteMapping(
+    routeId: 4,
+    direction: 'outbound',
+    destinationEn: 'Hei Ling Chau',
+    destinationZh: '喜靈洲',
+    allowedStopCodes: {'101109'},
+  ),
+  '7014:I': HkkfRouteMapping(
+    routeId: 4,
+    direction: 'inbound',
+    destinationEn: 'Peng Chau',
+    destinationZh: '坪洲',
+    allowedStopCodes: {'101324'},
+  ),
+};
+
+/// Lookup helper returning true when a FERRY route has a verified Sun Ferry live ETA code.
 bool isSunFerryEtaSupported(String routeCode, String bound) {
   final key = '${routeCode.trim()}:${bound.trim().toUpperCase()}';
   return kSunFerryRouteCodeMap.containsKey(key);
+}
+
+/// Returns the verified HKKF mapping for `(routeCode, bound)` and optional `stopCode`.
+HkkfRouteMapping? lookupHkkfMapping(
+  String routeCode,
+  String bound, {
+  String? stopCode,
+}) {
+  final key = '${routeCode.trim()}:${bound.trim().toUpperCase()}';
+  final m = kHkkfRouteMap[key];
+  if (m == null) return null;
+  if (stopCode != null && stopCode.trim().isNotEmpty && m.allowedStopCodes != null) {
+    if (!m.allowedStopCodes!.contains(stopCode.trim())) return null;
+  }
+  return m;
+}
+
+/// Lookup helper returning true when a FERRY route (and optional pier) has a verified HKKF live ETA code.
+bool isHkkfEtaSupported(String routeCode, String bound, {String? stopCode}) {
+  return lookupHkkfMapping(routeCode, bound, stopCode: stopCode) != null;
+}
+
+/// Combined lookup for all Tier-A verified live-ETA ferry routes (Sun Ferry 8 + HKKF 8 = 16/104 directed).
+bool isFerryEtaSupported(String routeCode, String bound, {String? stopCode}) {
+  return isSunFerryEtaSupported(routeCode, bound) ||
+      isHkkfEtaSupported(routeCode, bound, stopCode: stopCode);
 }
 
 /// Lookup helper returning true when a TRAM stop has a verified live ETA station code.

@@ -41,15 +41,18 @@ def test_ddl_v3_bbi_rule_and_register_isolation():
 
     cols = {r[1] for r in conn.execute("PRAGMA table_info(bbi_rule)").fetchall()}
     required = {
-        "rule_id", "scheme_id", "from_op", "from_route", "from_bound",
+        "id", "meta_id", "scheme_text_id", "from_op", "from_route", "from_bound",
         "to_op", "to_route", "to_bound", "interchange_stop_uid",
         "interchange_group_id", "interchange_name", "match_method",
         "window_min", "discount_type", "amount_cents", "discount_order",
-        "adult_octopus_only", "max_successive", "source_id", "confidence",
-        "source_url", "rev_id", "raw_discount_text", "fetched_at",
-        "effective_from", "effective_to", "recheck_after",
+        "adult_octopus_only", "max_successive", "raw_text_id",
+        "effective_from", "effective_to",
     }
     assert required.issubset(cols)
+    meta_cols = {r[1] for r in conn.execute("PRAGMA table_info(bbi_source_meta)").fetchall()}
+    assert {"meta_id", "source_id", "confidence", "source_url", "rev_id", "fetched_at", "recheck_after"}.issubset(meta_cols)
+    txt_cols = {r[1] for r in conn.execute("PRAGMA table_info(bbi_text)").fetchall()}
+    assert {"text_id", "text"}.issubset(txt_cols)
     conn.close()
 
     exc = load_bbi_exception_sources(REGISTER_PATH)
@@ -224,10 +227,14 @@ def test_build_db_v3_with_bbi_and_non_blocking_degrade(tmp_path: Path):
         "VALUES ('BAD:1:O:1', 'KMB', 'bus', 'BAD1', 'O', '1', 1, 'kmb_bbi_f1')"
     )
     conn.execute(
-        "INSERT INTO bbi_rule (rule_id, from_op, from_route, to_op, to_route, match_method, window_min, "
-        "discount_type, discount_order, source_id, confidence, raw_discount_text, fetched_at, recheck_after) "
-        "VALUES ('bad:hkkf', 'FERRY', '1', 'KMB', '1', 'any_stop', 60, 'free', 'before_concession', "
-        "'hkkf_route', 'operator_web', 'free', '2026-12-26T00:00:00Z', '2027-01-25')"
+        "INSERT INTO bbi_source_meta (meta_id, source_id, confidence, fetched_at, recheck_after) "
+        "VALUES (9999, 'hkkf_route', 'operator_web', '2026-12-26T00:00:00Z', '2027-01-25')"
+    )
+    conn.execute("INSERT OR IGNORE INTO bbi_text (text_id, text) VALUES (9999, 'free')")
+    conn.execute(
+        "INSERT INTO bbi_rule (id, meta_id, from_op, from_route, to_op, to_route, match_method, window_min, "
+        "discount_type, discount_order, raw_text_id) "
+        "VALUES (999999, 9999, 'FERRY', '1', 'KMB', '1', 'any_stop', 60, 'free', 'before_concession', 9999)"
     )
     conn.commit()
     gates = evaluate_gates(
@@ -388,4 +395,135 @@ def test_cross_operator_rules_and_unknown_discount_order_quarantine():
     assert ctb_rs == []
     assert len(ctb_qs) == 1
     assert ctb_qs[0]["reason"] == "unknown_discount_order"
+
+
+def test_t19c_legacy_code_and_live_fandom_parsers():
+    from pipeline.etl.bbi import resolve_bbi_rules_against_db
+
+    # 1. Unclosed KMB legacy code `(KC714` extracted properly
+    rs_kmb, q_kmb = parse_kmb_bbi(
+        {
+            "1A": {
+                "Records": [
+                    {
+                        "sec_routeno": "3B",
+                        "xchange": "九龍城轉車站-宋皇臺公園 (KC714",
+                        "discount_max": "免費",
+                        "validity": "*",
+                        "success_cnt": "1",
+                    }
+                ]
+            }
+        },
+        bound="O",
+        source_id="kmb_bbi_f1",
+        source_url="https://www.kmb.hk/storage/BBI_routeF1.js",
+        fetched_at="2026-12-26T22:00:00Z",
+    )
+    assert len(q_kmb) == 0 and len(rs_kmb) == 1
+    assert rs_kmb[0].interchange_stop_uid == "CODE:KC714"
+
+    # 2. Deterministic route-stop match + legacy_code_map consensus
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(DDL_PATH.read_text(encoding="utf-8"))
+    conn.execute(
+        "INSERT INTO route (route_uid, operator, mode, route_code, bound, svc_type, active, source_id) "
+        "VALUES ('KMB:1A:O:1', 'KMB', 'bus', '1A', 'O', '1', 1, 'kmb_route')"
+    )
+    conn.execute(
+        "INSERT INTO stop (stop_uid, operator, mode, stop_code, name_zh, name_en, lat, lon, active, source_id, coord_source) "
+        "VALUES ('KMB:HEX001', 'KMB/LWB', 'bus', 'HEX001', '宋皇臺公園', 'SUNG WONG TOI PARK', 22.32, 114.19, 1, 'kmb_stop', 'api')"
+    )
+    conn.execute(
+        "INSERT INTO route_stop (route_uid, seq, stop_uid, has_eta) VALUES ('KMB:1A:O:1', 5, 'KMB:HEX001', 1)"
+    )
+    resolved, stats = resolve_bbi_rules_against_db(conn, rs_kmb)
+    conn.close()
+    assert resolved[0].interchange_stop_uid == "KMB:HEX001"
+    assert resolved[0].match_method == "route_name_match"
+    assert resolved[0].interchange_name is None  # slimmed once resolved
+    assert stats["legacy_codes_mapped"] == 1
+
+    # 3. Live hkrail MTR-centric wikitable: HKGMB|4M parsed (after_concession), tiered 52 & CTB quarantined
+    hkrail_wt = """
+{| class="wikitable"
+!小巴路綫
+!colspan=3|起訖點
+!指定轉車站
+!成人可享每程優惠{{Ref|MID|3|3}}
+!特惠人士可享每程優惠
+|-
+|'''{{HKGMB|4M}}'''
+|港鐵黃竹坑站
+|↺
+|香港仔（石排灣）
+|rowspan=2|{{stn|黃竹坑}}
+|$0.7{{Ref|MID|2|2}}
+|$0.5
+|-
+|'''{{HKGMB|52}}'''
+|香港仔
+|↔
+|赤柱監獄
+|$0.5／$1.0
+|$0.5
+|}
+{| class="wikitable"
+!巴士路綫
+!colspan=3|起訖點
+!指定轉車站
+!成人可享每程優惠
+!特惠人士可享每程優惠
+|-
+|'''{{CTB|1M}}'''
+|會展站
+|↺
+|黃泥涌峽
+|{{stn|會展}}
+|$2.0
+|不適用
+|}
+"""
+    r_rail, q_rail = parse_fandom_bbi_wikitext(
+        hkrail_wt,
+        page_title="港鐵轉乘優惠",
+        rev_id="194130",
+        source_id="hkrail_fandom_bbi",
+        source_url="https://hkrail.fandom.com/wiki/港鐵轉乘優惠",
+        fetched_at="2026-12-26T22:00:00Z",
+    )
+    assert len(r_rail) == 2  # MTR<->GMB:HKI-4M both directions
+    assert all(r.discount_order == "after_concession" and r.amount_cents == 70 for r in r_rail)
+    assert {r.to_route for r in r_rail} | {r.from_route for r in r_rail} == {"*", "HKI-4M"}
+    q_reasons = {q["reason"] for q in q_rail}
+    assert "tiered_wiki_discount" in q_reasons
+    assert "unknown_discount_order" in q_reasons
+
+    # 4. Live hkbus KMB-TRAM scheme page
+    tram_wt = """
+電車乘客在香港島轉乘該等九巴過海路線，亦享金額相同的車資折扣，即$3.3。
+{|class="wikitable"
+!路線!!起迄點!!備註
+|-
+|{{CHT|108}}
+|{{Rtdest|CHT 108}}
+|全日服務
+|}
+"""
+    r_tr, q_tr = parse_fandom_bbi_wikitext(
+        tram_wt,
+        page_title="九巴與香港電車轉乘優惠計劃",
+        rev_id="2625508",
+        source_id="hkbus_fandom_bbi",
+        source_url="https://hkbus.fandom.com/wiki/九巴與香港電車轉乘優惠計劃",
+        fetched_at="2026-12-26T22:00:00Z",
+    )
+    assert q_tr == [] and len(r_tr) == 2
+    by_dir = {(r.from_op, r.to_op): r for r in r_tr}
+    assert by_dir[("KMB", "TRAM")].discount_type == "free"
+    assert by_dir[("KMB", "TRAM")].window_min == 180
+    assert by_dir[("TRAM", "KMB")].amount_cents == 330
+    assert by_dir[("TRAM", "KMB")].window_min == 60
+    assert "[joyyou_excluded]" in by_dir[("KMB", "TRAM")].raw_discount_text
+
 

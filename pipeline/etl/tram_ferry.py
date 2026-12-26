@@ -1,0 +1,439 @@
+"""Tram and Ferry static-only ETL parser into HopHK canonical DDL v1.
+
+Enforces:
+- Strict licence_tier == "A" gate from pipeline/source_register.yaml for
+  tram_static, ferry_gtfs, td_gtfs_en, td_gtfs_tc.
+- Strictly excludes tram_eta, hkkf_route (Tier B), fortune_ferry, and
+  DB/XB/PI/PTRAM agencies (quarantined).
+- Extracts TRAM (mode="TRAM") and FERRY (mode="FERRY") from TD GTFS EN/TC with
+  has_eta = 0 (static-only).
+- Canonical route_uid = "{operator}:{route_code}:{bound}:1",
+  stop_uid = "{operator}:{stop_id}" (no cross-operator pole merging).
+- Upserts route/stop via ON CONFLICT DO UPDATE preserving gtfs_id,
+  bbi_scheme_id, start_date, end_date, stop.gtfs_stop_id.
+- Strict ASCII-digit int seq (> 0, rejects bool/float/'²', contiguous 1..N),
+  HK bounds (22.1 <= lat <= 22.6, 113.8 <= lon <= 114.5), and taints route_uid
+  on any quarantined stop/bad-bound so 0 route_stop rows are written.
+- Deletes prior route_stop rows per route_uid before insert.
+- Records source_provenance rows with raw SHA-256 hashes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import sqlite3
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_REGISTER_PATH = REPO_ROOT / "pipeline" / "source_register.yaml"
+DEFAULT_DDL_PATH = REPO_ROOT / "pipeline" / "schema" / "ddl.sql"
+DEFAULT_GTFS_EN_DIR = REPO_ROOT / "pipeline" / "fixtures" / "gtfs_en"
+DEFAULT_GTFS_TC_DIR = REPO_ROOT / "pipeline" / "fixtures" / "gtfs_tc"
+
+REQUIRED_SOURCES = ("tram_static", "ferry_gtfs", "td_gtfs_en", "td_gtfs_tc")
+ALLOWED_AGENCIES = {"TRAM": "TRAM", "FERRY": "FERRY"}
+EXCLUDED_AGENCIES = frozenset({"HKKF", "FORTUNE", "DB", "XB", "PI", "PTRAM"})
+VALID_DIRECTION_TO_BOUND = {"0": "O", "1": "I"}
+
+HK_LAT_MIN, HK_LAT_MAX = 22.1, 22.6
+HK_LON_MIN, HK_LON_MAX = 113.8, 114.5
+
+
+def load_tier_a_sources(register_path: Path = DEFAULT_REGISTER_PATH) -> dict[str, dict[str, Any]]:
+    entries = yaml.safe_load(register_path.read_text(encoding="utf-8"))
+    if not isinstance(entries, list):
+        raise ValueError("source_register.yaml must be a list of source entries")
+    return {str(e["source_id"]): e for e in entries if e.get("licence_tier") == "A"}
+
+
+def require_tier_a_tram_ferry_sources(
+    register_path: Path = DEFAULT_REGISTER_PATH,
+) -> dict[str, dict[str, Any]]:
+    tier_a = load_tier_a_sources(register_path)
+    for sid in REQUIRED_SOURCES:
+        if sid not in tier_a:
+            raise PermissionError(f"Source {sid} is not licence_tier == 'A' in {register_path}")
+    return {sid: tier_a[sid] for sid in REQUIRED_SOURCES}
+
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _read_csv(path: Path) -> list[dict[str, str]]:
+    if not path.exists():
+        return []
+    with path.open("r", encoding="utf-8-sig", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def _parse_hk_coord(lat_raw: Any, lon_raw: Any) -> tuple[float, float] | None:
+    try:
+        lat = float(lat_raw)
+        lon = float(lon_raw)
+    except (TypeError, ValueError):
+        return None
+    if not (HK_LAT_MIN <= lat <= HK_LAT_MAX and HK_LON_MIN <= lon <= HK_LON_MAX):
+        return None
+    return lat, lon
+
+
+def _parse_strict_pos_int(raw: Any) -> int | None:
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return raw if raw > 0 else None
+    if isinstance(raw, str):
+        s = raw.strip()
+        if s and s.isascii() and s.isdigit():
+            val = int(s)
+            return val if val > 0 else None
+    return None
+
+
+def _split_long_name(name: str) -> tuple[str, str]:
+    if " - " in name:
+        a, b = name.split(" - ", 1)
+        return a.strip(), b.strip()
+    return name.strip(), ""
+
+
+def load_tram_ferry_to_sqlite(
+    conn: sqlite3.Connection,
+    gtfs_en_dir: Path = DEFAULT_GTFS_EN_DIR,
+    gtfs_tc_dir: Path = DEFAULT_GTFS_TC_DIR,
+    register_path: Path = DEFAULT_REGISTER_PATH,
+    ddl_path: Path = DEFAULT_DDL_PATH,
+) -> dict[str, Any]:
+    """Load static-only TRAM and FERRY routes/stops from TD GTFS EN/TC."""
+    sources = require_tier_a_tram_ferry_sources(register_path)
+    conn.executescript(ddl_path.read_text(encoding="utf-8"))
+
+    en_routes_path = gtfs_en_dir / "routes.txt"
+    tc_routes_path = gtfs_tc_dir / "routes.txt"
+    fetched_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    hash_by_source = {
+        "td_gtfs_en": _sha256_file(en_routes_path) if en_routes_path.exists() else "",
+        "td_gtfs_tc": _sha256_file(tc_routes_path) if tc_routes_path.exists() else "",
+        "tram_static": _sha256_file(en_routes_path) if en_routes_path.exists() else "",
+        "ferry_gtfs": _sha256_file(en_routes_path) if en_routes_path.exists() else "",
+    }
+    prov_rows = [
+        (
+            sid,
+            meta.get("operator", ""),
+            meta.get("licence_tier", "A"),
+            meta.get("licence_url", ""),
+            meta.get("checked_at", ""),
+            fetched_at,
+            hash_by_source[sid],
+        )
+        for sid, meta in sources.items()
+    ]
+    conn.executemany(
+        """
+        INSERT OR REPLACE INTO source_provenance (
+            source_id, operator, licence_tier, licence_url, checked_at, fetched_at, raw_sha256
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        prov_rows,
+    )
+
+    routes_en = _read_csv(gtfs_en_dir / "routes.txt")
+    routes_tc = {r.get("route_id", "").strip(): r for r in _read_csv(gtfs_tc_dir / "routes.txt")}
+    stops_en = _read_csv(gtfs_en_dir / "stops.txt")
+    stops_tc = {s.get("stop_id", "").strip(): s for s in _read_csv(gtfs_tc_dir / "stops.txt")}
+    trips_en = _read_csv(gtfs_en_dir / "trips.txt")
+    stop_times_en = _read_csv(gtfs_en_dir / "stop_times.txt")
+
+    quarantine: list[dict[str, str]] = []
+    operator_route_counts: Counter[str] = Counter()
+    accepted_routes: dict[str, dict[str, str]] = {}
+
+    for r in routes_en:
+        route_id = r.get("route_id", "").strip()
+        agency_id = r.get("agency_id", "").strip().upper()
+        route_code = r.get("route_short_name", "").strip().upper()
+        if agency_id in EXCLUDED_AGENCIES:
+            quarantine.append(
+                {
+                    "entity": "route",
+                    "id": f"{agency_id}:{route_id}",
+                    "reason": f"excluded_agency:{agency_id}",
+                }
+            )
+            continue
+        if agency_id not in ALLOWED_AGENCIES:
+            continue
+        tc_row = routes_tc.get(route_id, {})
+        accepted_routes[route_id] = {
+            "agency_id": agency_id,
+            "mode": ALLOWED_AGENCIES[agency_id],
+            "route_code": route_code,
+            "long_en": r.get("route_long_name", "").strip(),
+            "long_zh": tc_row.get("route_long_name", "").strip(),
+            "source_id": "tram_static" if agency_id == "TRAM" else "ferry_gtfs",
+        }
+
+    # Index stops by stop_id with validated HK coordinates
+    valid_stops: dict[str, dict[str, Any]] = {}
+    for s in stops_en:
+        stop_id = s.get("stop_id", "").strip()
+        if not stop_id:
+            continue
+        coords = _parse_hk_coord(s.get("stop_lat"), s.get("stop_lon"))
+        if coords is None:
+            quarantine.append(
+                {
+                    "entity": "stop",
+                    "id": stop_id,
+                    "reason": "invalid_or_out_of_hk_coords",
+                }
+            )
+            continue
+        lat, lon = coords
+        tc_s = stops_tc.get(stop_id, {})
+        valid_stops[stop_id] = {
+            "name_en": s.get("stop_name", "").strip(),
+            "name_zh": tc_s.get("stop_name", "").strip(),
+            "lat": lat,
+            "lon": lon,
+        }
+
+    # Map trips to canonical route_uid for accepted TRAM/FERRY routes
+    trip_to_route_uid: dict[str, tuple[str, str]] = {}  # trip_id -> (route_uid, agency_id)
+    route_rows: dict[str, tuple[Any, ...]] = {}
+    tainted_routes: set[str] = set()
+    route_uids_by_route_id: dict[str, set[str]] = defaultdict(set)
+
+    for t in trips_en:
+        route_id = t.get("route_id", "").strip()
+        if route_id not in accepted_routes:
+            continue
+        meta = accepted_routes[route_id]
+        trip_id = t.get("trip_id", "").strip()
+        dir_id = t.get("direction_id", "").strip()
+        if dir_id not in VALID_DIRECTION_TO_BOUND:
+            quarantine.append(
+                {
+                    "entity": "trip",
+                    "id": f"{meta['agency_id']}:{route_id}:{trip_id}",
+                    "reason": f"unknown_bound:{dir_id}",
+                }
+            )
+            tainted_routes.update(route_uids_by_route_id.get(route_id, set()))
+            continue
+
+        bound = VALID_DIRECTION_TO_BOUND[dir_id]
+        route_uid = f"{meta['agency_id']}:{meta['route_code']}:{bound}:1"
+        route_uids_by_route_id[route_id].add(route_uid)
+        trip_to_route_uid[trip_id] = (route_uid, meta["agency_id"])
+
+        orig_en, dest_en = _split_long_name(meta["long_en"])
+        orig_zh, dest_zh = _split_long_name(meta["long_zh"])
+        if route_uid not in route_rows:
+            operator_route_counts[meta["agency_id"]] += 1
+
+        route_rows[route_uid] = (
+            route_uid,
+            meta["agency_id"],
+            meta["mode"],
+            meta["route_code"],
+            bound,
+            "1",
+            0,
+            orig_zh,
+            orig_en,
+            dest_zh,
+            dest_en,
+            route_id,
+            1,
+            None,
+            None,
+            meta["source_id"],
+        )
+
+    conn.executemany(
+        """
+        INSERT INTO route (
+            route_uid, operator, mode, route_code, bound, svc_type, is_joint_op,
+            orig_zh, orig_en, dest_zh, dest_en, gtfs_id, active, start_date, end_date, source_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(route_uid) DO UPDATE SET
+            operator = excluded.operator,
+            mode = excluded.mode,
+            route_code = excluded.route_code,
+            bound = excluded.bound,
+            svc_type = excluded.svc_type,
+            is_joint_op = excluded.is_joint_op,
+            orig_zh = excluded.orig_zh,
+            orig_en = excluded.orig_en,
+            dest_zh = excluded.dest_zh,
+            dest_en = excluded.dest_en,
+            gtfs_id = COALESCE(route.gtfs_id, excluded.gtfs_id),
+            active = excluded.active,
+            source_id = excluded.source_id
+        """,
+        list(route_rows.values()),
+    )
+
+    # Group stop_times by route_uid (using first trip per route_uid)
+    first_trip_for_route: dict[str, str] = {}
+    grouped_rs: dict[str, list[tuple[Any, str, str]]] = defaultdict(list)
+    for st in stop_times_en:
+        trip_id = st.get("trip_id", "").strip()
+        if trip_id not in trip_to_route_uid:
+            continue
+        route_uid, agency_id = trip_to_route_uid[trip_id]
+        chosen = first_trip_for_route.setdefault(route_uid, trip_id)
+        if trip_id != chosen:
+            continue
+        stop_id = st.get("stop_id", "").strip()
+        if stop_id not in valid_stops:
+            quarantine.append(
+                {
+                    "entity": "route_stop",
+                    "id": f"{route_uid}:{stop_id}",
+                    "reason": f"orphan_stop:{stop_id}",
+                }
+            )
+            tainted_routes.add(route_uid)
+            continue
+        grouped_rs[route_uid].append((st.get("stop_sequence"), stop_id, agency_id))
+
+    stop_rows: dict[str, tuple[Any, ...]] = {}
+    rs_rows: list[tuple[str, int, str, int]] = []
+    for route_uid, items in grouped_rs.items():
+        if route_uid in tainted_routes:
+            quarantine.append(
+                {
+                    "entity": "route_stop_set",
+                    "id": route_uid,
+                    "reason": "tainted_by_quarantined_stop",
+                }
+            )
+            continue
+
+        parsed_seqs: list[tuple[int, str, str]] = []
+        invalid = False
+        for raw_seq, stop_id, agency_id in items:
+            seq_int = _parse_strict_pos_int(raw_seq)
+            if seq_int is None:
+                quarantine.append(
+                    {
+                        "entity": "route_stop_set",
+                        "id": route_uid,
+                        "reason": f"invalid_seq:{raw_seq}",
+                    }
+                )
+                invalid = True
+                break
+            parsed_seqs.append((seq_int, stop_id, agency_id))
+        if invalid:
+            continue
+
+        seq_nums = [s for s, _, _ in parsed_seqs]
+        if len(seq_nums) != len(set(seq_nums)):
+            quarantine.append(
+                {
+                    "entity": "route_stop_set",
+                    "id": route_uid,
+                    "reason": "dup_seq",
+                }
+            )
+            continue
+
+        sorted_items = sorted(parsed_seqs, key=lambda x: x[0])
+        if [s for s, _, _ in sorted_items] != list(range(1, len(sorted_items) + 1)):
+            quarantine.append(
+                {
+                    "entity": "route_stop_set",
+                    "id": route_uid,
+                    "reason": "gap_seq",
+                }
+            )
+            continue
+
+        conn.execute("DELETE FROM route_stop WHERE route_uid = ?", (route_uid,))
+        for seq_int, stop_id, agency_id in sorted_items:
+            stop_uid = f"{agency_id}:{stop_id}"
+            smeta = valid_stops[stop_id]
+            stop_rows[stop_uid] = (
+                stop_uid,
+                agency_id,
+                ALLOWED_AGENCIES[agency_id],
+                stop_id,
+                smeta["name_zh"],
+                smeta["name_en"],
+                smeta["lat"],
+                smeta["lon"],
+                1,
+                "tram_static" if agency_id == "TRAM" else "ferry_gtfs",
+                "td_gtfs",
+                stop_id,
+            )
+            rs_rows.append((route_uid, seq_int, stop_uid, 0))
+
+    conn.executemany(
+        """
+        INSERT INTO stop (
+            stop_uid, operator, mode, stop_code, name_zh, name_en, lat, lon, active,
+            source_id, coord_source, gtfs_stop_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(stop_uid) DO UPDATE SET
+            operator = excluded.operator,
+            mode = excluded.mode,
+            stop_code = excluded.stop_code,
+            name_zh = excluded.name_zh,
+            name_en = excluded.name_en,
+            lat = excluded.lat,
+            lon = excluded.lon,
+            active = excluded.active,
+            source_id = excluded.source_id,
+            coord_source = excluded.coord_source,
+            gtfs_stop_id = COALESCE(stop.gtfs_stop_id, excluded.gtfs_stop_id)
+        """,
+        list(stop_rows.values()),
+    )
+    conn.executemany(
+        "INSERT OR REPLACE INTO route_stop (route_uid, seq, stop_uid, has_eta) VALUES (?, ?, ?, ?)",
+        rs_rows,
+    )
+    conn.commit()
+
+    table_counts = {
+        tbl: conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
+        for tbl in ("route", "stop", "route_stop", "source_provenance")
+    }
+    return {
+        "operator_route_counts": dict(sorted(operator_route_counts.items())),
+        "table_counts": table_counts,
+        "quarantine": quarantine,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Parse static-only TRAM/FERRY routes from TD GTFS EN/TC fixtures."
+    )
+    parser.add_argument(
+        "--fixture-summary",
+        action="store_true",
+        help="Load TRAM/FERRY fixtures into in-memory SQLite and print JSON counts and quarantine list.",
+    )
+    args = parser.parse_args()
+    if args.fixture_summary:
+        conn = sqlite3.connect(":memory:")
+        report = load_tram_ferry_to_sqlite(conn)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        conn.close()
+
+
+if __name__ == "__main__":
+    main()

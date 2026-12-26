@@ -112,7 +112,19 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     curr = json.loads(args.current.read_text(encoding="utf-8"))
-    prev = json.loads(args.prev.read_text(encoding="utf-8")) if (args.prev and args.prev.exists()) else None
+    if args.prev is None:
+        prev = None
+    else:
+        if not args.prev.exists():
+            print(json.dumps({
+                "passed": False,
+                "baseline": False,
+                "max_delta_ratio": args.max_delta,
+                "holds": [{"reason": "prev_manifest_missing", "path": str(args.prev)}],
+                "deltas": {},
+            }, ensure_ascii=False, indent=2))
+            return 1
+        prev = json.loads(args.prev.read_text(encoding="utf-8"))
     result = evaluate_delta_gate(curr, prev, max_delta_ratio=args.max_delta)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result["passed"] else 1

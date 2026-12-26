@@ -2,6 +2,8 @@
 
 Design rules:
 - Strict licence_tier == "A" gate from pipeline/source_register.yaml before ANY fetch.
+- Enforces https:// scheme (no userinfo) and exact host match vs registered source URL host.
+- Resolves rel_path and cached file paths strictly inside out_dir (rejects ../, abs, symlinks).
 - Per-host rate-limit spacing, exponential backoff on 429/5xx/timeouts (honoring Retry-After).
 - On-disk cache + resume state verified by SHA-256; corrupted cached files are re-fetched.
 - Atomic writes (temp file + os.replace); fail-closed on any source or fanout error.
@@ -35,7 +37,7 @@ TransportFn = Callable[[str, str, bytes | None, float], tuple[int, bytes, dict[s
 
 
 class FetchError(RuntimeError):
-    """Raised when a live fetch fails closed or violates Tier-A licensing."""
+    """Raised when a live fetch fails closed or violates Tier-A licensing/security rules."""
 
 
 def load_tier_a_register(register_path: Path = DEFAULT_REGISTER_PATH) -> dict[str, dict[str, Any]]:
@@ -57,6 +59,25 @@ def require_tier_a_source(source_id: str, register_path: Path = DEFAULT_REGISTER
     if not entry.get("url"):
         raise FetchError(f"Source '{source_id}' has no URL configured")
     return entry
+
+
+def validate_source_url(url: str, registered_url: str, source_id: str) -> str:
+    """Enforce https:// scheme (no userinfo) and exact hostname match against register entry."""
+    reg_parsed = urllib.parse.urlparse(registered_url)
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https":
+        raise FetchError(f"Source '{source_id}' URL must use https:// scheme: {url}")
+    if parsed.username or parsed.password:
+        raise FetchError(f"Source '{source_id}' URL must not contain userinfo")
+    if not parsed.hostname or not reg_parsed.hostname:
+        raise FetchError(f"Source '{source_id}' URL missing hostname")
+    if parsed.hostname.lower() != reg_parsed.hostname.lower():
+        raise FetchError(
+            f"Source '{source_id}' URL host '{parsed.hostname}' does not match registered host '{reg_parsed.hostname}'"
+        )
+    if parsed.port not in (None, 443) and parsed.port != reg_parsed.port:
+        raise FetchError(f"Source '{source_id}' URL port '{parsed.port}' does not match registered port")
+    return url
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -123,6 +144,7 @@ class LiveFetcher:
     ) -> None:
         self.out_dir = Path(out_dir)
         self.out_dir.mkdir(parents=True, exist_ok=True)
+        self._out_dir_resolved = self.out_dir.resolve()
         self.register_path = Path(register_path)
         self.min_interval_sec = min_interval_sec
         self.timeout_sec = timeout_sec
@@ -136,6 +158,18 @@ class LiveFetcher:
         self._last_host_call: dict[str, float] = {}
         self.state_path = self.out_dir / "resume_state.json"
         self._state: dict[str, dict[str, Any]] = self._load_state()
+
+    def _safe_resolve_path(self, rel_path: str) -> Path:
+        if not isinstance(rel_path, str) or not rel_path or "\x00" in rel_path:
+            raise FetchError(f"Invalid relative output path: {rel_path!r}")
+        rel = Path(rel_path)
+        if rel.is_absolute() or ".." in rel.parts:
+            raise FetchError(f"Path traversal or absolute path rejected: {rel_path!r}")
+        candidate = self.out_dir / rel
+        resolved = candidate.resolve()
+        if resolved == self._out_dir_resolved or not resolved.is_relative_to(self._out_dir_resolved):
+            raise FetchError(f"Resolved path escapes out_dir: {rel_path!r}")
+        return resolved
 
     def _load_state(self) -> dict[str, dict[str, Any]]:
         if self.state_path.exists():
@@ -165,7 +199,7 @@ class LiveFetcher:
         expected_sha = rec.get("sha256")
         if not rel_file or not expected_sha:
             return None
-        path = self.out_dir / rel_file
+        path = self._safe_resolve_path(str(rel_file))
         if not path.exists():
             return None
         if _sha256_file(path) != expected_sha:
@@ -186,7 +220,9 @@ class LiveFetcher:
     ) -> dict[str, Any]:
         """Fetch a single Tier-A snapshot atomically with retry/backoff/cache/resume."""
         meta = require_tier_a_source(source_id, self.register_path)
-        url = url_override or str(meta["url"])
+        registered_url = str(meta["url"])
+        url = validate_source_url(url_override or registered_url, registered_url, source_id)
+        dst = self._safe_resolve_path(rel_path)
         http_method = (method or str(meta.get("method") or "GET")).upper()
         key = cache_key or f"{source_id}:{url}"
 
@@ -209,7 +245,6 @@ class LiveFetcher:
                 raise FetchError(f"Failed fetching {source_id} ({url}): {last_err}") from exc
 
             if 200 <= status < 300:
-                dst = self.out_dir / rel_path
                 _write_bytes_atomic(dst, data)
                 sha = _sha256_bytes(data)
                 rec = {

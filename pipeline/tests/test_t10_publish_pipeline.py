@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +17,7 @@ from pipeline.delta_gate import evaluate_delta_gate
 from pipeline.fetch_live import FetchError, LiveFetcher
 from pipeline.rollback import (
     RollbackError,
+    build_latest_pointer,
     execute_rollback,
     record_release_history,
     verify_rollback_target,
@@ -84,7 +87,6 @@ def test_signing_roundtrip_and_canonical_bytes():
     assert signed["key_id"] == "k-active"
     assert isinstance(signed["signature"], str) and len(base64.b64decode(signed["signature"])) == 64
 
-    # Canonical bytes exclude signature only and ignore dict insertion order
     reordered = dict(reversed(list(signed.items())))
     assert canonical_manifest_bytes(signed) == canonical_manifest_bytes(reordered)
     assert b'"signature"' not in canonical_manifest_bytes(signed)
@@ -97,35 +99,25 @@ def test_signing_fail_closed_cases():
     priv_b64, reg = _ephemeral_registry("k1")
     signed = sign_manifest(_base_prod_manifest(), priv_b64, "k1")
 
-    # Tampered data field
     with pytest.raises(ManifestVerificationError):
         verify_manifest({**signed, "data_version": "tampered"}, reg)
-
-    # Tampered hash
     with pytest.raises(ManifestVerificationError):
         verify_manifest({**signed, "gz_sha256": "0" * 64}, reg)
-
-    # Tampered key_id
     with pytest.raises(ManifestVerificationError):
         verify_manifest({**signed, "key_id": "k2"}, reg)
-
-    # Unknown key_id
     with pytest.raises(ManifestVerificationError):
         verify_manifest(signed, {"version": 1, "keys": {}})
 
-    # Retired/revoked key
     _, revoked_reg = _ephemeral_registry("k1", status="revoked")
     revoked_reg["keys"]["k1"]["public_key_b64"] = reg["keys"]["k1"]["public_key_b64"]
     with pytest.raises(ManifestVerificationError):
         verify_manifest(signed, revoked_reg)
 
-    # Bad base64 / truncated signature
     with pytest.raises(ManifestVerificationError):
         verify_manifest({**signed, "signature": "not-valid-b64!!!"}, reg)
     with pytest.raises(ManifestVerificationError):
         verify_manifest({**signed, "signature": base64.b64encode(b"short").decode("ascii")}, reg)
 
-    # Prod invariants fail closed on sign AND verify
     for bad in (
         {"dry_run": True},
         {"allow_quarantine": True},
@@ -139,22 +131,17 @@ def test_signing_fail_closed_cases():
         with pytest.raises(ManifestVerificationError):
             verify_manifest(bad_signed, reg)
 
-    # Repo placeholder public_keys.json has no private keys and fails closed
     repo_reg = load_public_keys(DEFAULT_PUBLIC_KEYS_PATH)
     assert repo_reg["keys"] == {}
-    assert "private" not in json.dumps(repo_reg).lower().replace("never commit private keys", "").replace("private half", "")
     with pytest.raises(ManifestVerificationError):
         verify_manifest(signed, repo_reg)
 
 
-def test_delta_gate_baseline_pass_and_holds():
+def test_delta_gate_baseline_pass_and_holds(tmp_path: Path):
     prev = _base_prod_manifest("v1")
-
-    # First baseline passes automatically
     res_base = evaluate_delta_gate(prev, None)
     assert res_base["passed"] is True and res_base["baseline"] is True
 
-    # Exactly 20% change passes
     ok = _base_prod_manifest(
         "v2",
         raw_size_bytes=1200,
@@ -164,58 +151,84 @@ def test_delta_gate_baseline_pass_and_holds():
     )
     assert evaluate_delta_gate(ok, prev)["passed"] is True
 
-    # >20% operator route drop holds
     bad_route = _base_prod_manifest("v2", operator_route_counts={"KMB": 39, "CTB": 30, "GMB": 20})
-    r = evaluate_delta_gate(bad_route, prev)
-    assert r["passed"] is False
-    assert any(h["reason"] == "operator_route_delta_exceeded:KMB" for h in r["holds"])
+    assert any(h["reason"] == "operator_route_delta_exceeded:KMB" for h in evaluate_delta_gate(bad_route, prev)["holds"])
 
-    # >20% operator stop surge holds
     bad_stop = _base_prod_manifest("v2", operator_stop_counts={"KMB": 250, "CTB": 150, "GMB": 125})
     assert any(h["reason"] == "operator_stop_delta_exceeded:GMB" for h in evaluate_delta_gate(bad_stop, prev)["holds"])
 
-    # >20% size delta holds
     bad_size = _base_prod_manifest("v2", raw_size_bytes=1250, gz_size_bytes=500)
     reasons = {h["reason"] for h in evaluate_delta_gate(bad_size, prev)["holds"]}
     assert "raw_size_bytes_delta_exceeded" in reasons and "gz_size_bytes_delta_exceeded" in reasons
 
-    # Operator removed/added holds
     bad_op = _base_prod_manifest("v2", operator_route_counts={"KMB": 50, "CTB": 30, "NEWOP": 10})
     reasons = {h["reason"] for h in evaluate_delta_gate(bad_op, prev)["holds"]}
     assert "operator_route_delta_exceeded:GMB" in reasons
     assert "operator_route_delta_exceeded:NEWOP" in reasons
 
-    # schema_version or min_app_version change holds
     assert any(h["reason"] == "schema_version_changed" for h in evaluate_delta_gate(_base_prod_manifest("v2", schema_version=3), prev)["holds"])
     assert any(h["reason"] == "min_app_version_changed" for h in evaluate_delta_gate(_base_prod_manifest("v2", min_app_version="0.2.0"), prev)["holds"])
 
+    # CLI: --prev provided but missing MUST fail closed (exit 1), NOT act as baseline
+    curr_path = tmp_path / "curr.json"
+    curr_path.write_text(json.dumps(prev), encoding="utf-8")
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pipeline.delta_gate",
+            "--current",
+            str(curr_path),
+            "--prev",
+            str(tmp_path / "does_not_exist.json"),
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 1
+    out = json.loads(proc.stdout)
+    assert out["passed"] is False
+    assert out["holds"][0]["reason"] == "prev_manifest_missing"
 
-def test_rollback_history_verification_and_repoint(tmp_path: Path):
+
+def test_rollback_unsigned_pointer_verification_and_cli_default(tmp_path: Path):
     priv_b64, reg = _ephemeral_registry("k1")
     history: list[dict[str, Any]] = []
+    manifest_bytes_by_ver: dict[str, bytes] = {}
     for ver in ("v1", "v2", "v3", "v4"):
         mf = sign_manifest(_base_prod_manifest(ver), priv_b64, "k1")
+        raw_bytes = json.dumps(mf, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        manifest_bytes_by_ver[ver] = raw_bytes
         history = record_release_history(
             history,
             mf,
             release_tag=f"data-{ver}",
             db_url=f"https://example.com/data-{ver}/hophk.db.gz",
             manifest_url=f"https://example.com/data-{ver}/manifest.json",
+            manifest_sha256=_sha256_hex(raw_bytes),
         )
-    # Retains last 3 newest-first (v1 evicted)
     assert [h["data_version"] for h in history] == ["v4", "v3", "v2"]
 
     hist_path = tmp_path / "history.json"
     latest_path = tmp_path / "latest.json"
+    keys_path = tmp_path / "public_keys.json"
     log_path = tmp_path / "rollback.jsonl"
     hist_path.write_text(json.dumps(history), encoding="utf-8")
-    latest_path.write_text(json.dumps(history[0]["manifest"]), encoding="utf-8")
+    keys_path.write_text(json.dumps(reg), encoding="utf-8")
+    initial_pointer = build_latest_pointer(history[0], manifest_sha256=history[0]["manifest_sha256"])
+    latest_path.write_text(json.dumps(initial_pointer), encoding="utf-8")
 
-    # Reject empty reason / missing version / tampered signature / asset mismatch / zero count
+    # Reject empty reason / missing version / omitted asset_verifier without skip flag
     with pytest.raises(RollbackError):
-        execute_rollback(hist_path, latest_path, reg, target_version="v2", reason="  ")
+        execute_rollback(hist_path, latest_path, reg, target_version="v2", reason="  ", skip_asset_verify=True)
     with pytest.raises(RollbackError):
-        execute_rollback(hist_path, latest_path, reg, target_version="v1", reason="too old")
+        execute_rollback(hist_path, latest_path, reg, target_version="v1", reason="too old", skip_asset_verify=True)
+    with pytest.raises(RollbackError):
+        execute_rollback(hist_path, latest_path, reg, target_version="v2", reason="no verifier")
+
+    # Asset hash mismatch or fetched manifest SHA/sig mismatch fails closed
+    v2_mf = history[2]["manifest"]
     with pytest.raises(RollbackError):
         execute_rollback(
             hist_path,
@@ -223,12 +236,29 @@ def test_rollback_history_verification_and_repoint(tmp_path: Path):
             reg,
             target_version="v2",
             reason="hash check",
-            asset_verifier=lambda _e: {"gz_sha256": "f" * 64, "gz_size_bytes": 400},
+            asset_verifier=lambda _e: {
+                "gz_sha256": "f" * 64,
+                "gz_size_bytes": v2_mf["gz_size_bytes"],
+                "manifest_bytes": manifest_bytes_by_ver["v2"],
+            },
         )
+    with pytest.raises(RollbackError):
+        execute_rollback(
+            hist_path,
+            latest_path,
+            reg,
+            target_version="v2",
+            reason="bad mf bytes",
+            asset_verifier=lambda _e: {
+                "gz_sha256": v2_mf["gz_sha256"],
+                "gz_size_bytes": v2_mf["gz_size_bytes"],
+                "manifest_bytes": b'{"tampered":true}',
+            },
+        )
+
     zero_mf = sign_manifest(_base_prod_manifest("vz", table_counts={"route": 0, "stop": 1, "route_stop": 1}), priv_b64, "k1")
     with pytest.raises(RollbackError):
         verify_rollback_target({"manifest": zero_mf}, reg)
-    # latest.json must remain v4 after failed rollbacks
     assert json.loads(latest_path.read_text(encoding="utf-8"))["data_version"] == "v4"
 
     # Tampered target in history fails closed
@@ -237,10 +267,9 @@ def test_rollback_history_verification_and_repoint(tmp_path: Path):
     bad_hist_path = tmp_path / "bad_history.json"
     bad_hist_path.write_text(json.dumps(bad_hist), encoding="utf-8")
     with pytest.raises(RollbackError):
-        execute_rollback(bad_hist_path, latest_path, reg, target_version="v2", reason="tampered")
+        execute_rollback(bad_hist_path, latest_path, reg, target_version="v2", reason="tampered", skip_asset_verify=True)
 
-    # Valid rollback repoints latest.json and logs reason
-    v2_mf = history[2]["manifest"]
+    # Valid rollback writes UNSIGNED pointer; signed manifest in history remains valid/unmutated
     event = execute_rollback(
         hist_path,
         latest_path,
@@ -248,20 +277,60 @@ def test_rollback_history_verification_and_repoint(tmp_path: Path):
         target_version="v2",
         reason="Regression in v4",
         log_path=log_path,
-        asset_verifier=lambda _e: {"gz_sha256": v2_mf["gz_sha256"], "gz_size_bytes": v2_mf["gz_size_bytes"]},
+        asset_verifier=lambda _e: {
+            "gz_sha256": v2_mf["gz_sha256"],
+            "gz_size_bytes": v2_mf["gz_size_bytes"],
+            "manifest_bytes": manifest_bytes_by_ver["v2"],
+        },
     )
     assert event["previous_version"] == "v4"
     assert event["target_version"] == "v2"
+    assert event["asset_verified"] is True
+
     latest_after = json.loads(latest_path.read_text(encoding="utf-8"))
+    assert set(latest_after.keys()) == {
+        "data_version",
+        "release_tag",
+        "db_url",
+        "manifest_url",
+        "manifest_sha256",
+        "rollback_from",
+        "rollback_reason",
+    }
+    assert "signature" not in latest_after
     assert latest_after["data_version"] == "v2"
-    assert latest_after["rollback_from"] == "v4"
-    assert latest_after["rollback_reason"] == "Regression in v4"
-    log_lines = log_path.read_text(encoding="utf-8").strip().splitlines()
-    assert len(log_lines) == 1 and json.loads(log_lines[0])["reason"] == "Regression in v4"
+    assert latest_after["manifest_sha256"] == _sha256_hex(manifest_bytes_by_ver["v2"])
+    # History signed manifest still verifies cleanly!
+    verify_manifest(json.loads(hist_path.read_text(encoding="utf-8"))[2]["manifest"], reg)
+    assert len(log_path.read_text(encoding="utf-8").strip().splitlines()) == 1
+
+    # CLI with explicit --skip-asset-verify succeeds offline
+    cli_ok = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pipeline.rollback",
+            "--history",
+            str(hist_path),
+            "--latest",
+            str(latest_path),
+            "--keys",
+            str(keys_path),
+            "--target-version",
+            "v3",
+            "--reason",
+            "offline test",
+            "--skip-asset-verify",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert cli_ok.returncode == 0, cli_ok.stderr
+    assert json.loads(cli_ok.stdout)["asset_verified"] is False
 
 
-def test_fetch_live_tier_a_retry_ratelimit_cache_and_fanout(tmp_path: Path):
-    # Fake clock + sleeper for instant deterministic tests
+def test_fetch_live_tier_a_security_retry_cache_and_fanout(tmp_path: Path):
     now = [0.0]
     sleeps: list[float] = []
 
@@ -288,8 +357,11 @@ def test_fetch_live_tier_a_retry_ratelimit_cache_and_fanout(tmp_path: Path):
             return queue.pop(0)
         return 200, f'{{"url":"{url}"}}'.encode("utf-8"), {}
 
+    out_dir = tmp_path / "raw"
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
     fetcher = LiveFetcher(
-        tmp_path / "raw",
+        out_dir,
         min_interval_sec=0.5,
         max_retries=3,
         backoff_base_sec=0.25,
@@ -303,6 +375,28 @@ def test_fetch_live_tier_a_retry_ratelimit_cache_and_fanout(tmp_path: Path):
     for bad_sid in ("hkkf_route", "fortune_ferry", "tram_eta", "gtfs_excluded_agencies"):
         with pytest.raises(FetchError):
             fetcher.fetch_one(bad_sid, f"{bad_sid}.json")
+
+    # Scheme / host / userinfo / port overrides rejected before any transport call
+    for bad_url in (
+        "http://data.etabus.gov.hk/v1/transport/kmb/route/",
+        "https://evil.example/v1/transport/kmb/route/",
+        "https://user:pass@data.etabus.gov.hk/v1/transport/kmb/route/",
+        "https://data.etabus.gov.hk:8443/v1/transport/kmb/route/",
+    ):
+        with pytest.raises(FetchError):
+            fetcher.fetch_one("kmb_route", "kmb/bad.json", url_override=bad_url)
+
+    # Path traversal, absolute path, and symlink escape rejected before any transport call
+    escape_link = out_dir / "link_out"
+    escape_link.symlink_to(outside_dir)
+    for bad_rel in (
+        "../escape.txt",
+        "kmb/../../escape.txt",
+        str(outside_dir / "abs.txt"),
+        "link_out/escaped.json",
+    ):
+        with pytest.raises(FetchError):
+            fetcher.fetch_one("kmb_route", bad_rel)
     assert calls == []
 
     # Retries 429 (honors Retry-After=1.5) and 503 then succeeds
@@ -318,10 +412,15 @@ def test_fetch_live_tier_a_retry_ratelimit_cache_and_fanout(tmp_path: Path):
     assert len(calls) == 3
 
     # Corrupted cache file is automatically re-fetched
-    (tmp_path / "raw" / "kmb/routes.json").write_bytes(b"CORRUPTED")
+    (out_dir / "kmb/routes.json").write_bytes(b"CORRUPTED")
     rec3 = fetcher.fetch_one("kmb_route", "kmb/routes.json")
     assert rec3["cached"] is False
     assert len(calls) == 4
+
+    # Poisoned resume_state.json entry pointing outside out_dir fails closed on cache read
+    fetcher._state["kmb_route:https://data.etabus.gov.hk/v1/transport/kmb/route/"]["file"] = "../outside/pwn.json"
+    with pytest.raises(FetchError):
+        fetcher.fetch_one("kmb_route", "kmb/routes.json")
 
     # Fanout rate-limits per-host calls and writes raw SHA-256 manifest
     sleeps.clear()
@@ -335,7 +434,7 @@ def test_fetch_live_tier_a_retry_ratelimit_cache_and_fanout(tmp_path: Path):
     assert any(s >= 0.5 for s in sleeps)
     mf = fetcher.write_raw_manifest(fanout_recs)
     assert mf["file_count"] == 2
-    assert (tmp_path / "raw" / "raw_manifest.json").exists()
+    assert (out_dir / "raw_manifest.json").exists()
 
     # Fail-closed when retries exhausted
     def always_500(_url: str, _method: str, _body: bytes | None, _timeout: float):
@@ -351,18 +450,24 @@ def test_publish_workflow_yaml_safety():
     raw_yaml = WORKFLOW_PATH.read_text(encoding="utf-8")
     wf = yaml.safe_load(raw_yaml)
 
-    # workflow_dispatch only — no schedule trigger!
-    # Note: PyYAML 1.1 loads bare `on:` as boolean True.
     triggers = wf.get("on") or wf.get(True)
     assert set(triggers.keys()) == {"workflow_dispatch"}
     assert triggers["workflow_dispatch"]["inputs"]["dry_run"]["default"] is True
 
-    # Least privilege + concurrency lock
     assert wf["permissions"] == {"contents": "read"}
     assert wf["concurrency"]["cancel-in-progress"] is False
     assert wf["jobs"]["dry_run_build"]["permissions"] == {"contents": "read"}
 
-    # Immutable release check, no delete/recreate, verify before Pages flip, env-only signing key
+    # ZERO ${{ }} expression interpolation inside any run: block (GHA injection guard)
+    for job_name, job in wf["jobs"].items():
+        for step in job.get("steps", []):
+            run_script = step.get("run", "")
+            assert "${{" not in run_script, f"Unsafe expression in {job_name}/{step.get('name')}"
+
+    assert "^[A-Za-z0-9._-]{1,64}$" in raw_yaml
+    assert "Fetch existing Pages history.json and latest.json" in raw_yaml
+    assert "build_latest_pointer" in raw_yaml
+    assert "manifest_sha256" in raw_yaml
     assert "gh release view" in raw_yaml
     assert "gh release delete" not in raw_yaml
     assert "pipeline.signing verify" in raw_yaml

@@ -9,7 +9,7 @@ on:
         required: true
         default: true
       data_version:
-        description: "Optional immutable data_version suffix (used for Release tag data-<ver>)"
+        description: "Optional immutable data_version suffix (^[A-Za-z0-9._-]{1,64}$)"
         type: string
         required: false
         default: ""
@@ -45,14 +45,20 @@ jobs:
           python3 -m pytest pipeline/tests -q
 
       - name: Run fixture dry-run SQLite build & gates
+        env:
+          INPUT_DATA_VERSION: ${{ inputs.data_version }}
         shell: bash
         run: |
           set -euo pipefail
           rm -rf /tmp/t10_dryrun
           mkdir -p /tmp/t10_dryrun
-          DV="${{ inputs.data_version }}"
+          DV="${INPUT_DATA_VERSION}"
           if [ -z "${DV}" ]; then
             DV="$(date -u +%Y%m%dT%H%M%SZ)-dryrun"
+          fi
+          if ! [[ "${DV}" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+            echo "ERROR: Invalid data_version format (must match ^[A-Za-z0-9._-]{1,64}$)." >&2
+            exit 1
           fi
           python3 -m pipeline.build_db \
             --out /tmp/t10_dryrun/hophk.db \
@@ -93,12 +99,13 @@ jobs:
           set -euo pipefail
           python3 -m pytest pipeline/tests -q
 
-      - name: Require T10b keys, data_version, and enforce immutable Release tag
+      - name: Require T10b keys, validate data_version, and enforce immutable Release tag
         id: meta
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ED25519_PRIVATE_KEY: ${{ secrets.ED25519_PRIVATE_KEY }}
           ED25519_KEY_ID: ${{ secrets.ED25519_KEY_ID }}
+          INPUT_DATA_VERSION: ${{ inputs.data_version }}
         shell: bash
         run: |
           set -euo pipefail
@@ -113,9 +120,13 @@ jobs:
           if not reg.get("keys"):
               raise SystemExit("ERROR: pipeline/keys/public_keys.json has no pinned keys yet (held for T10b).")
           PY
-          DV="${{ inputs.data_version }}"
+          DV="${INPUT_DATA_VERSION}"
           if [ -z "${DV}" ]; then
             DV="$(date -u +%Y%m%dT%H%M%SZ)"
+          fi
+          if ! [[ "${DV}" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+            echo "ERROR: Invalid data_version format (must match ^[A-Za-z0-9._-]{1,64}$)." >&2
+            exit 1
           fi
           TAG="data-${DV}"
           if gh release view "${TAG}" >/dev/null 2>&1; then
@@ -124,6 +135,45 @@ jobs:
           fi
           echo "data_version=${DV}" >> "$GITHUB_OUTPUT"
           echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch existing Pages history.json and latest.json (fail closed)
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, urllib.error, urllib.request
+          from pathlib import Path
+          repo = os.environ["GITHUB_REPOSITORY"]
+          owner, name = repo.split("/", 1)
+          base = f"https://{owner}.github.io/{name}/v1"
+          state_dir = Path("/tmp/t10_prev")
+          state_dir.mkdir(parents=True, exist_ok=True)
+          def fetch_or_404(filename, expected_type):
+              url = f"{base}/{filename}"
+              try:
+                  with urllib.request.urlopen(url, timeout=20) as resp:
+                      if resp.status != 200:
+                          raise SystemExit(f"ERROR: Unexpected HTTP {resp.status} fetching {url}")
+                      raw = resp.read().decode("utf-8")
+              except urllib.error.HTTPError as exc:
+                  if exc.code == 404:
+                      return None
+                  raise SystemExit(f"ERROR: HTTP {exc.code} fetching {url}") from exc
+              try:
+                  data = json.loads(raw)
+              except json.JSONDecodeError as exc:
+                  raise SystemExit(f"ERROR: Invalid JSON in {url}") from exc
+              if not isinstance(data, expected_type):
+                  raise SystemExit(f"ERROR: Unexpected JSON type in {url}")
+              return data
+          prev_hist = fetch_or_404("history.json", list)
+          prev_latest = fetch_or_404("latest.json", dict)
+          (state_dir / "history.json").write_text(json.dumps(prev_hist if prev_hist is not None else [], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          if prev_latest is not None:
+              (state_dir / "latest.json").write_text(json.dumps(prev_latest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PY
 
       - name: Build strict candidate SQLite DB and verify delta gate
         shell: bash
@@ -148,24 +198,27 @@ jobs:
       - name: Create immutable GitHub Release with assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          DATA_VERSION: ${{ steps.meta.outputs.data_version }}
         shell: bash
         run: |
           set -euo pipefail
-          gh release create "${{ steps.meta.outputs.release_tag }}" \
+          gh release create "${RELEASE_TAG}" \
             /tmp/t10_build/hophk.db.gz \
             /tmp/t10_build/manifest.json \
-            --title "HopHK Data ${{ steps.meta.outputs.data_version }}" \
-            --notes "Immutable transit data release ${{ steps.meta.outputs.release_tag }}."
+            --title "HopHK Data ${DATA_VERSION}" \
+            --notes "Immutable transit data release ${RELEASE_TAG}."
 
       - name: Verify Release assets (HTTP 200 + SHA-256 + Ed25519) before Pages flip
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${{ steps.meta.outputs.release_tag }}"
-          REPO="${GITHUB_REPOSITORY}"
           mkdir -p /tmp/t10_verify
-          DB_URL="https://github.com/${REPO}/releases/download/${TAG}/hophk.db.gz"
-          MF_URL="https://github.com/${REPO}/releases/download/${TAG}/manifest.json"
+          DB_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/hophk.db.gz"
+          MF_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/manifest.json"
           curl -fSL -o /tmp/t10_verify/hophk.db.gz "${DB_URL}"
           curl -fSL -o /tmp/t10_verify/manifest.json "${MF_URL}"
           python3 -m pipeline.signing verify \
@@ -183,27 +236,39 @@ jobs:
               raise SystemExit(f"Size mismatch: {len(db_bytes)} != {mf['gz_size_bytes']}")
           PY
 
-      - name: Stage Pages v1/history.json (last 3) and flip v1/latest.json last
+      - name: Stage Pages v1/history.json (last 3) and unsigned v1/latest.json pointer last
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import json
+          import hashlib, json, os
           from pathlib import Path
-          from pipeline.rollback import record_release_history
+          from pipeline.rollback import build_latest_pointer, record_release_history
           pages = Path("/tmp/pages_out/v1")
           pages.mkdir(parents=True, exist_ok=True)
-          mf = json.loads(Path("/tmp/t10_verify/manifest.json").read_text(encoding="utf-8"))
-          tag = "${{ steps.meta.outputs.release_tag }}"
-          repo = "${{ github.repository }}"
+          mf_bytes = Path("/tmp/t10_verify/manifest.json").read_bytes()
+          mf_sha = hashlib.sha256(mf_bytes).hexdigest()
+          mf = json.loads(mf_bytes.decode("utf-8"))
+          tag = os.environ["RELEASE_TAG"]
+          repo = os.environ["GITHUB_REPOSITORY"]
           db_url = f"https://github.com/{repo}/releases/download/{tag}/hophk.db.gz"
           mf_url = f"https://github.com/{repo}/releases/download/{tag}/manifest.json"
-          hist_path = pages / "history.json"
-          prev_hist = json.loads(hist_path.read_text(encoding="utf-8")) if hist_path.exists() else []
-          new_hist = record_release_history(prev_hist, mf, release_tag=tag, db_url=db_url, manifest_url=mf_url, max_history=3)
-          hist_path.write_text(json.dumps(new_hist, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-          latest = {**mf, "release_tag": tag, "db_url": db_url, "manifest_url": mf_url}
-          (pages / "latest.json").write_text(json.dumps(latest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          prev_hist = json.loads(Path("/tmp/t10_prev/history.json").read_text(encoding="utf-8"))
+          new_hist = record_release_history(
+              prev_hist,
+              mf,
+              release_tag=tag,
+              db_url=db_url,
+              manifest_url=mf_url,
+              manifest_sha256=mf_sha,
+              max_history=3,
+          )
+          (pages / "history.json").write_text(json.dumps(new_hist, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          pointer = build_latest_pointer(new_hist[0], manifest_sha256=mf_sha)
+          (pages / "latest.json").write_text(json.dumps(pointer, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
           PY
 
       - name: Configure GitHub Pages

@@ -1,0 +1,90 @@
+name: T0 Hosting Spike
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build_and_deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d
+
+      - name: Build dummy SQLite DB and random binary outside repo
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/t0_build /tmp/pages_out
+          mkdir -p /tmp/t0_build /tmp/pages_out/v1
+
+          # Generate a valid SQLite DB (~10MB uncompressed) with dummy rows
+          python3 - <<'PY'
+          import sqlite3, os
+          db_path = "/tmp/t0_build/seed_dummy.sqlite"
+          if os.path.exists(db_path):
+              os.remove(db_path)
+          conn = sqlite3.connect(db_path)
+          cur = conn.cursor()
+          cur.execute("CREATE TABLE dummy (id INTEGER PRIMARY KEY, payload TEXT)")
+          # Insert ~100k rows of ~100 bytes each (~10MB uncompressed)
+          chunk = "x" * 90
+          cur.executemany("INSERT INTO dummy (payload) VALUES (?)", [(f"{i:06d}_{chunk}",) for i in range(100000)])
+          conn.commit()
+          conn.close()
+          print("SQLite size bytes:", os.path.getsize(db_path))
+          PY
+
+          gzip -9 -n -c /tmp/t0_build/seed_dummy.sqlite > /tmp/t0_build/seed_dummy.sqlite.gz
+          DB_SHA256="$(sha256sum /tmp/t0_build/seed_dummy.sqlite.gz | awk '{print $1}')"
+          echo "db_sha256=${DB_SHA256}" >> "$GITHUB_OUTPUT"
+          ls -lh /tmp/t0_build/seed_dummy.sqlite /tmp/t0_build/seed_dummy.sqlite.gz
+
+          # Generate a 10MB random binary
+          dd if=/dev/urandom of=/tmp/t0_build/pmtiles_dummy.bin bs=1M count=10 status=none
+          ls -lh /tmp/t0_build/pmtiles_dummy.bin
+
+          # Write LF-only v1/latest.json
+          printf '{\n  "schema_version": 1,\n  "build_id": "t0-spike",\n  "db_url": "https://github.com/dominicwong437-ops/hophk-transit/releases/download/t0-spike/seed_dummy.sqlite.gz",\n  "db_sha256": "%s",\n  "pmtiles_url": "https://github.com/dominicwong437-ops/hophk-transit/releases/download/t0-spike/pmtiles_dummy.bin"\n}\n' "${DB_SHA256}" > /tmp/pages_out/v1/latest.json
+          cat /tmp/pages_out/v1/latest.json
+
+      - name: Upload assets to pre-release t0-spike
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Delete existing release/tag if present for idempotency
+          if gh release view t0-spike >/dev/null 2>&1; then
+            gh release delete t0-spike --yes --cleanup-tag
+          fi
+          gh release create t0-spike \
+            /tmp/t0_build/seed_dummy.sqlite.gz \
+            /tmp/t0_build/pmtiles_dummy.bin \
+            --prerelease \
+            --title "T0 Hosting Spike" \
+            --notes "Dummy assets for T0 Pages + Releases Range/latency spike."
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
+        with:
+          path: /tmp/pages_out
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346

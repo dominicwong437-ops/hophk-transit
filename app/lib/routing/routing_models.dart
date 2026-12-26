@@ -1,5 +1,7 @@
-// Pure-Dart domain models and configuration for the HopHK Transit offline journey router (T13).
+// Pure-Dart domain models and configuration for the HopHK Transit offline journey router (T13/T14).
 // See docs/ROUTING_RULES.md for the locked specification.
+
+import 'disruption_overlay.dart';
 
 const Set<String> excludedAgencies = {'DB', 'XB', 'PI', 'PTRAM'};
 
@@ -73,6 +75,36 @@ const int kExplicitBusMaxWaitSec = 10800;
 /// Extra rough spatial pre-filter buffer (m) so sprawling stations (HKU, SYP) aren't missed.
 const double kSprawlingStationPrefilterBufferMeters = 550.0;
 
+/// A known HK peak-hour road congestion bottleneck (applied ONLY to road modes on weekday
+/// non-holiday AM 07:30-09:30 / PM 17:30-19:30).
+class CongestionCorridor {
+  const CongestionCorridor({
+    required this.id,
+    required this.label,
+    required this.centerLat,
+    required this.centerLon,
+    required this.radiusMeters,
+    required this.penaltySec,
+  });
+
+  final String id;
+  final String label;
+  final double centerLat;
+  final double centerLon;
+  final double radiusMeters;
+  final int penaltySec;
+}
+
+const List<CongestionCorridor> defaultHkCongestionCorridors = [
+  CongestionCorridor(id: 'CHT', label: 'CHT', centerLat: 22.3010, centerLon: 114.1810, radiusMeters: 1800, penaltySec: 300),
+  CongestionCorridor(id: 'EHT', label: 'EHT', centerLat: 22.2990, centerLon: 114.2340, radiusMeters: 1800, penaltySec: 240),
+  CongestionCorridor(id: 'LRT_TUN', label: 'Lion Rock', centerLat: 22.3570, centerLon: 114.1790, radiusMeters: 2000, penaltySec: 300),
+  CongestionCorridor(id: 'TCT', label: "Tate's Cairn", centerLat: 22.3580, centerLon: 114.2120, radiusMeters: 2000, penaltySec: 240),
+  CongestionCorridor(id: 'TMR', label: 'Tuen Mun Rd', centerLat: 22.3740, centerLon: 114.0410, radiusMeters: 3000, penaltySec: 300),
+  CongestionCorridor(id: 'ABT', label: 'Aberdeen Tunnel', centerLat: 22.2630, centerLon: 114.1740, radiusMeters: 1500, penaltySec: 240),
+  CongestionCorridor(id: 'KTB', label: 'Kwun Tong Bypass', centerLat: 22.3130, centerLon: 114.2180, radiusMeters: 1800, penaltySec: 240),
+];
+
 /// Configurable routing parameters matching docs/ROUTING_RULES.md.
 class RoutingConfig {
   const RoutingConfig({
@@ -106,6 +138,19 @@ class RoutingConfig {
     this.inVehicleSpeedMpsByMode = defaultInVehicleSpeedMps,
     this.dwellSecPerStop = 20,
     this.boardingPenaltySec = 15,
+    this.boardingInconvenienceSec = 210,
+    this.sameSystemTransferPenaltySec = 180,
+    this.crossModeTransferPenaltySec = 300,
+    this.shortWalkDominanceMeters = 800.0,
+    this.shortWalkMinSavingsSec = 240,
+    this.lowFrequencyHeadwayThresholdSec = 1200,
+    this.lowFreqTransferRiskPenaltySec = 240,
+    this.lastServiceSafetyMarginSec = 300,
+    this.nearLastServicePenaltySec = 300,
+    this.gmbFullRiskPeakPenaltySec = 240,
+    this.gmbFullRiskOffPeakPenaltySec = 120,
+    this.busPeakMidRoutePenaltySec = 60,
+    this.congestionCorridors = defaultHkCongestionCorridors,
   });
 
   final int maxLegs;
@@ -156,6 +201,21 @@ class RoutingConfig {
   final Map<String, double> inVehicleSpeedMpsByMode;
   final int dwellSecPerStop;
   final int boardingPenaltySec;
+
+  /// Generalized ranking score penalties (NEVER distort displayed wall-clock `totalTimeSec`).
+  final int boardingInconvenienceSec;
+  final int sameSystemTransferPenaltySec;
+  final int crossModeTransferPenaltySec;
+  final double shortWalkDominanceMeters;
+  final int shortWalkMinSavingsSec;
+  final int lowFrequencyHeadwayThresholdSec;
+  final int lowFreqTransferRiskPenaltySec;
+  final int lastServiceSafetyMarginSec;
+  final int nearLastServicePenaltySec;
+  final int gmbFullRiskPeakPenaltySec;
+  final int gmbFullRiskOffPeakPenaltySec;
+  final int busPeakMidRoutePenaltySec;
+  final List<CongestionCorridor> congestionCorridors;
 
   static const Map<String, double> defaultInVehicleSpeedMps = {
     'mtr': 11.5,
@@ -534,6 +594,11 @@ class TransitLeg extends JourneyLeg {
     this.fareSource = 'unknown',
     this.bbiAppliedCents = 0,
     this.headwayEstimated = true,
+    this.headwaySec,
+    this.peakCongestionSec = 0,
+    this.cautionBadges = const [],
+    this.disruptionWarnings = const [],
+    this.isSuspended = false,
     this.timeLabel = TimeLabel.estimated,
   });
 
@@ -558,6 +623,11 @@ class TransitLeg extends JourneyLeg {
   final String fareSource;
   final int bbiAppliedCents;
   final bool headwayEstimated;
+  final int? headwaySec;
+  final int peakCongestionSec;
+  final List<String> cautionBadges;
+  final List<String> disruptionWarnings;
+  final bool isSuspended;
   final TimeLabel timeLabel;
 
   @override
@@ -572,18 +642,33 @@ class JourneyItinerary {
     required this.totalWalkSec,
     required this.transfers,
     required this.fareStatus,
+    this.generalizedCostSec,
     this.totalFareCents,
     this.knownFareSubtotalCents = 0,
     this.hasPremiumRoute = false,
     this.isHigherFareFallback = false,
     this.isWalkRadiusFallback = false,
+    this.isDisruptionDemoted = false,
+    this.isShortWalkDominated = false,
     this.backtrackPenaltySec = 0,
+    this.cautionBadges = const [],
+    this.disruptionWarnings = const [],
     this.timeLabel = TimeLabel.estimated,
     required this.signature,
   });
 
   final List<JourneyLeg> legs;
+
+  /// Honest wall-clock duration estimate (NEVER inflated with inconvenience score penalties).
   final int totalTimeSec;
+
+  /// Generalized ranking score combining wall-clock time with boarding/transfer inconvenience,
+  /// peak road congestion, GMB/bus full risk, low-frequency transfer risk, near-last-service
+  /// buffer, and active disruption delay penalties.
+  final int? generalizedCostSec;
+
+  int get rankingScoreSec => generalizedCostSec ?? totalTimeSec;
+
   final double totalWalkMeters;
   final int totalWalkSec;
   final int transfers;
@@ -597,7 +682,11 @@ class JourneyItinerary {
   /// Explicit fallback isolation flags — never mix into primary Pareto frontier.
   final bool isHigherFareFallback;
   final bool isWalkRadiusFallback;
+  final bool isDisruptionDemoted;
+  final bool isShortWalkDominated;
   final int backtrackPenaltySec;
+  final List<String> cautionBadges;
+  final List<String> disruptionWarnings;
   final TimeLabel timeLabel;
   final String signature;
 
@@ -612,13 +701,19 @@ class JourneyItinerary {
   }
 
   JourneyItinerary copyWith({
+    int? generalizedCostSec,
     bool? isHigherFareFallback,
     bool? isWalkRadiusFallback,
+    bool? isDisruptionDemoted,
+    bool? isShortWalkDominated,
     int? backtrackPenaltySec,
+    List<String>? cautionBadges,
+    List<String>? disruptionWarnings,
   }) {
     return JourneyItinerary(
       legs: legs,
       totalTimeSec: totalTimeSec,
+      generalizedCostSec: generalizedCostSec ?? this.generalizedCostSec,
       totalWalkMeters: totalWalkMeters,
       totalWalkSec: totalWalkSec,
       transfers: transfers,
@@ -628,7 +723,11 @@ class JourneyItinerary {
       hasPremiumRoute: hasPremiumRoute,
       isHigherFareFallback: isHigherFareFallback ?? this.isHigherFareFallback,
       isWalkRadiusFallback: isWalkRadiusFallback ?? this.isWalkRadiusFallback,
+      isDisruptionDemoted: isDisruptionDemoted ?? this.isDisruptionDemoted,
+      isShortWalkDominated: isShortWalkDominated ?? this.isShortWalkDominated,
       backtrackPenaltySec: backtrackPenaltySec ?? this.backtrackPenaltySec,
+      cautionBadges: cautionBadges ?? this.cautionBadges,
+      disruptionWarnings: disruptionWarnings ?? this.disruptionWarnings,
       timeLabel: timeLabel,
       signature: signature,
     );
@@ -642,6 +741,8 @@ class RoutingQuery {
     required this.departureTime,
     this.isPublicHoliday = false,
     this.config,
+    this.disruptionOverlay = const DisruptionOverlay.empty(),
+    this.disruptionNow,
   });
 
   final VenueAnchor origin;
@@ -649,6 +750,12 @@ class RoutingQuery {
   final DateTime departureTime;
   final bool isPublicHoliday;
   final RoutingConfig? config;
+
+  /// Optional direction-aware DisruptionOverlay hook (empty by default in P1b; P2 plugs in live feeds).
+  final DisruptionOverlay disruptionOverlay;
+
+  /// Optional reference UTC timestamp for disruption TTL expiry evaluation (defaults to departureTime).
+  final DateTime? disruptionNow;
 }
 
 class RoutingStats {

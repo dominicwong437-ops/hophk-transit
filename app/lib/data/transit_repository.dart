@@ -253,6 +253,116 @@ class TransitRepository {
     return sorted.take(limit).map((e) => e.route).toList();
   }
 
+  /// Searches physical stops (exact poles) combining:
+  /// 1. FTS5 search on `stop_fts`
+  /// 2. Portable normalized `stop_alias(alias_norm) LIKE` fallback (2-char CJK + 邨→村 / Rd→Road)
+  /// 3. Direct `stop.name_en` / `stop.name_zh` LIKE fallback
+  Future<List<TransitStop>> searchStops({
+    String query = '',
+    int limit = 40,
+  }) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) {
+      final rows = await _db.rawQuery(
+        '''
+        SELECT stop_uid, operator, mode, stop_code, name_zh, name_en, lat, lon, coord_source
+        FROM stop
+        WHERE active = 1
+        ORDER BY operator, name_en, stop_uid
+        LIMIT ?;
+        ''',
+        [limit],
+      );
+      return rows.map(TransitStop.fromRow).toList();
+    }
+
+    final byUid = <String, _ScoredStop>{};
+    void addStop(TransitStop stop, int score) {
+      final existing = byUid[stop.stopUid];
+      if (existing == null || score < existing.score) {
+        byUid[stop.stopUid] = _ScoredStop(stop, score);
+      }
+    }
+
+    // 1. FTS5 match on stop_fts.
+    final ftsExpr = buildSafeFts5Match(trimmed);
+    if (ftsExpr != null) {
+      try {
+        final ftsRows = await _db.rawQuery(
+          '''
+          SELECT s.stop_uid, s.operator, s.mode, s.stop_code,
+                 s.name_zh, s.name_en, s.lat, s.lon, s.coord_source
+          FROM stop_fts
+          JOIN stop_rowid_map m ON m.rowid = stop_fts.rowid
+          JOIN stop s ON s.stop_uid = m.stop_uid
+          WHERE stop_fts MATCH ?
+            AND s.active = 1
+          ORDER BY s.name_en, s.operator, s.stop_uid
+          LIMIT ?;
+          ''',
+          [ftsExpr, limit],
+        );
+        for (final row in ftsRows) {
+          addStop(TransitStop.fromRow(row), 10);
+        }
+      } catch (_) {
+        // Fall through cleanly to stop_alias / direct LIKE.
+      }
+    }
+
+    // 2. Portable 2-char CJK & HK-normalized stop_alias(alias_norm) LIKE fallback.
+    final normQuery = normalizeSearchQuery(trimmed);
+    if (normQuery.isNotEmpty) {
+      final aliasRows = await _db.rawQuery(
+        '''
+        SELECT DISTINCT s.stop_uid, s.operator, s.mode, s.stop_code,
+                        s.name_zh, s.name_en, s.lat, s.lon, s.coord_source
+        FROM stop_alias a
+        JOIN stop s ON s.stop_uid = a.stop_uid
+        WHERE a.alias_norm LIKE ?
+          AND s.active = 1
+        ORDER BY s.name_en, s.operator, s.stop_uid
+        LIMIT ?;
+        ''',
+        ['%$normQuery%', limit],
+      );
+      for (final row in aliasRows) {
+        addStop(TransitStop.fromRow(row), 20);
+      }
+    }
+
+    // 3. Direct stop name LIKE fallback (handles 2-char CJK even if alias missing).
+    final directRows = await _db.rawQuery(
+      '''
+      SELECT stop_uid, operator, mode, stop_code, name_zh, name_en, lat, lon, coord_source
+      FROM stop
+      WHERE active = 1
+        AND (LOWER(name_en) LIKE ? OR name_zh LIKE ? OR UPPER(stop_code) = ?)
+      ORDER BY name_en, operator, stop_uid
+      LIMIT ?;
+      ''',
+      ['%${trimmed.toLowerCase()}%', '%$trimmed%', trimmed.toUpperCase(), limit],
+    );
+    for (final row in directRows) {
+      final stop = TransitStop.fromRow(row);
+      final exact = stop.nameZh == trimmed ||
+          stop.nameEn.toLowerCase() == trimmed.toLowerCase() ||
+          stop.stopCode.toUpperCase() == trimmed.toUpperCase();
+      addStop(stop, exact ? 0 : 30);
+    }
+
+    final sorted = byUid.values.toList()
+      ..sort((a, b) {
+        final c = a.score.compareTo(b.score);
+        if (c != 0) return c;
+        final c2 = a.stop.nameEn.compareTo(b.stop.nameEn);
+        if (c2 != 0) return c2;
+        return a.stop.stopUid.compareTo(b.stop.stopUid);
+      });
+
+    return sorted.take(limit).map((e) => e.stop).toList();
+  }
+
   /// Loads full route details, ordered stops, sibling directions (O/I), fares, and first/last times.
   Future<RouteDetail?> getRouteDetail(String routeUid) async {
     final routeRows = await _db.rawQuery(
@@ -363,5 +473,11 @@ class TransitRepository {
 class _ScoredRoute {
   const _ScoredRoute(this.route, this.score);
   final TransitRoute route;
+  final int score;
+}
+
+class _ScoredStop {
+  const _ScoredStop(this.stop, this.score);
+  final TransitStop stop;
   final int score;
 }

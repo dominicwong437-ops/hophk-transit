@@ -11,6 +11,7 @@
 
 import 'dart:math' as math;
 
+import 'disruption_overlay.dart';
 import 'routing_graph.dart';
 import 'routing_models.dart';
 import 'schedule_and_fare.dart';
@@ -524,14 +525,31 @@ class JourneyRouter {
               continue;
             }
 
-            // Estimate wait time = min(headway/2, maxWaitSec).
+            // Estimate wait time = min(headway/2, maxWaitSec) and retain raw headwaySec.
             final freqs = graph.frequenciesByRoute[route.routeUid] ?? const [];
-            final (waitSec, fromFreq) = estimateWaitSeconds(
+            final (waitSec, fromFreq, matchedHeadwaySec) = estimateWaitAndHeadway(
               frequencies: freqs,
               activeServices: activeSvcs,
               timeSec: boardTimeSec,
               config: cfg,
             );
+
+            // Last-service safety margin check (>= 5m buffer before cutoff).
+            final remLastSec = remainingSecondsUntilLastService(
+              rows: flRows,
+              timeSec: boardTimeSec,
+              date: query.departureTime,
+              isPublicHoliday: query.isPublicHoliday,
+            );
+            final nearLastService =
+                remLastSec != null && remLastSec < cfg.lastServiceSafetyMarginSec;
+
+            final isPeak = isWeekdayPeakHour(
+              query.departureTime,
+              isPublicHoliday: query.isPublicHoliday,
+            );
+            final roadMode = isRoadMode(route.mode);
+            final disruptionNow = query.disruptionNow ?? query.departureTime;
 
             final rClass = graph.routeClasses[route.routeUid] ?? RouteClass.regular;
             final isPremium = rClass != RouteClass.regular;
@@ -570,10 +588,27 @@ class JourneyRouter {
             var cumInVehicle = cfg.boardingPenaltySec.toDouble();
             var prevStop = fromStop;
             final routeMaxSeq = graph.routeMaxSeq[route.routeUid];
+            final crossedCorridors = <String>{};
+            final crossedCorridorLabels = <String>{};
+            var legCorridorPeakPenalty = 0;
+
+            void scanStopForCorridors(RoutingStop s) {
+              if (!roadMode) return;
+              for (final c in cfg.congestionCorridors) {
+                if (crossedCorridors.contains(c.id.toUpperCase())) continue;
+                if (haversineMeters(s.lat, s.lon, c.centerLat, c.centerLon) <= c.radiusMeters) {
+                  crossedCorridors.add(c.id.toUpperCase());
+                  crossedCorridorLabels.add(c.label);
+                  legCorridorPeakPenalty += c.penaltySec;
+                }
+              }
+            }
+            scanStopForCorridors(fromStop);
 
             for (final targetRs in legTargets) {
               final targetStop = graph.stops[targetRs.stopUid];
               if (targetStop == null) continue;
+              scanStopForCorridors(targetStop);
               if (state.visitedStops.contains(targetStop.stopUid)) {
                 prevStop = targetStop;
                 continue;
@@ -626,6 +661,41 @@ class JourneyRouter {
                   : 0;
               final legFare = fare.cents == null ? null : math.max(0, fare.cents! - bbiDiscount);
 
+              // Caution badges (strictly additive — never hides sole route).
+              final badges = <String>[];
+              final peakCongestion = (isPeak && roadMode) ? legCorridorPeakPenalty : 0;
+              if (peakCongestion > 0) {
+                badges.add('Peak traffic est. (${crossedCorridorLabels.join(", ")})');
+              }
+              final opUp = route.operatorCode.toUpperCase();
+              final isGmb = opUp == 'GMB' || modeKey == 'gmb' || modeKey == 'minibus';
+              if (isGmb && srv.seq > 1) {
+                badges.add('Full risk (GMB)');
+              } else if (roadMode && isPeak && srv.seq > 1) {
+                badges.add('Peak mid-route');
+              }
+              if (state.transitLegCount >= 1 &&
+                  matchedHeadwaySec != null &&
+                  matchedHeadwaySec >= cfg.lowFrequencyHeadwayThresholdSec &&
+                  (roadMode || modeKey == 'ferry')) {
+                badges.add('Low-freq xfer risk');
+              }
+              if (nearLastService) {
+                badges.add('Near last service');
+              }
+
+              // DisruptionOverlay evaluation (empty default in P1b; auto-expiry TTL).
+              final disEval = query.disruptionOverlay.evaluateLeg(
+                now: disruptionNow,
+                legOperator: route.operatorCode,
+                legMode: route.mode,
+                legRouteCode: route.routeCode,
+                legBound: route.bound,
+                fromStopUid: fromStop.stopUid,
+                toStopUid: targetStop.stopUid,
+                legCorridors: crossedCorridors,
+              );
+
               final tLeg = TransitLeg(
                 routeUid: route.routeUid,
                 operatorCode: route.operatorCode,
@@ -646,6 +716,11 @@ class JourneyRouter {
                 fareSource: fare.source,
                 bbiAppliedCents: bbiDiscount,
                 headwayEstimated: fromFreq,
+                headwaySec: matchedHeadwaySec,
+                peakCongestionSec: peakCongestion,
+                cautionBadges: badges,
+                disruptionWarnings: disEval.warnings,
+                isSuspended: disEval.isSuspended,
               );
 
               final newLegs = <JourneyLeg>[...state.legs];
@@ -751,9 +826,100 @@ class JourneyRouter {
       frontier = nextBuckets.values.expand((e) => e).toList();
     }
 
-    // 4. Deduplicate by signature (keep fastest).
+    // 3b. Score every candidate with generalized ranking score (display `totalTimeSec` stays honest!).
+    final isPeak = isWeekdayPeakHour(
+      query.departureTime,
+      isPublicHoliday: query.isPublicHoliday,
+    );
+    final disruptionNow = query.disruptionNow ?? query.departureTime;
+    final directWalkDominatesShort = bestDirectWalk != null &&
+        bestDirectWalk.effectiveMeters <= cfg.shortWalkDominanceMeters &&
+        !cfg.badWeather &&
+        !(directOrigEnt?.hardSlope ?? false) &&
+        !(directDestEnt?.hardSlope ?? false);
+
+    JourneyItinerary applyGeneralizedScoring(JourneyItinerary it) {
+      final tLegs = it.transitLegs;
+      if (tLegs.isEmpty) {
+        return it.copyWith(generalizedCostSec: it.totalTimeSec);
+      }
+      var score = it.totalTimeSec;
+      final badges = <String>{};
+      final warnings = <String>{};
+      var hasSuspended = false;
+
+      // Boarding inconvenience (+3.5m default) discourages riding just to save 2-3m vs walk.
+      score += cfg.boardingInconvenienceSec;
+
+      for (var i = 0; i < tLegs.length; i++) {
+        final leg = tLegs[i];
+        badges.addAll(leg.cautionBadges);
+        warnings.addAll(leg.disruptionWarnings);
+        if (leg.isSuspended) hasSuspended = true;
+
+        // Transfer inconvenience: same-system (+3m) vs cross-mode (+5m).
+        if (i > 0) {
+          final prev = tLegs[i - 1];
+          final sameSystem = prev.mode.toLowerCase() == leg.mode.toLowerCase() &&
+              prev.operatorCode.toUpperCase() == leg.operatorCode.toUpperCase();
+          score += sameSystem
+              ? cfg.sameSystemTransferPenaltySec
+              : cfg.crossModeTransferPenaltySec;
+        }
+
+        // Peak-hour road congestion (road modes only; weekday non-holiday peak).
+        score += leg.peakCongestionSec;
+
+        // Non-terminus boarding-full risk (GMB 19-seat & peak mid-route bus).
+        if (leg.cautionBadges.contains('Full risk (GMB)')) {
+          score += isPeak
+              ? cfg.gmbFullRiskPeakPenaltySec
+              : cfg.gmbFullRiskOffPeakPenaltySec;
+        } else if (leg.cautionBadges.contains('Peak mid-route')) {
+          score += cfg.busPeakMidRoutePenaltySec;
+        }
+
+        // Low-frequency transfer miss-risk.
+        if (leg.cautionBadges.contains('Low-freq xfer risk')) {
+          score += cfg.lowFreqTransferRiskPenaltySec;
+        }
+
+        // Near last-service safety margin (< 5m).
+        if (leg.cautionBadges.contains('Near last service')) {
+          score += cfg.nearLastServicePenaltySec;
+        }
+
+        // Active disruption delay penalties (expired/cleared notices are absent from warnings).
+        if (leg.disruptionWarnings.isNotEmpty) {
+          for (final n in query.disruptionOverlay.notices) {
+            if (n.isActiveAt(disruptionNow) &&
+                n.severity == DisruptionSeverity.delayed &&
+                leg.disruptionWarnings.contains(n.message)) {
+              score += n.delayPenaltySec;
+            }
+          }
+        }
+      }
+
+      final directWalkDur = bestDirectWalk?.durationSec;
+      final shortWalkDemoted = directWalkDominatesShort &&
+          directWalkDur != null &&
+          it.totalTimeSec > (directWalkDur - cfg.shortWalkMinSavingsSec);
+
+      return it.copyWith(
+        generalizedCostSec: score,
+        cautionBadges: badges.toList(growable: false),
+        disruptionWarnings: warnings.toList(growable: false),
+        isDisruptionDemoted: hasSuspended,
+        isShortWalkDominated: shortWalkDemoted,
+      );
+    }
+
+    final scoredCandidates = candidates.map(applyGeneralizedScoring).toList();
+
+    // 4. Deduplicate by signature (keep lowest generalized score / fastest).
     final bySig = <String, JourneyItinerary>{};
-    for (final it in candidates) {
+    for (final it in scoredCandidates) {
       final prev = bySig[it.signature];
       if (prev == null || _compareItineraries(it, prev) < 0) {
         bySig[it.signature] = it;
@@ -766,7 +932,9 @@ class JourneyRouter {
     // and kept isolated in `fallbackItineraries`, never mixed into primary Pareto.
     final fallbackItineraries = <JourneyItinerary>[];
     if (cfg.enforceDominance && deduped.length > 1) {
-      final nonPremium = deduped.where((it) => !it.hasPremiumRoute).toList();
+      final nonPremium = deduped
+          .where((it) => !it.hasPremiumRoute && !it.isDisruptionDemoted)
+          .toList();
       if (nonPremium.isNotEmpty) {
         final fastestNonPremium = nonPremium.map((i) => i.totalTimeSec).reduce(math.min);
         final cheapestNonPremium = nonPremium
@@ -775,7 +943,7 @@ class JourneyRouter {
             .fold<int?>(null, (acc, v) => acc == null || v < acc ? v : acc);
         final kept = <JourneyItinerary>[];
         for (final it in deduped) {
-          if (!it.hasPremiumRoute) {
+          if (!it.hasPremiumRoute || it.isDisruptionDemoted) {
             kept.add(it);
             continue;
           }
@@ -797,14 +965,16 @@ class JourneyRouter {
       }
     }
 
-    // 6. Primary Pareto frontier over (totalTimeSec, fare, transfers), unknown-fare safe.
-    // Overpriced/over-radius fallback itineraries stay isolated and never mix into primary Pareto.
-    final primaryPool = deduped
-        .where((it) => !it.isHigherFareFallback && !it.isWalkRadiusFallback)
-        .toList();
-    fallbackItineraries.addAll(
-      deduped.where((it) => it.isHigherFareFallback || it.isWalkRadiusFallback),
-    );
+    // 6. Primary Pareto frontier over (totalTimeSec, fare, transfers), unknown-fare safe,
+    // ordered by generalized rankingScoreSec (display time remains honest).
+    bool isFallback(JourneyItinerary it) =>
+        it.isHigherFareFallback ||
+        it.isWalkRadiusFallback ||
+        it.isDisruptionDemoted ||
+        it.isShortWalkDominated;
+
+    final primaryPool = deduped.where((it) => !isFallback(it)).toList();
+    fallbackItineraries.addAll(deduped.where(isFallback));
     final pareto = <JourneyItinerary>[];
     primaryPool.sort(_compareItineraries);
     for (final cand in primaryPool) {
@@ -907,6 +1077,8 @@ class JourneyRouter {
   }
 
   static int _compareItineraries(JourneyItinerary a, JourneyItinerary b) {
+    final s = a.rankingScoreSec.compareTo(b.rankingScoreSec);
+    if (s != 0) return s;
     final t = a.totalTimeSec.compareTo(b.totalTimeSec);
     if (t != 0) return t;
     final x = a.transfers.compareTo(b.transfers);

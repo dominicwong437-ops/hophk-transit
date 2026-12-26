@@ -4,6 +4,7 @@ import 'data/database_manager.dart';
 import 'data/transit_repository.dart';
 import 'data/update_manager.dart';
 import 'eta/eta_coordinator.dart';
+import 'ui/journey_planner_screen.dart';
 import 'ui/route_search_screen.dart';
 import 'ui/theme.dart';
 
@@ -36,6 +37,7 @@ class _HopHkAppState extends State<HopHkApp> {
 
   bool _ready = false;
   String? _bootError;
+  int _selectedTab = 0;
 
   @override
   void initState() {
@@ -97,11 +99,39 @@ class _HopHkAppState extends State<HopHkApp> {
                 ),
               ),
             )
-          : RouteSearchScreen(
-              databaseManager: _dbManager,
-              repository: _repository,
-              updateManager: _updateManager,
-              etaCoordinator: _etaCoordinator,
+          : Scaffold(
+              body: IndexedStack(
+                index: _selectedTab,
+                children: [
+                  RouteSearchScreen(
+                    databaseManager: _dbManager,
+                    repository: _repository,
+                    updateManager: _updateManager,
+                    etaCoordinator: _etaCoordinator,
+                  ),
+                  JourneyPlannerScreen(
+                    databaseManager: _dbManager,
+                    repository: _repository,
+                    etaCoordinator: _etaCoordinator,
+                  ),
+                ],
+              ),
+              bottomNavigationBar: NavigationBar(
+                selectedIndex: _selectedTab,
+                onDestinationSelected: (i) => setState(() => _selectedTab = i),
+                destinations: const [
+                  NavigationDestination(
+                    icon: Icon(Icons.directions_bus_outlined),
+                    selectedIcon: Icon(Icons.directions_bus),
+                    label: 'Routes',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.alt_route_outlined),
+                    selectedIcon: Icon(Icons.alt_route),
+                    label: 'Planner',
+                  ),
+                ],
+              ),
             ),
     );
   }

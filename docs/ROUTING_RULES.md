@@ -113,6 +113,16 @@ Until full station exit/concourse coordinates land, MTR interchanges use explici
 - **Unknown-fare safety:** unknown fare is **never** coerced to `0`. An unknown-fare itinerary cannot dominate a known-fare itinerary on fare alone; a known-fare itinerary only dominates an unknown-fare itinerary when it is at least as fast and uses no more transfers.
 - **Deterministic tie-breakers:** fewest transfers → least total walk distance → lexicographical itinerary key.
 
+### 6.1 Generalized Ranking Score, Peak Congestion, Risk & DisruptionOverlay (T14)
+Displayed `totalTimeSec` remains the honest physical wall-clock estimate (never inflated by inconvenience penalties). Primary ordering uses `rankingScoreSec` (`generalizedCostSec`):
+- **Boarding & transfer inconvenience:** boarding `+210 s` (3.5 min) vs direct walk; same-system transfer `+180 s` (3 min); cross-mode transfer `+300 s` (5 min).
+- **Short walk dominance (`<= 800 m`):** transit itineraries failing to save `>= 240 s` (4 min) vs direct walk are demoted to `isShortWalkDominated` (`fallbackItineraries`) unless `badWeather` or `hardSlope` is enabled.
+- **Peak-hour road congestion (road modes only — bus/GMB; never rail/ferry/tram):** weekday non-holiday AM `07:30–09:30` / PM `17:30–19:30` across known HK bottlenecks (`CHT +300 s`, `EHT +240 s`, `Lion Rock +300 s`, `Tate's Cairn +240 s`, `Tuen Mun Rd +300 s`, `Aberdeen Tunnel +240 s`, `Kwun Tong Bypass +240 s`) with visible `"Peak traffic est."` badge.
+- **Non-terminus boarding-full risk (never hides sole route):** 19-seat `GMB` at `seq > 1` (`+240 s` peak / `+120 s` off-peak + `"Full risk (GMB)"` badge); peak mid-route bus at `seq > 1` (`+60 s` + `"Peak mid-route"` badge).
+- **Low-frequency transfer miss-risk:** transferring onto `headway >= 1200 s` (20 min) bus/ferry adds `+240 s` + `"Low-freq xfer risk"` badge.
+- **Last-service safety margin:** `< 300 s` (5 min) remaining before `first_last.lastTime` adds `+300 s` + `"Near last service"` badge.
+- **`DisruptionOverlay` hook (`RoutingQuery.disruptionOverlay`, empty default in P1b):** direction-aware (`bound`), strict auto-expiry TTL (**MTR status `15 min`, road incident `90 min`**), clears on `cleared = true` or `now >= expiresAt` (zero penalty/exclusion when stale/offline). `suspended` excludes from primary Pareto into `fallbackItineraries` with `"Service Suspended"`; `delayed`/road adds `delayPenaltySec` + warning badge (never hard-bans).
+
 ---
 
 ## 7. Known Gaps (Documented for Later Phases)

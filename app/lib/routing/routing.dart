@@ -1,6 +1,7 @@
-// Barrel export for the HopHK Transit pure-Dart offline journey router (T13).
+// Barrel export for the HopHK Transit pure-Dart offline journey router (T13/T14).
 // Import `sqlite_routing_loader.dart` separately when loading from sqflite.
 
+export 'disruption_overlay.dart';
 export 'journey_router.dart';
 export 'routing_graph.dart';
 export 'routing_models.dart';

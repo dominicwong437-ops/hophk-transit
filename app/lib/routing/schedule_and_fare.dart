@@ -156,6 +156,86 @@ List<String> _dayTypePriority(DateTime date, bool isPublicHoliday) {
   return (math.min(avgWait, config.maxWaitSec), true);
 }
 
+/// Same as [estimateWaitSeconds] but also returns the matched raw headway in seconds.
+(int, bool, int?) estimateWaitAndHeadway({
+  required List<RoutingFrequency> frequencies,
+  required Set<String>? activeServices,
+  required int timeSec,
+  required RoutingConfig config,
+}) {
+  int? bestHeadway;
+  for (final f in frequencies) {
+    if (activeServices != null && !activeServices.contains(f.serviceId)) {
+      continue;
+    }
+    if (f.headwaySec <= 0) continue;
+    final start = parseServiceSeconds(f.startTime);
+    final end = parseServiceSeconds(f.endTime);
+    if (start == null || end == null) continue;
+    final inWindow = (timeSec >= start && timeSec <= end) ||
+        (end >= 86400 && (timeSec + 86400) >= start && (timeSec + 86400) <= end);
+    if (inWindow) {
+      if (bestHeadway == null || f.headwaySec < bestHeadway) {
+        bestHeadway = f.headwaySec;
+      }
+    }
+  }
+  if (bestHeadway == null) {
+    return (math.min(config.defaultWaitSec, config.maxWaitSec), false, null);
+  }
+  final avgWait = (bestHeadway / 2.0).round();
+  return (math.min(avgWait, config.maxWaitSec), true, bestHeadway);
+}
+
+/// True on weekday non-holiday AM 07:30-09:30 or PM 17:30-19:30 peak periods.
+bool isWeekdayPeakHour(DateTime dt, {required bool isPublicHoliday}) {
+  if (isPublicHoliday) return false;
+  if (dt.weekday == DateTime.saturday || dt.weekday == DateTime.sunday) return false;
+  final mins = dt.hour * 60 + dt.minute;
+  return (mins >= 7 * 60 + 30 && mins <= 9 * 60 + 30) ||
+      (mins >= 17 * 60 + 30 && mins <= 19 * 60 + 30);
+}
+
+/// True for rubber-tyred road modes subject to road traffic congestion (never rail/ferry/tram).
+bool isRoadMode(String mode) {
+  final m = mode.trim().toLowerCase();
+  return m == 'bus' || m == 'gmb' || m == 'minibus';
+}
+
+/// Seconds remaining until the latest applicable `first_last.lastTime` at [timeSec].
+/// Returns `null` when no `first_last` rows exist for the route.
+int? remainingSecondsUntilLastService({
+  required List<RoutingFirstLast> rows,
+  required int timeSec,
+  required DateTime date,
+  required bool isPublicHoliday,
+}) {
+  if (rows.isEmpty) return null;
+  final preferredTags = _dayTypePriority(date, isPublicHoliday);
+  List<RoutingFirstLast> matching = [];
+  for (final tag in preferredTags) {
+    matching = rows.where((r) => r.dayType.trim().toUpperCase() == tag).toList(growable: false);
+    if (matching.isNotEmpty) break;
+  }
+  if (matching.isEmpty) matching = rows;
+  int? bestRemaining;
+  for (final r in matching) {
+    final first = parseServiceSeconds(r.firstTime);
+    final last = parseServiceSeconds(r.lastTime);
+    if (first == null || last == null) continue;
+    int? rem;
+    if (timeSec >= first && timeSec <= last) {
+      rem = last - timeSec;
+    } else if (last >= 86400 && (timeSec + 86400) >= first && (timeSec + 86400) <= last) {
+      rem = last - (timeSec + 86400);
+    }
+    if (rem != null && (bestRemaining == null || rem > bestRemaining)) {
+      bestRemaining = rem;
+    }
+  }
+  return bestRemaining;
+}
+
 /// Transfer feasibility buffer from headway: `round(0.15 * headwaySec).clamp(120, 300)` (2-5 min).
 int minTransferBufferSec(int headwaySec) {
   if (headwaySec <= 0) return 120;

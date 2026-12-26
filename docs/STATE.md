@@ -1,6 +1,6 @@
 # HopHK Transit — Project State
 
-- **last_seq:** 90
+- **last_seq:** 94
 - **updated_at:** 2026-12-26
 
 ## Locked Decisions
@@ -22,7 +22,7 @@
 | T1 | Source register, licence table, raw fixtures | PASS |
 | T2 | Register fixes, NLB fixtures, canonical DDL v1 (FTS5 + R-Tree), offline schema tests | PASS |
 | T3 | `docs/STATE.md`, TD GTFS parser (`td_gtfs.py`), trimmed EN/TC fixtures, offline tests, fare_stage summary | PASS (`00fcbc9`) |
-| T4 | KMB/LWB ETL (`kmb_lwb.py`), trimmed fixtures, offline tests | IN PROGRESS (fix) |
+| T4 | KMB/LWB ETL (`kmb_lwb.py`), trimmed fixtures, offline tests | IN PROGRESS (fix2) |
 | T5 | CTB/NLB ETL | PENDING |
 | T6 | GMB ETL | PENDING |
 | T7 | MTRx4 ETL (heavy rail, AEL, LRT, MTR Bus) | PENDING |
@@ -30,3 +30,4 @@
 | T9 | SQLite packaging + quality gates | PENDING |
 | T10 | Sign/publish/rollback pipeline | PENDING |
 | T11 | Flutter seed + atomic update | PENDING |
+| T12 | Flutter direct ETA adapters + basic search/ETA UI (P1a exit) | PENDING |

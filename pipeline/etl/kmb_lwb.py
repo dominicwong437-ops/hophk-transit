@@ -323,14 +323,17 @@ def load_kmb_lwb_to_sqlite(
 
     # Validate original seq values strictly (int, no dups, contiguous 1..N).
     # Never silently renumber via enumerate.
+    # If a KMB route_stop_set is quarantined, prior GTFS route_stop rows (has_eta=0) remain as static fallback and are flagged by the T9 coverage gate.
     rs_rows: list[tuple[str, int, str, int]] = []
     for route_uid, items in grouped_rs.items():
         parsed_seqs: list[tuple[int, str]] = []
         invalid = False
         for raw_seq, stop_uid in items:
-            try:
-                seq_int = int(raw_seq)
-            except (TypeError, ValueError):
+            if isinstance(raw_seq, int) and not isinstance(raw_seq, bool):
+                seq_int = raw_seq
+            elif isinstance(raw_seq, str) and raw_seq.strip().isdigit():
+                seq_int = int(raw_seq.strip())
+            else:
                 quarantine.append(
                     {
                         "entity": "route_stop_set",

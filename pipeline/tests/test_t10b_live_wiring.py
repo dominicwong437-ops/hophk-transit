@@ -722,9 +722,9 @@ def test_fetch_live_per_host_pacing_parallel_failfast_and_progress(tmp_path: Pat
     import threading
     import time as _time
 
-    # 1. Workflow publish_live timeout-minutes: 45
+    # 1. Workflow publish_live timeout-minutes: 90
     wf = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
-    assert wf["jobs"]["publish_live"]["timeout-minutes"] == 45
+    assert wf["jobs"]["publish_live"]["timeout-minutes"] == 90
 
     # 2. Per-host pacing: data.etabus.gov.hk=1.0s, other hosts=0.2s, independent across hosts
     now = [0.0]
@@ -742,7 +742,8 @@ def test_fetch_live_per_host_pacing_parallel_failfast_and_progress(tmp_path: Pat
     )
     assert f_pace.min_interval_sec == 0.2
     assert f_pace.interval_for_host("data.etabus.gov.hk") == 1.0
-    assert f_pace.interval_for_host("data.etagmb.gov.hk") == 0.2
+    assert f_pace.interval_for_host("data.etagmb.gov.hk") == 0.5
+    assert f_pace.interval_for_host("rt.data.gov.hk") == 0.2
 
     cur_host[0] = "kmb1"
     f_pace.fetch_one("kmb_route", "kmb/r.json", use_cache=False)
@@ -940,6 +941,118 @@ def test_osm_rail_snapshot_schema_json_diag_and_no_live_overpass(tmp_path: Path)
     cov_gate = next(g for g in gates if g["name"] == "osm_rail_coord_coverage")
     assert cov_gate["passed"] is False
     conn.close()
+
+
+def test_t10b_fix6_adaptive_403_cooldown_cache_ttl_and_workflow(tmp_path: Path):
+    from datetime import datetime, timedelta, timezone
+
+    # 1. Workflow cache/restore + cache/save(if: always) + timeout 90 + preserves /tmp/t10_raw
+    raw_yaml = WORKFLOW_PATH.read_text(encoding="utf-8")
+    wf = yaml.safe_load(raw_yaml)
+    assert wf["jobs"]["publish_live"]["timeout-minutes"] == 90
+    steps = wf["jobs"]["publish_live"]["steps"]
+    restore_step = next(s for s in steps if s.get("name") == "Restore raw fetch resume cache")
+    save_step = next(s for s in steps if s.get("name") == "Save raw fetch resume cache (always, incl. partial failure)")
+    assert restore_step["uses"] == "actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830"
+    assert save_step["uses"] == "actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830"
+    assert save_step["if"] == "always()"
+    assert "hashFiles('pipeline/source_register.yaml', 'pipeline/fetch_live.py')" in restore_step["with"]["key"]
+    assert "restore-keys" in restore_step["with"]
+    assert "rm -rf /tmp/t10_raw" not in raw_yaml
+
+    # 2. GMB 0.5s override + adaptive 403 doubling (0.5 -> 1.0 -> 2.0 -> 2.0 cap) + cooldown 5/15/30/60/60 max 5
+    now = [0.0]
+    sleeps: list[float] = []
+    base_wall = datetime(2026, 12, 26, 12, 0, 0, tzinfo=timezone.utc)
+    wall = [base_wall]
+
+    f_gmb = LiveFetcher(
+        tmp_path / "gmb_cd",
+        transport=lambda _u, _m, _b, _t: (403, b"cloudfront block", {"server": "CloudFront"}),
+        clock=lambda: now[0],
+        sleeper=lambda s: (sleeps.append(s), now.__setitem__(0, now[0] + s)),
+        wall_clock=lambda: wall[0],
+    )
+    assert f_gmb.max_retries == 5
+    assert f_gmb.interval_for_host("data.etagmb.gov.hk") == 0.5
+    assert f_gmb.interval_for_host("data.etabus.gov.hk") == 1.0
+    assert f_gmb.interval_for_host("rt.data.gov.hk") == 0.2
+
+    with pytest.raises(FetchError):
+        f_gmb.fetch_one("gmb_route", "gmb/routes.json", use_cache=False)
+
+    # Adaptive interval doubled and capped at 2.0s
+    assert f_gmb.interval_for_host("data.etagmb.gov.hk") == 2.0
+    # 5 cooldown sleeps for 5 retries: 5, 15, 30, 60, 60 (plus any adaptive host pacing <=2.0s)
+    cooldown_sleeps = [s for s in sleeps if s >= 5.0]
+    assert cooldown_sleeps == [5.0, 15.0, 30.0, 60.0, 60.0]
+
+    # Retry-After > cooldown honored (capped at 60s)
+    ra_sleeps: list[float] = []
+    ra_calls = [0]
+
+    def ra_transport(_u: str, _m: str, _b: bytes | None, _t: float):
+        ra_calls[0] += 1
+        if ra_calls[0] == 1:
+            return 429, b"slow", {"retry-after": "25"}
+        return 200, b'{"data":[]}', {}
+
+    f_ra = LiveFetcher(
+        tmp_path / "ra_cd",
+        min_interval_sec=0.0,
+        host_min_intervals={},
+        transport=ra_transport,
+        clock=lambda: now[0],
+        sleeper=lambda s: ra_sleeps.append(s),
+        wall_clock=lambda: wall[0],
+    )
+    f_ra.fetch_one("ctb_route", "ctb/routes.json", use_cache=False)
+    assert ra_sleeps == [25.0]
+
+    # 3. Cache TTL (<=24h hit, >24h refetch, missing/invalid fetched_at refetch, invalid JSON refetch)
+    calls = [0]
+
+    def ok_json_transport(_u: str, _m: str, _b: bytes | None, _t: float):
+        calls[0] += 1
+        return 200, b'{"data":[]}', {"content-type": "application/json"}
+
+    f_cache = LiveFetcher(
+        tmp_path / "cache_ttl",
+        min_interval_sec=0.0,
+        host_min_intervals={},
+        transport=ok_json_transport,
+        clock=lambda: now[0],
+        sleeper=lambda s: now.__setitem__(0, now[0] + s),
+        wall_clock=lambda: wall[0],
+    )
+    rec1 = f_cache.fetch_one("kmb_route", "kmb/routes.json")
+    assert rec1["cached"] is False and calls[0] == 1
+    assert f_cache.resume_state_count() == 1
+
+    # Within 24h -> cache hit
+    wall[0] = base_wall + timedelta(hours=23)
+    rec2 = f_cache.fetch_one("kmb_route", "kmb/routes.json")
+    assert rec2["cached"] is True and calls[0] == 1
+
+    # Past 24h -> refetch
+    wall[0] = base_wall + timedelta(hours=25)
+    rec3 = f_cache.fetch_one("kmb_route", "kmb/routes.json")
+    assert rec3["cached"] is False and calls[0] == 2
+
+    # Invalid fetched_at -> refetch
+    key = "kmb_route:https://data.etabus.gov.hk/v1/transport/kmb/route/"
+    f_cache._state[key]["fetched_at"] = "not-a-timestamp"
+    rec4 = f_cache.fetch_one("kmb_route", "kmb/routes.json")
+    assert rec4["cached"] is False and calls[0] == 3
+
+    # Invalid JSON body (even with matching sha256 & fresh fetched_at) -> refetch
+    import hashlib
+    bad_json = b"{not-json"
+    (tmp_path / "cache_ttl" / "kmb" / "routes.json").write_bytes(bad_json)
+    f_cache._state[key]["sha256"] = hashlib.sha256(bad_json).hexdigest()
+    rec5 = f_cache.fetch_one("kmb_route", "kmb/routes.json")
+    assert rec5["cached"] is False and calls[0] == 4
+
 
 
 

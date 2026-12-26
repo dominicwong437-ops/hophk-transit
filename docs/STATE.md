@@ -1,6 +1,6 @@
 # HopHK Transit — Project State
 
-- **last_seq:** 33 (room `8KuLXDDOrzyh`; prior room closed at seq 34)
+- **last_seq:** 40 (room `8KuLXDDOrzyh`; prior room closed at seq 34)
 - **updated_at:** 2026-12-26
 
 ## Locked Decisions

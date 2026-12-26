@@ -48,7 +48,13 @@ MAX_DECOMPRESSED_BYTES = 250 * 1024 * 1024
 DEFAULT_MIN_INTERVAL_SEC = 0.2
 DEFAULT_HOST_MIN_INTERVALS: dict[str, float] = {
     "data.etabus.gov.hk": 1.0,
+    "data.etagmb.gov.hk": 0.5,
 }
+ADAPTIVE_HOST_INTERVAL_CAP_SEC = 2.0
+COOLDOWN_SCHEDULE_403_429: tuple[float, ...] = (5.0, 15.0, 30.0, 60.0, 60.0)
+COOLDOWN_CAP_SEC = 60.0
+DEFAULT_MAX_RETRIES = 5
+CACHE_TTL_SEC = 86400.0
 DEFAULT_MAX_WORKERS = 8
 MAX_WORKERS = 8
 PROGRESS_EVERY_FETCHES = 100
@@ -287,12 +293,14 @@ class LiveFetcher:
         min_interval_sec: float = DEFAULT_MIN_INTERVAL_SEC,
         host_min_intervals: dict[str, float] | None = None,
         timeout_sec: float = 30.0,
-        max_retries: int = 3,
+        max_retries: int = DEFAULT_MAX_RETRIES,
         backoff_base_sec: float = 0.5,
         backoff_cap_sec: float = 10.0,
+        cache_ttl_sec: float = CACHE_TTL_SEC,
         transport: TransportFn = default_urllib_transport,
         clock: Callable[[], float] = time.monotonic,
         sleeper: Callable[[float], None] = time.sleep,
+        wall_clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.out_dir = Path(out_dir)
         self.out_dir.mkdir(parents=True, exist_ok=True)
@@ -305,9 +313,11 @@ class LiveFetcher:
         self.max_retries = max_retries
         self.backoff_base_sec = backoff_base_sec
         self.backoff_cap_sec = backoff_cap_sec
+        self.cache_ttl_sec = float(cache_ttl_sec)
         self.transport = transport
         self.clock = clock
         self.sleeper = sleeper
+        self.wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
 
         self._locks_guard = threading.Lock()
         self._host_locks: dict[str, threading.Lock] = {}
@@ -323,7 +333,23 @@ class LiveFetcher:
         self.bytes_fetched = 0
 
     def interval_for_host(self, host: str) -> float:
-        return self.host_min_intervals.get(host.lower(), self.min_interval_sec)
+        with self._locks_guard:
+            return self.host_min_intervals.get(host.lower(), self.min_interval_sec)
+
+    def _bump_host_interval(self, host: str) -> float:
+        """Double the host's pacing interval on HTTP 403, capped at ADAPTIVE_HOST_INTERVAL_CAP_SEC."""
+        h = host.lower()
+        with self._locks_guard:
+            cur = self.host_min_intervals.get(h, self.min_interval_sec)
+            if cur <= 0:
+                return 0.0
+            new_val = min(ADAPTIVE_HOST_INTERVAL_CAP_SEC, cur * 2.0)
+            self.host_min_intervals[h] = new_val
+            return new_val
+
+    def resume_state_count(self) -> int:
+        with self._state_lock:
+            return len(self._state)
 
     def stats(self) -> dict[str, Any]:
         with self._stats_lock:
@@ -375,6 +401,18 @@ class LiveFetcher:
                     self.sleeper(wait)
             self._last_host_call[host] = self.clock()
 
+    def _is_cache_fresh(self, fetched_at_raw: Any) -> bool:
+        if not isinstance(fetched_at_raw, str) or not fetched_at_raw.strip():
+            return False
+        try:
+            ts = datetime.fromisoformat(fetched_at_raw.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        age_sec = (self.wall_clock() - ts).total_seconds()
+        return 0.0 <= age_sec <= self.cache_ttl_sec
+
     def _try_cache(self, cache_key: str) -> dict[str, Any] | None:
         with self._state_lock:
             rec = self._state.get(cache_key)
@@ -388,9 +426,16 @@ class LiveFetcher:
         path = self._safe_resolve_path(str(rel_file))
         if not path.exists():
             return None
+        if not self._is_cache_fresh(rec.get("fetched_at")):
+            return None
         if _sha256_file(path) != expected_sha:
             # Corrupted cache entry: invalidate and re-fetch.
             return None
+        if path.suffix.lower() in (".json", ".geojson"):
+            try:
+                json.loads(path.read_text(encoding="utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                return None
         with self._stats_lock:
             self.cache_hits += 1
         return {**rec, "cached": True}
@@ -413,6 +458,7 @@ class LiveFetcher:
         meta = require_tier_a_source(source_id, self.register_path)
         registered_url = str(meta["url"])
         url = validate_source_url(url_override or registered_url, registered_url, source_id)
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
         dst = self._safe_resolve_path(rel_path)
         http_method = (method or str(meta.get("method") or "GET")).upper()
         key = cache_key or f"{source_id}:{url}"
@@ -453,7 +499,7 @@ class LiveFetcher:
                     "file": rel_path,
                     "sha256": sha,
                     "size_bytes": len(data),
-                    "fetched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                    "fetched_at": self.wall_clock().isoformat().replace("+00:00", "Z"),
                     "content_type": headers.get("content-type", ""),
                     "cached": False,
                 }
@@ -462,19 +508,26 @@ class LiveFetcher:
                     self._save_state()
                 return rec
 
+            if status == 403:
+                self._bump_host_interval(host)
             last_err = _format_http_error_diag(status, data, headers)
             if status in RETRYABLE_HTTP_STATUS and attempt < self.max_retries:
                 retry_after = headers.get("retry-after")
-                delay = self.backoff_base_sec * (2 ** attempt)
-                # Bounded jitter (0..25% of base delay) to avoid thundering herd on 403/429/5xx
-                if delay > 0:
-                    delay += random.uniform(0.0, delay * 0.25)
+                if status in (403, 429):
+                    idx = min(attempt, len(COOLDOWN_SCHEDULE_403_429) - 1)
+                    delay = COOLDOWN_SCHEDULE_403_429[idx]
+                    cap = COOLDOWN_CAP_SEC
+                else:
+                    delay = self.backoff_base_sec * (2 ** attempt)
+                    if delay > 0:
+                        delay += random.uniform(0.0, delay * 0.25)
+                    cap = self.backoff_cap_sec
                 if retry_after is not None:
                     try:
                         delay = max(delay, float(retry_after))
                     except ValueError:
                         pass
-                self.sleeper(min(self.backoff_cap_sec, delay))
+                self.sleeper(min(cap, delay))
                 continue
             raise FetchError(f"Failed fetching {source_id} ({url}): {last_err}")
 
@@ -687,6 +740,10 @@ def fetch_all_tier_a_snapshots(
         log_fn=log_fn,
         every_n=progress_every,
         every_sec=progress_interval_sec,
+    )
+    progress._log_fn(
+        f"[fetch_live] resume_state_entries={fetcher.resume_state_count()} "
+        f"cache_ttl_sec={int(fetcher.cache_ttl_sec)} max_workers={workers} max_retries={fetcher.max_retries}"
     )
 
     kmb_fallback_meta: dict[str, Any] = {}
@@ -1077,7 +1134,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, type=Path, help="Output directory outside git repo.")
     parser.add_argument("--min-interval", type=float, default=DEFAULT_MIN_INTERVAL_SEC, help="Default per-host min spacing in seconds.")
     parser.add_argument("--max-workers", type=int, default=DEFAULT_MAX_WORKERS, help="Max concurrent workers across hosts (capped at 8).")
-    parser.add_argument("--max-retries", type=int, default=3, help="Max retries per request.")
+    parser.add_argument("--max-retries", type=int, default=DEFAULT_MAX_RETRIES, help="Max retries per request.")
     parser.add_argument("--igeocom-url", default=None, help="Optional direct LandsD iGeoCom GeoJSON URL (same host).")
     parser.add_argument("--no-cache", action="store_true", help="Disable resume cache.")
     args = parser.parse_args(argv)

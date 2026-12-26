@@ -81,7 +81,7 @@ jobs:
   publish_live:
     name: Live Fetch, Strict Build, Sign, Release & Pages Flip
     if: ${{ inputs.dry_run == false }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -142,8 +142,10 @@ jobs:
             echo "ERROR: Immutable release ${TAG} already exists; refusing to overwrite." >&2
             exit 1
           fi
+          CACHE_DATE="$(date -u +%Y%m%d)"
           echo "data_version=${DV}" >> "$GITHUB_OUTPUT"
           echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "cache_date=${CACHE_DATE}" >> "$GITHUB_OUTPUT"
 
       - name: Fetch existing Pages history.json and latest.json (fail closed)
         env:
@@ -209,19 +211,36 @@ jobs:
                   (state_dir / "prev_manifest.json").write_bytes(mf_bytes)
           PY
 
+      - name: Restore raw fetch resume cache
+        id: cache_raw
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: /tmp/t10_raw
+          key: hophk-t10-raw-${{ steps.meta.outputs.cache_date }}-${{ hashFiles('pipeline/source_register.yaml', 'pipeline/fetch_live.py') }}
+          restore-keys: |
+            hophk-t10-raw-${{ steps.meta.outputs.cache_date }}-
+            hophk-t10-raw-
+
       - name: Fetch live Tier-A sources into snapshot layout
         env:
           INPUT_IGEOCOM_URL: ${{ inputs.igeocom_url }}
         shell: bash
         run: |
           set -euo pipefail
-          rm -rf /tmp/t10_raw /tmp/t10_build
+          rm -rf /tmp/t10_build
           mkdir -p /tmp/t10_raw /tmp/t10_build
           ARGS=(--out /tmp/t10_raw)
           if [ -n "${INPUT_IGEOCOM_URL}" ]; then
             ARGS+=(--igeocom-url "${INPUT_IGEOCOM_URL}")
           fi
           python3 -m pipeline.fetch_live "${ARGS[@]}"
+
+      - name: Save raw fetch resume cache (always, incl. partial failure)
+        if: always()
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: /tmp/t10_raw
+          key: hophk-t10-raw-${{ steps.meta.outputs.cache_date }}-${{ hashFiles('pipeline/source_register.yaml', 'pipeline/fetch_live.py') }}-${{ github.run_id }}
 
       - name: Build strict production SQLite DB (no --allow-quarantine)
         env:

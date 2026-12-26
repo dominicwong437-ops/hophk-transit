@@ -67,6 +67,98 @@ def _require_https_url(url: Any, label: str) -> str:
     return url
 
 
+def validate_prev_manifest_url(url: Any, github_repository: str) -> str:
+    """Restrict previous manifest URL to HTTPS github.com/<repo>/releases/... or <owner>.github.io/<repo>/..."""
+    if not isinstance(github_repository, str) or "/" not in github_repository:
+        raise RollbackError(f"Invalid github_repository: {github_repository!r}")
+    owner, name = github_repository.split("/", 1)
+    owner = owner.strip()
+    name = name.strip()
+    if not owner or not name or "/" in name:
+        raise RollbackError(f"Invalid github_repository: {github_repository!r}")
+
+    clean_url = _require_https_url(url, "manifest_url")
+    parsed = urllib.parse.urlparse(clean_url)
+    host = (parsed.hostname or "").lower()
+    if parsed.port not in (None, 443):
+        raise RollbackError(f"Invalid manifest_url port: {parsed.port}")
+
+    unquoted_path = urllib.parse.unquote(parsed.path)
+    if "\\" in unquoted_path or "\x00" in unquoted_path:
+        raise RollbackError("Invalid manifest_url path characters")
+    segs = [s for s in unquoted_path.split("/") if s]
+    if any(s in (".", "..") for s in segs):
+        raise RollbackError("Invalid manifest_url path traversal segment")
+
+    owner_l = owner.lower()
+    name_l = name.lower()
+    segs_l = [s.lower() for s in segs]
+
+    is_gh_release = (
+        host == "github.com"
+        and len(segs_l) >= 4
+        and segs_l[0] == owner_l
+        and segs_l[1] == name_l
+        and segs_l[2] == "releases"
+    )
+    is_gh_pages = (
+        host == f"{owner_l}.github.io"
+        and (
+            (len(segs_l) >= 2 and segs_l[0] == name_l)
+            or (name_l == f"{owner_l}.github.io" and len(segs_l) >= 1)
+        )
+    )
+    if not (is_gh_release or is_gh_pages):
+        raise RollbackError(
+            f"manifest_url host/path rejected (must be github.com/{owner}/{name}/releases/... or {owner}.github.io/{name}/...): {clean_url}"
+        )
+    return clean_url
+
+
+def verify_prev_manifest(
+    latest_pointer: dict[str, Any],
+    manifest_bytes: bytes,
+    *,
+    github_repository: str,
+    public_keys_registry: dict[str, Any],
+) -> dict[str, Any]:
+    """Fail-closed validation of previous live manifest URL, SHA-256, prod invariants, and Ed25519 signature."""
+    if not isinstance(latest_pointer, dict):
+        raise RollbackError("latest.json must be a JSON object")
+    validate_prev_manifest_url(latest_pointer.get("manifest_url"), github_repository)
+
+    expected_sha = latest_pointer.get("manifest_sha256")
+    if (
+        not isinstance(expected_sha, str)
+        or len(expected_sha) != 64
+        or any(c not in "0123456789abcdef" for c in expected_sha)
+    ):
+        raise RollbackError("Existing latest.json missing valid non-empty lowercase hex manifest_sha256")
+
+    actual_sha = _sha256_bytes(manifest_bytes)
+    if actual_sha != expected_sha:
+        raise RollbackError(f"Previous manifest SHA-256 mismatch ({actual_sha} != {expected_sha})")
+
+    try:
+        prev_mf = json.loads(manifest_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RollbackError("Previous manifest is not valid JSON") from exc
+    if not isinstance(prev_mf, dict):
+        raise RollbackError("Previous manifest must be a JSON object")
+
+    try:
+        verify_manifest(prev_mf, public_keys_registry)
+    except ManifestVerificationError as exc:
+        raise RollbackError(f"Previous manifest failed Ed25519 verification: {exc}") from exc
+
+    expected_dv = latest_pointer.get("data_version")
+    if expected_dv is not None and prev_mf.get("data_version") != expected_dv:
+        raise RollbackError(
+            f"Previous manifest data_version mismatch ({prev_mf.get('data_version')} != {expected_dv})"
+        )
+    return prev_mf
+
+
 def build_latest_pointer(
     entry: dict[str, Any],
     *,

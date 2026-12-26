@@ -371,4 +371,209 @@ def test_t10b_publish_workflow_wiring():
     assert "--quarantine-report" in live_runs
     assert any(s.get("name") == "Upload quarantine split report on build failure" and s.get("if") == "failure()" for s in live_steps)
     assert "prev_manifest.json" in live_runs
+    assert "validate_prev_manifest_url" in live_runs
+    assert "verify_prev_manifest" in live_runs
+    assert "if mf_sha and actual_sha != mf_sha" not in live_runs
+    # All uses: actions must be pinned to full 40-char commit SHAs (no floating @v4 tags)
+    import re
+    for jname, job in wf["jobs"].items():
+        for step in job.get("steps", []):
+            uses = step.get("uses")
+            if uses:
+                assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", uses), f"Unpinned action in {jname}: {uses}"
     assert raw_yaml.index("Fetch live Tier-A sources") < raw_yaml.index("Build strict production SQLite DB") < raw_yaml.index("Run delta gate vs previous live manifest") < raw_yaml.index("Sign manifest") < raw_yaml.index("Create immutable GitHub Release") < raw_yaml.index("Verify Release assets") < raw_yaml.index("Deploy to GitHub Pages")
+
+
+def test_prev_manifest_url_sha_and_signature_guards():
+    import hashlib
+    from pipeline.rollback import RollbackError, validate_prev_manifest_url, verify_prev_manifest
+
+    repo = "dominicwong437-ops/hophk-transit"
+    # Valid URLs
+    ok_rel = f"https://github.com/{repo}/releases/download/data-1/manifest.json"
+    ok_pages = "https://dominicwong437-ops.github.io/hophk-transit/v1/manifest.json"
+    assert validate_prev_manifest_url(ok_rel, repo) == ok_rel
+    assert validate_prev_manifest_url(ok_pages, repo) == ok_pages
+
+    # Disallowed hosts / paths / schemes / traversal
+    for bad_url in (
+        None,
+        "",
+        f"http://github.com/{repo}/releases/download/data-1/manifest.json",
+        f"https://user:pass@github.com/{repo}/releases/download/data-1/manifest.json",
+        f"https://github.com/{repo}:8443/releases/download/data-1/manifest.json",
+        f"https://github.com/{repo}/raw/main/manifest.json",
+        "https://github.com/other/repo/releases/download/data-1/manifest.json",
+        "https://evil.example/dominicwong437-ops/hophk-transit/releases/download/data-1/manifest.json",
+        "https://dominicwong437-ops.github.io/other-repo/v1/manifest.json",
+        "https://other.github.io/hophk-transit/v1/manifest.json",
+        f"https://github.com/{repo}/releases/download/../other/manifest.json",
+        f"https://github.com/{repo}/releases/download/%2e%2e/other/manifest.json",
+    ):
+        with pytest.raises(RollbackError):
+            validate_prev_manifest_url(bad_url, repo)
+
+    priv_b64, pub_b64 = generate_ephemeral_keypair()
+    reg = {
+        "version": 1,
+        "keys": {
+            "k1": {"algorithm": "ed25519", "public_key_b64": pub_b64, "role": "active", "status": "active"}
+        },
+    }
+    base_mf = {
+        "schema_version": 2,
+        "min_app_version": "0.1.0",
+        "data_version": "data-1",
+        "dry_run": False,
+        "allow_quarantine": False,
+        "quarantine_allowed": False,
+        "unexpected_quarantine_count": 0,
+        "failed_gates": [],
+    }
+    signed = sign_manifest(base_mf, priv_b64, "k1")
+    mf_bytes = json.dumps(signed, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    mf_sha = hashlib.sha256(mf_bytes).hexdigest()
+
+    # Valid case passes
+    verified = verify_prev_manifest(
+        {"data_version": "data-1", "manifest_url": ok_rel, "manifest_sha256": mf_sha},
+        mf_bytes,
+        github_repository=repo,
+        public_keys_registry=reg,
+    )
+    assert verified["data_version"] == "data-1"
+
+    # Missing, empty, malformed, uppercase, or mismatched sha256 fails closed
+    for bad_sha in (None, "", "   ", "abc", mf_sha.upper(), "0" * 64):
+        with pytest.raises(RollbackError):
+            verify_prev_manifest(
+                {"data_version": "data-1", "manifest_url": ok_rel, "manifest_sha256": bad_sha},
+                mf_bytes,
+                github_repository=repo,
+                public_keys_registry=reg,
+            )
+
+    # Bad Ed25519 signature (even with matching sha256) fails closed
+    other_priv, _ = generate_ephemeral_keypair()
+    bad_sig_mf = sign_manifest(base_mf, other_priv, "k1")
+    bad_sig_bytes = json.dumps(bad_sig_mf).encode("utf-8")
+    with pytest.raises(RollbackError):
+        verify_prev_manifest(
+            {
+                "data_version": "data-1",
+                "manifest_url": ok_rel,
+                "manifest_sha256": hashlib.sha256(bad_sig_bytes).hexdigest(),
+            },
+            bad_sig_bytes,
+            github_repository=repo,
+            public_keys_registry=reg,
+        )
+
+    # Bad host fails closed even when sha256 and signature match
+    with pytest.raises(RollbackError):
+        verify_prev_manifest(
+            {
+                "data_version": "data-1",
+                "manifest_url": "https://evil.example/manifest.json",
+                "manifest_sha256": mf_sha,
+            },
+            mf_bytes,
+            github_repository=repo,
+            public_keys_registry=reg,
+        )
+
+
+def test_fetch_live_gmb_invalid_ids_quarantined_and_igeocom_host_guard(tmp_path: Path):
+    gtfs_en_zip = _make_gtfs_zip(FIXTURES_DIR / "gtfs_en")
+    gtfs_tc_zip = _make_gtfs_zip(FIXTURES_DIR / "gtfs_tc")
+    ig_bytes = (FIXTURES_DIR / "mtr_x4" / "landsd_igeocom.json").read_bytes()
+    ig_url = "https://data.gov.hk/en-data/dataset/hk-landsd-openmap-development-hkms-digital-geocom/igeocom.json"
+
+    gmb_routes = {"data": {"routes": {"HKI": ["1"]}}}
+    gmb_detail_mixed = {
+        "data": [
+            {
+                "route_id": 2000101,
+                "directions": [
+                    {"route_seq": 1, "orig_en": "A", "dest_en": "B"},
+                    {"route_seq": 0, "orig_en": "BAD", "dest_en": "ZERO"},
+                    {"route_seq": -2, "orig_en": "BAD", "dest_en": "NEG"},
+                    {"route_seq": True, "orig_en": "BAD", "dest_en": "BOOL"},
+                    {"route_seq": "../evil", "orig_en": "BAD", "dest_en": "SLIP"},
+                ],
+            },
+            {"route_id": 0, "directions": [{"route_seq": 1}]},
+            {"route_id": "123/456", "route_seq": 1},
+            {"route_id": None, "route_seq": 1},
+            {"route_id": "2000102", "route_seq": "2"},
+        ]
+    }
+
+    seen_urls: list[str] = []
+    routes_map: dict[str, bytes] = {
+        "https://static.data.gov.hk/td/pt-headway-en/gtfs.zip": gtfs_en_zip,
+        "https://static.data.gov.hk/td/pt-headway-tc/gtfs.zip": gtfs_tc_zip,
+        "https://data.etabus.gov.hk/v1/transport/kmb/route/": b'{"data":[]}',
+        "https://data.etabus.gov.hk/v1/transport/kmb/stop": b'{"data":[]}',
+        "https://data.etabus.gov.hk/v1/transport/kmb/route-stop": b'{"data":[]}',
+        "https://rt.data.gov.hk/v2/transport/citybus/route/CTB": b'{"data":[]}',
+        "https://rt.data.gov.hk/v2/transport/nlb/route.php?action=list": b'{"routes":[]}',
+        "https://data.etagmb.gov.hk/route": json.dumps(gmb_routes).encode("utf-8"),
+        "https://data.etagmb.gov.hk/route/HKI/1": json.dumps(gmb_detail_mixed).encode("utf-8"),
+        "https://data.etagmb.gov.hk/route-stop/2000101/1": json.dumps({"data": {"route_stops": []}}).encode("utf-8"),
+        "https://data.etagmb.gov.hk/route-stop/2000102/2": json.dumps({"data": {"route_stops": []}}).encode("utf-8"),
+        "https://opendata.mtr.com.hk/data/mtr_lines_and_stations.csv": (FIXTURES_DIR / "mtr_x4" / "mtr_lines_and_stations.csv").read_bytes(),
+        "https://opendata.mtr.com.hk/data/mtr_lines_fares.csv": (FIXTURES_DIR / "mtr_x4" / "mtr_lines_fares.csv").read_bytes(),
+        "https://opendata.mtr.com.hk/data/light_rail_routes_and_stops.csv": (FIXTURES_DIR / "mtr_x4" / "lrt_routes_and_stops.csv").read_bytes(),
+        "https://opendata.mtr.com.hk/data/light_rail_fares.csv": (FIXTURES_DIR / "mtr_x4" / "lrt_fares.csv").read_bytes(),
+        "https://opendata.mtr.com.hk/data/mtr_bus_routes.csv": (FIXTURES_DIR / "mtr_x4" / "mtr_bus_routes.csv").read_bytes(),
+        "https://opendata.mtr.com.hk/data/mtr_bus_stops.csv": (FIXTURES_DIR / "mtr_x4" / "mtr_bus_stops.csv").read_bytes(),
+        ig_url: ig_bytes,
+    }
+
+    def fake_transport(url: str, _method: str, _body: bytes | None, _timeout: float):
+        seen_urls.append(url)
+        if url in routes_map:
+            return 200, routes_map[url], {}
+        if "portal.csdi.gov.hk/" in url:
+            return 200, (FIXTURES_DIR / "mtr_x4" / "csdi_mtr_mst.geojson").read_bytes(), {}
+        return 404, b"not found", {}
+
+    now = [0.0]
+    fetcher = LiveFetcher(
+        tmp_path / "gmb_q",
+        min_interval_sec=0.0,
+        transport=fake_transport,
+        clock=lambda: now[0],
+        sleeper=lambda s: now.__setitem__(0, now[0] + s),
+    )
+    raw_mf = fetch_all_tier_a_snapshots(fetcher, igeocom_url=ig_url)
+    assert raw_mf["gmb_quarantined_count"] == 7
+    assert (tmp_path / "gmb_q" / "raw" / "gmb_quarantined.json").exists()
+    rs_urls = [u for u in seen_urls if "/route-stop/" in u]
+    assert rs_urls == [
+        "https://data.etagmb.gov.hk/route-stop/2000101/1",
+        "https://data.etagmb.gov.hk/route-stop/2000102/2",
+    ]
+    details = json.loads((tmp_path / "gmb_q" / "snapshots" / "gmb" / "route_details.json").read_text(encoding="utf-8"))["data"]
+    assert [(d["route_id"], d["route_seq"]) for d in details] == [(2000101, 1), (2000102, 2)]
+
+    # --igeocom-url with wrong host / scheme / userinfo / port MUST fail closed before transport
+    for bad_ig in (
+        "https://evil.example/igeocom.json",
+        "http://data.gov.hk/igeocom.json",
+        "https://user:pass@data.gov.hk/igeocom.json",
+        "https://data.gov.hk:8443/igeocom.json",
+    ):
+        ig_calls: list[str] = []
+        f_bad = LiveFetcher(
+            tmp_path / "ig_bad",
+            min_interval_sec=0.0,
+            transport=lambda u, _m, _b, _t: (ig_calls.append(u) or (200, b"{}", {})),
+            clock=lambda: now[0],
+            sleeper=lambda s: now.__setitem__(0, now[0] + s),
+        )
+        with pytest.raises(FetchError):
+            f_bad.fetch_one("landsd_igeocom", "snapshots/mtr_x4/landsd_igeocom.json", url_override=bad_ig)
+        assert ig_calls == []
+

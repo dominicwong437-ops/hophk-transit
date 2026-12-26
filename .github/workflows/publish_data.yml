@@ -151,8 +151,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import hashlib, json, os, urllib.error, urllib.request
+          import json, os, urllib.error, urllib.request
           from pathlib import Path
+          from pipeline.rollback import validate_prev_manifest_url, verify_prev_manifest
+          from pipeline.signing import DEFAULT_PUBLIC_KEYS_PATH, load_public_keys
           repo = os.environ["GITHUB_REPOSITORY"]
           owner, name = repo.split("/", 1)
           base = f"https://{owner}.github.io/{name}/v1"
@@ -187,15 +189,19 @@ jobs:
                   json.dumps(prev_latest, ensure_ascii=False, indent=2) + "\n",
                   encoding="utf-8",
               )
-              mf_url = prev_latest.get("manifest_url")
+              mf_url = validate_prev_manifest_url(prev_latest.get("manifest_url"), repo)
               mf_sha = prev_latest.get("manifest_sha256")
-              if not isinstance(mf_url, str) or not mf_url.startswith("https://"):
-                  raise SystemExit("ERROR: Existing latest.json missing https manifest_url")
+              if not isinstance(mf_sha, str) or not mf_sha:
+                  raise SystemExit("ERROR: Existing latest.json missing non-empty manifest_sha256")
               with urllib.request.urlopen(mf_url, timeout=20) as resp:
                   mf_bytes = resp.read()
-              actual_sha = hashlib.sha256(mf_bytes).hexdigest()
-              if mf_sha and actual_sha != mf_sha:
-                  raise SystemExit(f"ERROR: Previous manifest SHA-256 mismatch ({actual_sha} != {mf_sha})")
+              registry = load_public_keys(DEFAULT_PUBLIC_KEYS_PATH)
+              verify_prev_manifest(
+                  prev_latest,
+                  mf_bytes,
+                  github_repository=repo,
+                  public_keys_registry=registry,
+              )
               (state_dir / "prev_manifest.json").write_bytes(mf_bytes)
           PY
 
@@ -229,7 +235,7 @@ jobs:
 
       - name: Upload quarantine split report on build failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: quarantine-report
           path: /tmp/t10_build/quarantine_report.json

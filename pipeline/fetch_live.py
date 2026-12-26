@@ -406,17 +406,39 @@ class LiveFetcher:
             records.append(rec)
         return records
 
-    def write_raw_manifest(self, records: list[dict[str, Any]], manifest_path: Path | None = None) -> dict[str, Any]:
+    def write_raw_manifest(
+        self,
+        records: list[dict[str, Any]],
+        manifest_path: Path | None = None,
+        *,
+        extra: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Write raw SHA-256 manifest + request/time stats for fetched Tier-A snapshots."""
         out = manifest_path or (self.out_dir / "raw_manifest.json")
-        payload = {
+        payload: dict[str, Any] = {
             "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             "file_count": len(records),
             "stats": self.stats(),
             "files": records,
         }
+        if extra:
+            payload.update(extra)
         _write_json_atomic(out, payload)
         return payload
+
+
+def _parse_positive_int(value: Any) -> int | None:
+    """Return value as int if it is a strict positive integer (rejects bool, float, paths, <=0)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, str):
+        s = value.strip()
+        if s.isdigit():
+            iv = int(s)
+            return iv if iv > 0 else None
+    return None
 
 
 def _read_json_rel(fetcher: LiveFetcher, rel_path: str) -> Any:
@@ -549,11 +571,12 @@ def fetch_all_tier_a_snapshots(
     gmb_details: list[dict[str, Any]] = []
     gmb_route_stops: list[dict[str, Any]] = []
     gmb_stop_ids: set[str] = set()
+    gmb_quarantined: list[dict[str, Any]] = []
     for r_item in gmb_routes_norm:
         reg, code = r_item["region"], r_item["route_code"]
         d_rec = fetcher.fetch_one(
             "gmb_route_detail",
-            f"raw/gmb_detail/{reg}_{code}.json",
+            f"raw/gmb_detail/{urllib.parse.quote(reg, safe='')}_{urllib.parse.quote(code, safe='')}.json",
             url_override=f"https://data.etagmb.gov.hk/route/{urllib.parse.quote(reg, safe='')}/{urllib.parse.quote(code, safe='')}",
             cache_key=f"gmb_route_detail:{reg}:{code}",
             use_cache=use_cache,
@@ -561,16 +584,29 @@ def fetch_all_tier_a_snapshots(
         records.append(d_rec)
         d_data = _read_json_rel(fetcher, d_rec["file"]).get("data", [])
         for d in d_data if isinstance(d_data, list) else []:
-            rid = d.get("route_id")
+            raw_rid = d.get("route_id")
+            rid_int = _parse_positive_int(raw_rid)
             dirs = d.get("directions")
             if isinstance(dirs, list):
                 for dr in dirs:
-                    rseq = dr.get("route_seq")
+                    raw_rseq = dr.get("route_seq")
+                    rseq_int = _parse_positive_int(raw_rseq)
+                    if rid_int is None or rseq_int is None:
+                        gmb_quarantined.append({
+                            "region": reg,
+                            "route_code": code,
+                            "route_id": raw_rid,
+                            "route_seq": raw_rseq,
+                            "reason": "invalid_gmb_route_id_or_seq",
+                        })
+                        continue
+                    rid_q = urllib.parse.quote(str(rid_int), safe="")
+                    rseq_q = urllib.parse.quote(str(rseq_int), safe="")
                     gmb_details.append({
-                        "route_id": rid,
+                        "route_id": rid_int,
                         "region": reg,
                         "route_code": code,
-                        "route_seq": rseq,
+                        "route_seq": rseq_int,
                         "orig_tc": dr.get("orig_tc", ""),
                         "orig_en": dr.get("orig_en", ""),
                         "dest_tc": dr.get("dest_tc", ""),
@@ -578,32 +614,44 @@ def fetch_all_tier_a_snapshots(
                     })
                     rs_rec = fetcher.fetch_one(
                         "gmb_route_stop",
-                        f"raw/gmb_rs/{rid}_{rseq}.json",
-                        url_override=f"https://data.etagmb.gov.hk/route-stop/{rid}/{rseq}",
-                        cache_key=f"gmb_route_stop:{rid}:{rseq}",
+                        f"raw/gmb_rs/{rid_q}_{rseq_q}.json",
+                        url_override=f"https://data.etagmb.gov.hk/route-stop/{rid_q}/{rseq_q}",
+                        cache_key=f"gmb_route_stop:{rid_q}:{rseq_q}",
                         use_cache=use_cache,
                     )
                     records.append(rs_rec)
                     rs_list = _read_json_rel(fetcher, rs_rec["file"]).get("data", {}).get("route_stops", [])
                     for rs in rs_list:
                         gmb_route_stops.append({
-                            "route_id": rid,
+                            "route_id": rid_int,
                             "region": reg,
                             "route_code": code,
-                            "route_seq": rseq,
+                            "route_seq": rseq_int,
                             "stop_seq": rs.get("stop_seq"),
                             "stop_id": rs.get("stop_id"),
                         })
                         if rs.get("stop_id") is not None:
                             gmb_stop_ids.add(str(rs["stop_id"]))
             else:
-                rseq = d.get("route_seq")
-                gmb_details.append(d)
+                raw_rseq = d.get("route_seq")
+                rseq_int = _parse_positive_int(raw_rseq)
+                if rid_int is None or rseq_int is None:
+                    gmb_quarantined.append({
+                        "region": reg,
+                        "route_code": code,
+                        "route_id": raw_rid,
+                        "route_seq": raw_rseq,
+                        "reason": "invalid_gmb_route_id_or_seq",
+                    })
+                    continue
+                rid_q = urllib.parse.quote(str(rid_int), safe="")
+                rseq_q = urllib.parse.quote(str(rseq_int), safe="")
+                gmb_details.append({**d, "route_id": rid_int, "route_seq": rseq_int})
                 rs_rec = fetcher.fetch_one(
                     "gmb_route_stop",
-                    f"raw/gmb_rs/{rid}_{rseq}.json",
-                    url_override=f"https://data.etagmb.gov.hk/route-stop/{rid}/{rseq}",
-                    cache_key=f"gmb_route_stop:{rid}:{rseq}",
+                    f"raw/gmb_rs/{rid_q}_{rseq_q}.json",
+                    url_override=f"https://data.etagmb.gov.hk/route-stop/{rid_q}/{rseq_q}",
+                    cache_key=f"gmb_route_stop:{rid_q}:{rseq_q}",
                     use_cache=use_cache,
                 )
                 records.append(rs_rec)
@@ -611,10 +659,10 @@ def fetch_all_tier_a_snapshots(
                 rs_list = rs_payload.get("route_stops", []) if isinstance(rs_payload, dict) else rs_payload
                 for rs in rs_list:
                     gmb_route_stops.append({
-                        "route_id": rid,
+                        "route_id": rid_int,
                         "region": reg,
                         "route_code": code,
-                        "route_seq": rseq,
+                        "route_seq": rseq_int,
                         "stop_seq": rs.get("stop_seq"),
                         "stop_id": rs.get("stop_id"),
                     })
@@ -624,7 +672,7 @@ def fetch_all_tier_a_snapshots(
     for sid_val in sorted(gmb_stop_ids):
         gs_rec = fetcher.fetch_one(
             "gmb_stop",
-            f"raw/gmb_stop/{sid_val}.json",
+            f"raw/gmb_stop/{urllib.parse.quote(sid_val, safe='')}.json",
             url_override=f"https://data.etagmb.gov.hk/stop/{urllib.parse.quote(sid_val, safe='')}",
             cache_key=f"gmb_stop:{sid_val}",
             use_cache=use_cache,
@@ -680,7 +728,11 @@ def fetch_all_tier_a_snapshots(
         ) from exc
     records.append(ig_rec)
 
-    return fetcher.write_raw_manifest(records)
+    extra: dict[str, Any] | None = None
+    if gmb_quarantined:
+        _write_json_atomic(fetcher.out_dir / "raw" / "gmb_quarantined.json", gmb_quarantined)
+        extra = {"gmb_quarantined_count": len(gmb_quarantined), "gmb_quarantined": gmb_quarantined}
+    return fetcher.write_raw_manifest(records, extra=extra)
 
 
 def main(argv: list[str] | None = None) -> int:

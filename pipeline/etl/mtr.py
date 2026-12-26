@@ -81,7 +81,14 @@ _ZH_VARIANT_TABLE = str.maketrans({
     "灣": "湾",
 })
 
-MTR_DIR_MAP = {"UT": "O", "DT": "I"}
+MTR_DIR_MAP = {
+    "UT": ("O", "1"),
+    "DT": ("I", "1"),
+    "LMC-UT": ("O", "LMC"),
+    "LMC-DT": ("I", "LMC"),
+    "TKS-UT": ("O", "LHP"),
+    "TKS-DT": ("I", "LHP"),
+}
 LRT_DIR_MAP = {1: "O", 2: "I"}
 BUS_DIR_MAP = {"O": "O", "I": "I"}
 
@@ -397,6 +404,8 @@ def load_mtr_x4_to_sqlite(
     # 1. MTR Heavy Rail + AEL
     seen_mtr_ael_stops: set[str] = set()
     for row in _read_csv(file_by_source["mtr_lines_and_stations"]):
+        if not any((v or "").strip() for v in row.values()):
+            continue
         line_code = (row.get("Line Code") or "").strip().upper()
         direction = (row.get("Direction") or "").strip().upper()
         sta_code = (row.get("Station Code") or "").strip().upper()
@@ -410,8 +419,8 @@ def load_mtr_x4_to_sqlite(
             continue
 
         operator = "AEL" if line_code == "AEL" else "MTR"
-        bound = MTR_DIR_MAP.get(direction)
-        if bound is None:
+        dir_spec = MTR_DIR_MAP.get(direction)
+        if dir_spec is None:
             quarantine.append(
                 {
                     "entity": "route_stop",
@@ -422,7 +431,8 @@ def load_mtr_x4_to_sqlite(
             tainted_keys.add((operator, line_code))
             continue
 
-        route_uid = f"{operator}:{line_code}:{bound}:1"
+        bound, svc_type = dir_spec
+        route_uid = f"{operator}:{line_code}:{bound}:{svc_type}"
         route_uids_by_key[(operator, line_code)].add(route_uid)
 
         if not sta_code:
@@ -471,7 +481,7 @@ def load_mtr_x4_to_sqlite(
                 operator,
                 line_code,
                 bound,
-                "1",
+                svc_type,
                 0,
                 "",
                 "",
@@ -784,8 +794,14 @@ def load_mtr_x4_to_sqlite(
                 shared_ops = sorted(common)
 
         if not shared_ops:
+            is_racecourse = (
+                (src_id == "70" and bool(dst_ops))
+                or (dst_id == "70" and bool(src_ops))
+                or (src_id == "70" and dst_id == "70")
+            )
+            reason = "excluded_racecourse_station:70" if is_racecourse else "unknown_station"
             quarantine.append(
-                {"entity": "fare_matrix", "id": f"MTR/AEL:{src_id}->{dst_id}", "reason": "unknown_station"}
+                {"entity": "fare_matrix", "id": f"MTR/AEL:{src_id}->{dst_id}", "reason": reason}
             )
             continue
 

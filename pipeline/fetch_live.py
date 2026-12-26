@@ -1106,14 +1106,80 @@ def fetch_all_tier_a_snapshots(
         progress.stage_done("ctb", len(recs))
         return recs
 
+    def _strip_parens(text: str) -> str:
+        out: list[str] = []
+        depth = 0
+        for ch in text:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                if depth > 0:
+                    depth -= 1
+            elif depth == 0:
+                out.append(ch)
+        return " ".join("".join(out).lower().split())
+
+    def _split_nlb_endpoints(name: str) -> tuple[str, str]:
+        if ">" in name:
+            a, b = name.split(">", 1)
+            return _strip_parens(a), _strip_parens(b)
+        return _strip_parens(name), ""
+
+    def _normalize_live_nlb_routes(raw_routes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        by_code: dict[str, list[dict[str, Any]]] = {}
+        for r in raw_routes:
+            code = str(r.get("routeNo", "")).strip().upper()
+            if not code:
+                continue
+            by_code.setdefault(code, []).append(r)
+
+        normalized: list[dict[str, Any]] = []
+        for code in sorted(by_code):
+            items = sorted(
+                by_code[code],
+                key=lambda x: (
+                    int(str(x.get("routeId", ""))) if str(x.get("routeId", "")).strip().isdigit() else 0,
+                    str(x.get("routeId", "")).strip(),
+                ),
+            )
+            anchor_pair = _split_nlb_endpoints(str(items[0].get("routeName_e", "")))
+            primary_taken: set[str] = set()
+            for idx, r in enumerate(items):
+                rec = dict(r)
+                explicit_bound = str(r.get("bound") if r.get("bound") is not None else "").strip().upper()
+                if explicit_bound in ("O", "I"):
+                    bound = explicit_bound
+                elif idx == 0:
+                    bound = "O"
+                else:
+                    pair = _split_nlb_endpoints(str(r.get("routeName_e", "")))
+                    rev = (pair[1], pair[0])
+                    if anchor_pair[0] and anchor_pair[1] and pair == anchor_pair:
+                        bound = "O"
+                    elif anchor_pair[0] and anchor_pair[1] and rev == anchor_pair:
+                        bound = "I"
+                    else:
+                        bound = "I" if len(items) == 2 and idx == 1 else "O"
+                rec["bound"] = bound
+                rid_s = str(r.get("routeId", "")).strip()
+                if bound not in primary_taken:
+                    rec["svc_type"] = str(r.get("svc_type") or "1").strip() or "1"
+                    primary_taken.add(bound)
+                else:
+                    rec["svc_type"] = str(r.get("svc_type") or rid_s or "1").strip() or "1"
+                normalized.append(rec)
+        return normalized
+
     def _stage_nlb() -> list[dict[str, Any]]:
         progress.stage_start("nlb")
         recs: list[dict[str, Any]] = []
-        nlb_route_rec = fetcher.fetch_one("nlb_route", "snapshots/nlb/routes.json", use_cache=use_cache, abort_event=abort_event)
+        nlb_route_rec = fetcher.fetch_one("nlb_route", "raw/nlb_routes.json", use_cache=use_cache, abort_event=abort_event)
         recs.append(nlb_route_rec)
-        nlb_routes = _read_json_rel(fetcher, nlb_route_rec["file"]).get("routes", [])
+        nlb_routes_raw = _read_json_rel(fetcher, nlb_route_rec["file"]).get("routes", [])
+        nlb_routes_norm = _normalize_live_nlb_routes(nlb_routes_raw if isinstance(nlb_routes_raw, list) else [])
+        _write_json_atomic(snap_dir / "nlb" / "routes.json", {"routes": nlb_routes_norm})
         nlb_route_stops: dict[str, list[dict[str, Any]]] = {}
-        for idx, r in enumerate(nlb_routes, 1):
+        for idx, r in enumerate(nlb_routes_norm, 1):
             rid = str(r.get("routeId", "")).strip()
             if not rid:
                 continue
@@ -1126,8 +1192,16 @@ def fetch_all_tier_a_snapshots(
                 abort_event=abort_event,
             )
             recs.append(ns_rec)
-            progress.tick("nlb_stop", "rt.data.gov.hk", idx, len(nlb_routes))
-            nlb_route_stops[rid] = _read_json_rel(fetcher, ns_rec["file"]).get("stops", [])
+            progress.tick("nlb_stop", "rt.data.gov.hk", idx, len(nlb_routes_norm))
+            raw_stops = _read_json_rel(fetcher, ns_rec["file"]).get("stops", [])
+            norm_stops: list[dict[str, Any]] = []
+            for seq_idx, s in enumerate(raw_stops if isinstance(raw_stops, list) else [], 1):
+                if isinstance(s, dict):
+                    s_copy = dict(s)
+                    if "seq" not in s_copy or s_copy["seq"] is None:
+                        s_copy["seq"] = seq_idx
+                    norm_stops.append(s_copy)
+            nlb_route_stops[rid] = norm_stops
         _write_json_atomic(snap_dir / "nlb" / "stops.json", {"routeStops": nlb_route_stops})
         progress.stage_done("nlb", len(recs))
         return recs

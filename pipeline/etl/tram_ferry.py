@@ -223,14 +223,23 @@ def load_tram_ferry_to_sqlite(
     tainted_route_ids: set[str] = set()
     route_uids_by_route_id: dict[str, set[str]] = defaultdict(set)
 
+    def _resolve_gtfs_bound(route_id: str, trip_id: str, dir_id: str) -> str | None:
+        if dir_id:
+            return VALID_DIRECTION_TO_BOUND.get(dir_id)
+        parts = trip_id.split("-")
+        if len(parts) >= 2 and parts[0] == route_id and parts[1] in ("1", "2"):
+            return "O" if parts[1] == "1" else "I"
+        return None
+
     for t in trips_en:
         route_id = t.get("route_id", "").strip()
         if route_id not in accepted_routes:
             continue
         meta = accepted_routes[route_id]
         trip_id = t.get("trip_id", "").strip()
-        dir_id = t.get("direction_id", "").strip()
-        if dir_id not in VALID_DIRECTION_TO_BOUND:
+        dir_id = (t.get("direction_id") or "").strip()
+        bound = _resolve_gtfs_bound(route_id, trip_id, dir_id)
+        if bound is None:
             quarantine.append(
                 {
                     "entity": "trip",
@@ -241,7 +250,6 @@ def load_tram_ferry_to_sqlite(
             tainted_route_ids.add(route_id)
             continue
 
-        bound = VALID_DIRECTION_TO_BOUND[dir_id]
         route_uid = f"{meta['agency_id']}:{meta['route_code']}:{bound}:1"
         route_uids_by_route_id[route_id].add(route_uid)
         trip_to_route_uid[trip_id] = (route_uid, meta["agency_id"])

@@ -182,7 +182,8 @@ def load_nlb_to_sqlite(
             )
             continue
 
-        route_uid = f"NLB:{code}:{bound}:1"
+        svc_type = str(r.get("svc_type") or "1").strip() or "1"
+        route_uid = f"NLB:{code}:{bound}:{svc_type}"
         if nlb_route_id:
             route_uid_by_id[nlb_route_id] = route_uid
 
@@ -198,7 +199,7 @@ def load_nlb_to_sqlite(
             "BUS",
             code,
             bound,
-            "1",
+            svc_type,
             0,
             orig_zh,
             orig_en,

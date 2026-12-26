@@ -164,15 +164,25 @@ def load_gtfs_to_sqlite(
     route_uid_by_route_id: dict[str, set[str]] = defaultdict(set)
     route_rows_to_insert: dict[str, tuple[Any, ...]] = {}
 
+    def _resolve_gtfs_bound(route_id: str, trip_id: str, direction_id: str) -> str | None:
+        if direction_id:
+            return VALID_DIRECTION_TO_BOUND.get(direction_id)
+        # Live TD GTFS omits direction_id; trip_id deterministically encodes <route_id>-<1|2>-<service_id>-<time>.
+        parts = trip_id.split("-")
+        if len(parts) >= 2 and parts[0] == route_id and parts[1] in ("1", "2"):
+            return "O" if parts[1] == "1" else "I"
+        return None
+
     for t in trips_rows:
         route_id = t["route_id"].strip()
         trip_id = t["trip_id"].strip()
         service_id = t["service_id"].strip()
-        direction_id = t.get("direction_id", "").strip()
+        direction_id = (t.get("direction_id") or "").strip()
 
         if route_id not in accepted_routes:
             continue
-        if direction_id not in VALID_DIRECTION_TO_BOUND:
+        bound = _resolve_gtfs_bound(route_id, trip_id, direction_id)
+        if bound is None:
             quarantine.append(
                 {
                     "entity": "trip",
@@ -183,7 +193,6 @@ def load_gtfs_to_sqlite(
             )
             continue
 
-        bound = VALID_DIRECTION_TO_BOUND[direction_id]
         meta = accepted_routes[route_id]
         # Canonical route_uid shared with operator ETLs (GMB uses svc_type=route_id
         # to match GMB API route_id 1:1; other agencies use svc_type="1").
@@ -202,7 +211,7 @@ def load_gtfs_to_sqlite(
             meta["mode"],
             meta["route_code"],
             bound,
-            "1",
+            svc_type,
             meta["is_joint_op"],
             meta["orig_zh"],
             meta["orig_en"],
@@ -257,8 +266,10 @@ def load_gtfs_to_sqlite(
         stops_to_insert,
     )
 
-    # route_stop + first_last derived from stop_times
-    stop_times_by_route_uid: dict[str, list[tuple[int, str, str, str]]] = defaultdict(list)
+    # route_stop (first canonical trip per route_uid) + first_last across all trips
+    first_trip_for_route: dict[str, str] = {}
+    stop_times_by_route_uid: dict[str, list[tuple[int, str]]] = defaultdict(list)
+    first_last_times: dict[str, list[str]] = defaultdict(list)
     for st in stop_times_rows:
         trip_id = st["trip_id"].strip()
         if trip_id not in trip_info:
@@ -266,21 +277,23 @@ def load_gtfs_to_sqlite(
         stop_uid = f"gtfs:{st['stop_id'].strip()}"
         if stop_uid not in valid_stop_uids:
             continue
-        seq = int(st["stop_sequence"])
+        route_uid = trip_info[trip_id]["route_uid"]
         arr = st.get("arrival_time", "").strip()
         dep = st.get("departure_time", "").strip()
-        stop_times_by_route_uid[trip_info[trip_id]["route_uid"]].append((seq, stop_uid, arr, dep))
+        if dep:
+            first_last_times[route_uid].append(dep)
+        elif arr:
+            first_last_times[route_uid].append(arr)
+        chosen = first_trip_for_route.setdefault(route_uid, trip_id)
+        if trip_id == chosen:
+            seq = int(st["stop_sequence"])
+            stop_times_by_route_uid[route_uid].append((seq, stop_uid))
 
     route_stop_rows: dict[tuple[str, int], tuple[str, int, str, int]] = {}
-    first_last_times: dict[str, list[str]] = defaultdict(list)
     for route_uid, items in stop_times_by_route_uid.items():
         items_sorted = sorted(items, key=lambda x: x[0])
-        for idx, (_seq, stop_uid, arr, dep) in enumerate(items_sorted, start=1):
+        for idx, (_seq, stop_uid) in enumerate(items_sorted, start=1):
             route_stop_rows[(route_uid, idx)] = (route_uid, idx, stop_uid, 0)
-            if dep:
-                first_last_times[route_uid].append(dep)
-            elif arr:
-                first_last_times[route_uid].append(arr)
 
     conn.executemany(
         "INSERT OR REPLACE INTO route_stop (route_uid, seq, stop_uid, has_eta) VALUES (?, ?, ?, ?)",

@@ -78,47 +78,70 @@ DEFAULT_OPERATOR_FLOORS: dict[str, int] = {
     "MTR_BUS": 1,
 }
 
-# Provisional live production floors (>>1) until first inspected live baseline.
+# Live production floors (~80% of T10b-fix8 verified live run 51948946831 + local live snapshot).
+# Verified live route counts: KMB=1170, LWB=150, CTB=500, NLB=66, GMB=1167, TRAM=12,
+# FERRY=104, MTR=22 (incl. LMC/LHP branches), AEL=2, LRT=22, MTR_BUS=58.
 LIVE_OPERATOR_ROUTE_FLOORS: dict[str, int] = {
-    "KMB": 200,
-    "LWB": 20,
-    "CTB": 100,
-    "NLB": 10,
-    "GMB": 200,
-    "TRAM": 5,
-    "FERRY": 20,
-    "MTR": 8,
+    "KMB": 1000,
+    "LWB": 120,
+    "CTB": 400,
+    "NLB": 50,
+    "GMB": 900,
+    "TRAM": 10,
+    "FERRY": 80,
+    "MTR": 18,
     "AEL": 2,
-    "LRT": 8,
-    "MTR_BUS": 10,
+    "LRT": 18,
+    "MTR_BUS": 45,
 }
 
+# Verified live stop counts: KMB/LWB=6767, CTB>500, NLB=332, GMB=4796, TRAM=117,
+# FERRY=72, MTR=95, AEL=5, LRT=68, MTR_BUS=719.
 LIVE_OPERATOR_STOP_FLOORS: dict[str, int] = {
-    "KMB/LWB": 1000,
+    "KMB/LWB": 5500,
     "CTB": 500,
-    "NLB": 50,
-    "GMB": 500,
-    "TRAM": 50,
-    "FERRY": 20,
-    "MTR": 50,
+    "NLB": 250,
+    "GMB": 4000,
+    "TRAM": 90,
+    "FERRY": 55,
+    "MTR": 85,
     "AEL": 4,
-    "LRT": 50,
-    "MTR_BUS": 50,
+    "LRT": 60,
+    "MTR_BUS": 550,
 }
 
 # Explicit expected-exclusion allowlist for out-of-scope TD GTFS agencies.
-# Anything outside this set is classified as an unexpected quarantine defect.
+# Anything outside these narrow structural classes is classified as unexpected.
 EXPECTED_EXCLUDED_AGENCIES: frozenset[str] = frozenset({"DB", "XB", "PI", "PTRAM"})
+EXPECTED_API_ONLY_MODULES: frozenset[str] = frozenset({"kmb_lwb", "ctb"})
 
 
 def is_expected_exclusion(item: dict[str, Any]) -> bool:
-    """Return True only for expected excluded_agency rows in DB/XB/PI/PTRAM."""
+    """Return True only for strictly verified structural exclusions (never blind silencing).
+
+    Expected classes:
+    - Out-of-scope TD GTFS agencies (DB, XB, PI, PTRAM).
+    - MTR fare_matrix pairs referencing Racecourse station ID 70 (race-day-only,
+      absent from official mtr_lines_and_stations.csv).
+    - KMB/CTB API-only special/event/cemetery/chartered/night-pass routes omitted
+      from TD biweekly GTFS (`gtfs_lookup_miss`) and stops cascading strictly from
+      those excluded routes (`orphan_route_from_gtfs_miss`). Genuine `orphan_route`
+      and `orphan_stop`/`gap_seq` defects remain unexpected.
+    """
     reason = str(item.get("reason") or "").strip()
+    module = str(item.get("module") or "").strip()
+    entity = str(item.get("entity") or "").strip()
     if reason == "excluded_agency":
         return str(item.get("agency_id") or "").strip().upper() in EXPECTED_EXCLUDED_AGENCIES
     if reason.startswith("excluded_agency:"):
         agency = reason.split(":", 1)[1].strip().upper()
         return agency in EXPECTED_EXCLUDED_AGENCIES
+    if reason == "excluded_racecourse_station:70" and module == "mtr_x4" and entity == "fare_matrix":
+        return True
+    if reason == "gtfs_lookup_miss" and module in EXPECTED_API_ONLY_MODULES and entity == "route":
+        return True
+    if reason == "orphan_route_from_gtfs_miss" and module in EXPECTED_API_ONLY_MODULES and entity == "route_stop":
+        return True
     return False
 
 

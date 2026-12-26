@@ -162,6 +162,7 @@ def load_kmb_lwb_to_sqlite(
     quarantine: list[dict[str, str]] = []
     operator_route_counts: Counter[str] = Counter()
     route_uid_by_key: dict[tuple[str, str, str], str] = {}
+    gtfs_miss_keys: set[tuple[str, str, str]] = set()
     route_rows: dict[str, tuple[Any, ...]] = {}
 
     for r in routes_data:
@@ -190,6 +191,7 @@ def load_kmb_lwb_to_sqlite(
             continue
 
         if code not in gtfs_lookup:
+            gtfs_miss_keys.add((code, bound, svc_type))
             quarantine.append(
                 {
                     "entity": "route",
@@ -299,11 +301,16 @@ def load_kmb_lwb_to_sqlite(
 
         route_uid = route_uid_by_key.get((code, bound, svc_type))
         if not route_uid:
+            reason = (
+                "orphan_route_from_gtfs_miss"
+                if (code, bound, svc_type) in gtfs_miss_keys
+                else "orphan_route"
+            )
             quarantine.append(
                 {
                     "entity": "route_stop",
                     "id": f"{code}:{bound}:{svc_type}:{stop_code}",
-                    "reason": "orphan_route",
+                    "reason": reason,
                 }
             )
             continue

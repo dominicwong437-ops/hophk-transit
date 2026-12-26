@@ -331,7 +331,7 @@ def load_kmb_lwb_to_sqlite(
         for raw_seq, stop_uid in items:
             if isinstance(raw_seq, int) and not isinstance(raw_seq, bool):
                 seq_int = raw_seq
-            elif isinstance(raw_seq, str) and raw_seq.strip().isdigit():
+            elif isinstance(raw_seq, str) and raw_seq.strip().isascii() and raw_seq.strip().isdigit():
                 seq_int = int(raw_seq.strip())
             else:
                 quarantine.append(

@@ -166,7 +166,8 @@ def test_kmb_lwb_quarantine_seq_coords_miss_and_collision(tmp_path: Path) -> Non
         "1004,KMB,GAP1,Origin - Dest,3\n"
         "1005,KMB,DUP1,Origin - Dest,3\n"
         "1006,KMB,FLT1,Origin - Dest,3\n"
-        "1007,KMB,BOOL1,Origin - Dest,3\n",
+        "1007,KMB,BOOL1,Origin - Dest,3\n"
+        "1008,KMB,UNI1,Origin - Dest,3\n",
         encoding="utf-8",
     )
 
@@ -183,6 +184,7 @@ def test_kmb_lwb_quarantine_seq_coords_miss_and_collision(tmp_path: Path) -> Non
                     {"route": "DUP1", "bound": "O", "service_type": "1"},
                     {"route": "FLT1", "bound": "O", "service_type": "1"},
                     {"route": "BOOL1", "bound": "O", "service_type": "1"},
+                    {"route": "UNI1", "bound": "O", "service_type": "1"},
                 ]
             }
         ),
@@ -211,6 +213,7 @@ def test_kmb_lwb_quarantine_seq_coords_miss_and_collision(tmp_path: Path) -> Non
                     {"route": "DUP1", "bound": "O", "service_type": "1", "seq": "1", "stop": "S2"},
                     {"route": "FLT1", "bound": "O", "service_type": "1", "seq": 1.5, "stop": "S1"},
                     {"route": "BOOL1", "bound": "O", "service_type": "1", "seq": True, "stop": "S1"},
+                    {"route": "UNI1", "bound": "O", "service_type": "1", "seq": "²", "stop": "S1"},
                 ]
             }
         ),
@@ -227,10 +230,11 @@ def test_kmb_lwb_quarantine_seq_coords_miss_and_collision(tmp_path: Path) -> Non
     assert "dup_seq" in reasons
     assert "invalid_seq:1.5" in reasons
     assert "invalid_seq:True" in reasons
+    assert "invalid_seq:²" in reasons
     assert "invalid_or_out_of_hk_coords" in reasons
 
-    # Only 1A, GAP1, DUP1, FLT1, BOOL1 routes inserted (COLL and MISS1 quarantined); all bad route_stops have 0 rows inserted.
-    assert conn.execute("SELECT COUNT(*) FROM route").fetchone()[0] == 5
+    # Only 1A, GAP1, DUP1, FLT1, BOOL1, UNI1 routes inserted (COLL and MISS1 quarantined); all bad route_stops have 0 rows inserted.
+    assert conn.execute("SELECT COUNT(*) FROM route").fetchone()[0] == 6
     assert conn.execute("SELECT COUNT(*) FROM stop").fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM route_stop").fetchone()[0] == 0
 

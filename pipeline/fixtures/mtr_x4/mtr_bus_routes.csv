@@ -1,0 +1,3 @@
+ROUTE_ID,ROUTE_NAME_CHI,ROUTE_NAME_ENG,IS_CIRCULAR,LINE_UP,LINE_DOWN,REFERENCE_ID
+506,屯門碼頭至兆麟,Tuen Mun Ferry Pier to Siu Lun,0,506_SL,506_TMFP,506
+K12,大埔墟站至八號花園,Tai Po Market Station to Eightland Gardens,0,K12_EG,K12_TPM,K12

@@ -1,0 +1,4 @@
+"from_station_id","to_station_id","fare_octo_adult","fare_octo_child","fare_octo_elderly","fare_octo_pwd","fare_octo_student","fare_octo_joyyou_sixty","fare_single_adult","fare_single_child","fare_single_elderly"
+"920","920",0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00
+"920","265",5.10,2.20,2.00,2.00,2.20,2.00,5.50,3.00,3.00
+"265","920",5.10,2.20,2.00,2.00,2.20,2.00,5.50,3.00,3.00

@@ -1,0 +1,15 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": { "ChineseName": "三聖", "EnglishName": "Sam Shing" },
+      "geometry": { "type": "Point", "coordinates": [113.9768, 22.3822] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "ChineseName": "兆麟", "EnglishName": "Siu Lun" },
+      "geometry": { "type": "Point", "coordinates": [113.9781, 22.3852] }
+    }
+  ]
+}

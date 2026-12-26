@@ -1,0 +1,40 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": { "TerminalType": "MST", "TerminalID": "MST_HOK", "ChineseName": "香港站", "EnglishName": "Hong Kong Station" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.1578, 22.2845], [114.1586, 22.2845], [114.1586, 22.2853], [114.1578, 22.2853], [114.1578, 22.2845]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "TerminalType": "MST", "TerminalID": "MST_KOW", "ChineseName": "九龍站", "EnglishName": "Kowloon Station" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.1610, 22.3044], [114.1620, 22.3044], [114.1620, 22.3052], [114.1610, 22.3052], [114.1610, 22.3044]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "TerminalType": "MST", "TerminalID": "MST_TSY", "ChineseName": "青衣站", "EnglishName": "Tsing Yi Station" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.1066, 22.3580], [114.1076, 22.3580], [114.1076, 22.3590], [114.1066, 22.3590], [114.1066, 22.3580]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "TerminalType": "MST", "TerminalID": "MST_AIR", "ChineseName": "機場站", "EnglishName": "Airport Station" },
+      "geometry": { "type": "Polygon", "coordinates": [[[113.9362, 22.3156], [113.9372, 22.3156], [113.9372, 22.3164], [113.9362, 22.3164], [113.9362, 22.3156]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "TerminalType": "MST", "TerminalID": "MST_AWE", "ChineseName": "博覽館站", "EnglishName": "AsiaWorld-Expo Station" },
+      "geometry": { "type": "Polygon", "coordinates": [[[113.9406, 22.3210], [113.9416, 22.3210], [113.9416, 22.3218], [113.9406, 22.3218], [113.9406, 22.3210]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "TerminalType": "MST", "TerminalID": "MST_CEN", "ChineseName": "中環站", "EnglishName": "Central Station" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.1570, 22.2815], [114.1580, 22.2815], [114.1580, 22.2823], [114.1570, 22.2823], [114.1570, 22.2815]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "TerminalType": "MST", "TerminalID": "MST_ADM", "ChineseName": "金鐘站", "EnglishName": "Admiralty Station" },
+      "geometry": { "type": "Polygon", "coordinates": [[[114.1642, 22.2786], [114.1652, 22.2786], [114.1652, 22.2794], [114.1642, 22.2794], [114.1642, 22.2786]]] }
+    }
+  ]
+}

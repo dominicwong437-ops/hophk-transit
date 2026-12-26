@@ -1,0 +1,19 @@
+"Line Code","Direction","Station Code","Station ID","Chinese Name","English Name","Sequence"
+"AEL","UT","HOK","44","香港","Hong Kong",1.00
+"AEL","UT","KOW","45","九龍","Kowloon",2.00
+"AEL","UT","TSY","46","青衣","Tsing Yi",3.00
+"AEL","UT","AIR","47","機場","Airport",4.00
+"AEL","UT","AWE","56","博覽館","AsiaWorld-Expo",5.00
+"AEL","DT","AWE","56","博覽館","AsiaWorld-Expo",1.00
+"AEL","DT","AIR","47","機場","Airport",2.00
+"AEL","DT","TSY","46","青衣","Tsing Yi",3.00
+"AEL","DT","KOW","45","九龍","Kowloon",4.00
+"AEL","DT","HOK","44","香港","Hong Kong",5.00
+"TCL","UT","HOK","44","香港","Hong Kong",1.00
+"TCL","UT","KOW","45","九龍","Kowloon",2.00
+"TCL","UT","TSY","46","青衣","Tsing Yi",3.00
+"TCL","DT","TSY","46","青衣","Tsing Yi",1.00
+"TCL","DT","KOW","45","九龍","Kowloon",2.00
+"TCL","DT","HOK","44","香港","Hong Kong",3.00
+"TWL","UT","CEN","1","中環","Central",1.00
+"TWL","UT","ADM","2","金鐘","Admiralty",2.00

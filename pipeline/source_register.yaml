@@ -360,3 +360,26 @@
   checked_at: "2026-12-26T02:57:55Z"
   http_status: 200
   notes: "Out-of-scope TD GTFS agencies excluded from ETL: DB, XB, PI, PTRAM."
+
+- source_id: csdi_mtr_mst
+  operator: CSDI/LANDSD
+  data_type: static
+  url: https://portal.csdi.gov.hk/server/services/common/landsd_rcd_1742809197336_78665/MapServer/WFSServer
+  method: GET
+  licence_tier: A
+  licence_url: https://portal.csdi.gov.hk/csdi-webpage/doc/TNC
+  checked_at: "2026-12-26T06:43:05Z"
+  http_status: 200
+  notes: "CSDI 3D Indoor Network WFS layer csdi:PedRouteRelTerminalPoly (EPSG:4326, TerminalType='MST' polygon centroids for MTR/AEL station points only; exit-level deferred to P1b). Attribution: Government of the HKSAR and the CSDI Portal."
+
+- source_id: landsd_igeocom
+  operator: LANDSD
+  data_type: static
+  url: https://data.gov.hk/en-data/dataset/hk-landsd-openmap-igeocom
+  method: GET
+  licence_tier: A
+  licence_url: https://data.gov.hk/en/terms-and-conditions
+  checked_at: "2026-12-26T06:38:47Z"
+  http_status: 200
+  notes: "LandsD iGeoCom GeoJSON/CSV railway-access points (LRT stop coordinates). Attribution: Government of the HKSAR / Lands Department."
+

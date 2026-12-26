@@ -1,0 +1,48 @@
+{
+  "routeStops": {
+    "1": [
+      {
+        "stopId": "2",
+        "stopName_c": "梅窩碼頭",
+        "stopName_e": "Mui Wo Ferry Pier",
+        "latitude": "22.2654",
+        "longitude": "114.0017",
+        "seq": 1,
+        "fare": "12.8",
+        "fareHoliday": "21.0"
+      },
+      {
+        "stopId": "15",
+        "stopName_c": "大澳",
+        "stopName_e": "Tai O",
+        "latitude": "22.2537",
+        "longitude": "113.8629",
+        "seq": 2,
+        "fare": "0.0",
+        "fareHoliday": "0.0"
+      }
+    ],
+    "2": [
+      {
+        "stopId": "15",
+        "stopName_c": "大澳",
+        "stopName_e": "Tai O",
+        "latitude": "22.2537",
+        "longitude": "113.8629",
+        "seq": 1,
+        "fare": "12.8",
+        "fareHoliday": "21.0"
+      },
+      {
+        "stopId": "2",
+        "stopName_c": "梅窩碼頭",
+        "stopName_e": "Mui Wo Ferry Pier",
+        "latitude": "22.2654",
+        "longitude": "114.0017",
+        "seq": 2,
+        "fare": "0.0",
+        "fareHoliday": "0.0"
+      }
+    ]
+  }
+}

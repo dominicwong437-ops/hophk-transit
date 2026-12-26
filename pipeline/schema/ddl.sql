@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS route (
     active INTEGER,
     start_date TEXT,
     end_date TEXT,
-    source_id TEXT
+    source_id TEXT,
+    bbi_scheme_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS route_alias (
@@ -57,7 +58,8 @@ CREATE TABLE IF NOT EXISTS stop (
     lon REAL,
     active INTEGER,
     source_id TEXT,
-    coord_source TEXT
+    coord_source TEXT,
+    gtfs_stop_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS stop_alias (
@@ -66,11 +68,25 @@ CREATE TABLE IF NOT EXISTS stop_alias (
     PRIMARY KEY (stop_uid, alias)
 );
 
+CREATE TABLE IF NOT EXISTS stop_group (
+    group_id TEXT PRIMARY KEY,
+    group_type TEXT,
+    name_zh TEXT,
+    name_en TEXT,
+    centroid_lat REAL,
+    centroid_lon REAL,
+    method TEXT,
+    confidence REAL,
+    disambiguator_zh TEXT,
+    disambiguator_en TEXT
+);
+
 CREATE TABLE IF NOT EXISTS physical_stop_group (
     group_id TEXT,
     stop_uid TEXT,
     source_id TEXT,
-    PRIMARY KEY (group_id, stop_uid)
+    PRIMARY KEY (group_id, stop_uid),
+    FOREIGN KEY (group_id) REFERENCES stop_group(group_id)
 );
 
 CREATE TABLE IF NOT EXISTS route_stop (
@@ -88,6 +104,9 @@ CREATE TABLE IF NOT EXISTS fare_stage (
     day_type TEXT,
     fare_full_cents INTEGER,
     fare_half_cents INTEGER,
+    source_id TEXT,
+    concession_eligible INTEGER,
+    bbi_group TEXT,
     PRIMARY KEY (route_uid, from_seq, to_seq, day_type)
 );
 
@@ -96,6 +115,9 @@ CREATE TABLE IF NOT EXISTS fare_matrix (
     to_stop_uid TEXT,
     fare_type TEXT,
     cents INTEGER,
+    operator TEXT,
+    route_uid TEXT,
+    source_id TEXT,
     PRIMARY KEY (from_stop_uid, to_stop_uid, fare_type)
 );
 

@@ -103,3 +103,54 @@ def test_raw_fixtures_under_50kb():
     for f in files:
         if f.is_file():
             assert f.stat().st_size <= 50 * 1024, f"{f.name} exceeds 50KB"
+
+
+def test_t5_schema_bbi_hooks_and_stop_group():
+    ddl = DDL_PATH.read_text(encoding="utf-8")
+    conn = sqlite3.connect(":memory:")
+    conn.execute("PRAGMA foreign_keys = ON;")
+    conn.executescript(ddl)
+
+    assert conn.execute("PRAGMA user_version;").fetchone()[0] == 1
+
+    def cols(table: str) -> dict[str, tuple]:
+        # row: (cid, name, type, notnull, dflt_value, pk)
+        return {r[1]: r for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+    route_cols = cols("route")
+    assert "bbi_scheme_id" in route_cols
+
+    stop_cols = cols("stop")
+    assert "gtfs_stop_id" in stop_cols
+
+    fare_stage_cols = cols("fare_stage")
+    assert "source_id" in fare_stage_cols
+    assert "bbi_group" in fare_stage_cols
+    assert "concession_eligible" in fare_stage_cols
+    # Must be nullable (notnull == 0) and have NO default value (dflt_value is None)
+    assert fare_stage_cols["concession_eligible"][3] == 0
+    assert fare_stage_cols["concession_eligible"][4] is None
+
+    fare_matrix_cols = cols("fare_matrix")
+    assert {"operator", "route_uid", "source_id"}.issubset(fare_matrix_cols.keys())
+
+    stop_group_cols = cols("stop_group")
+    assert {
+        "group_id",
+        "group_type",
+        "name_zh",
+        "name_en",
+        "centroid_lat",
+        "centroid_lon",
+        "method",
+        "confidence",
+        "disambiguator_zh",
+        "disambiguator_en",
+    }.issubset(stop_group_cols.keys())
+    assert stop_group_cols["group_id"][5] == 1
+
+    fks = conn.execute("PRAGMA foreign_key_list(physical_stop_group)").fetchall()
+    # row: (id, seq, table, from, to, on_update, on_delete, match)
+    assert any(fk[2] == "stop_group" and fk[3] == "group_id" and fk[4] == "group_id" for fk in fks)
+    conn.close()
+

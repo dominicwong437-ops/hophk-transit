@@ -1,0 +1,34 @@
+{
+  "type": "RouteList",
+  "version": "2.0",
+  "generated_timestamp": "2026-12-26T10:22:01+08:00",
+  "data": [
+    {
+      "co": "CTB",
+      "route": "10",
+      "bound": "O",
+      "orig_tc": "北角碼頭",
+      "orig_en": "North Point Ferry Pier",
+      "dest_tc": "堅尼地城",
+      "dest_en": "Kennedy Town"
+    },
+    {
+      "co": "CTB",
+      "route": "101",
+      "bound": "O",
+      "orig_tc": "堅尼地城",
+      "orig_en": "Kennedy Town",
+      "dest_tc": "觀塘 (裕民坊)",
+      "dest_en": "Kwun Tong (Yue Man Square)"
+    },
+    {
+      "co": "CTB",
+      "route": "A11",
+      "bound": "O",
+      "orig_tc": "北角碼頭",
+      "orig_en": "North Point Ferry Pier",
+      "dest_tc": "機場 (地面運輸中心)",
+      "dest_en": "Airport (Ground Transportation Centre)"
+    }
+  ]
+}

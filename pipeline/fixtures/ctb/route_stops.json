@@ -1,0 +1,12 @@
+{
+  "type": "RouteStop",
+  "version": "2.0",
+  "data": [
+    { "co": "CTB", "route": "10", "dir": "O", "seq": 1, "stop": "001101" },
+    { "co": "CTB", "route": "10", "dir": "O", "seq": 2, "stop": "001102" },
+    { "co": "CTB", "route": "101", "dir": "O", "seq": 1, "stop": "001102" },
+    { "co": "CTB", "route": "101", "dir": "O", "seq": 2, "stop": "001103" },
+    { "co": "CTB", "route": "A11", "dir": "O", "seq": 1, "stop": "001101" },
+    { "co": "CTB", "route": "A11", "dir": "O", "seq": 2, "stop": "001104" }
+  ]
+}

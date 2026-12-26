@@ -655,10 +655,28 @@ class JourneyRouter {
                 fareStages: graph.fareStagesByRoute[route.routeUid] ?? const [],
               );
 
-              final bbiDiscount = state.transitLegCount >= 1
-                  ? graph.lookupExplicitBbiDiscount(state.lastRouteScheme, fare.bbiGroup ?? route.bbiSchemeId)
-                  : 0;
-              final legFare = fare.cents == null ? null : math.max(0, fare.cents! - bbiDiscount);
+              final bbiRule = state.transitLegCount >= 1
+                  ? graph.lookupExplicitBbiRule(
+                      state.lastRouteScheme,
+                      fare.bbiGroup ?? route.bbiSchemeId,
+                    )
+                  : null;
+              final concessionExcluded = isElderlyConcessionExcluded(
+                route,
+                fromStopUid: fromStop.stopUid,
+                toStopUid: targetStop.stopUid,
+                fromStopCode: fromStop.stopCode,
+                toStopCode: targetStop.stopCode,
+                stageConcessionEligible: fare.concessionEligible,
+              );
+              final computedFare = applyFareProfileAndBbi(
+                adultFareCents: fare.cents,
+                fareProfile: query.fareProfile,
+                concessionExcluded: concessionExcluded,
+                bbiDiscountCents: bbiRule?.discountCents ?? 0,
+                bbiDiscountOrder: bbiRule?.discountOrder ?? BbiDiscountOrder.beforeConcession,
+              );
+              final legFare = computedFare.finalFareCents;
 
               // Caution badges (strictly additive — never hides sole route).
               final badges = <String>[];
@@ -712,8 +730,11 @@ class JourneyRouter {
                 inVehicleSec: inVehSec,
                 fareCents: legFare,
                 fareKnown: fare.known,
+                adultFareCents: computedFare.adultFareCents,
                 fareSource: fare.source,
-                bbiAppliedCents: bbiDiscount,
+                bbiAppliedCents: computedFare.bbiAppliedCents,
+                concessionApplied: computedFare.concessionApplied,
+                concessionExcluded: computedFare.concessionExcluded,
                 headwayEstimated: fromFreq,
                 headwaySec: matchedHeadwaySec,
                 peakCongestionSec: peakCongestion,
@@ -778,6 +799,7 @@ class JourneyRouter {
                     totalWalkSec: totalWalkS,
                     transfers: math.max(0, tLegs.length - 1),
                     fareStatus: fareStatus,
+                    fareProfile: query.fareProfile,
                     totalFareCents: newHasUnknown ? null : newKnownFare,
                     knownFareSubtotalCents: newKnownFare,
                     hasPremiumRoute: newPremium,

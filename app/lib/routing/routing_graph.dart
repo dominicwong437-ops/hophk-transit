@@ -193,16 +193,21 @@ class RoutingGraph {
     return result;
   }
 
-  /// Return candidate explicit BBI discount cents between two scheme/group IDs (0 if none).
-  int lookupExplicitBbiDiscount(String? fromScheme, String? toScheme) {
+  /// Return matching explicit BBI discount rule between two scheme/group IDs (null if none).
+  ExplicitBbiDiscount? lookupExplicitBbiRule(String? fromScheme, String? toScheme) {
     if (fromScheme == null || toScheme == null || fromScheme.isEmpty || toScheme.isEmpty) {
-      return 0;
+      return null;
     }
     for (final rule in explicitBbiDiscounts) {
       if (rule.fromSchemeId == fromScheme && rule.toSchemeId == toScheme) {
-        return rule.discountCents;
+        return rule;
       }
     }
-    return 0;
+    return null;
+  }
+
+  /// Return candidate explicit BBI discount cents between two scheme/group IDs (0 if none).
+  int lookupExplicitBbiDiscount(String? fromScheme, String? toScheme) {
+    return lookupExplicitBbiRule(fromScheme, toScheme)?.discountCents ?? 0;
   }
 }

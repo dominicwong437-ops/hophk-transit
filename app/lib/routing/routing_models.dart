@@ -30,6 +30,16 @@ enum TimeLabel { estimated }
 
 enum RouteClass { regular, crossHarbour, airport, border }
 
+/// Active fare calculation profile for routing and display (default: adult).
+/// `joyYou` applies the 2026-04-03 HK Elderly / JoyYou ("$2 / 20% off", 兩蚊兩折) formula.
+enum FareProfile { adult, joyYou }
+
+/// Ordering between an explicit BBI/interchange discount and the JoyYou $2/20% concession
+/// (TD/1823 FAQ Q5):
+/// - `beforeConcession`: franchised bus / general BBI (deduct BBI from adult fare, then apply $2/20%).
+/// - `afterConcession`: MTR-offered interchange discounts (apply $2/20% first, then deduct discount).
+enum BbiDiscountOrder { beforeConcession, afterConcession }
+
 /// Explicit MTR/AEL interchange penalty entry (in seconds), optionally scoped to a `(fromLine, toLine)` pair.
 class InterchangePenalty {
   const InterchangePenalty({
@@ -502,11 +512,13 @@ class ExplicitBbiDiscount {
     required this.fromSchemeId,
     required this.toSchemeId,
     required this.discountCents,
+    this.discountOrder = BbiDiscountOrder.beforeConcession,
   });
 
   final String fromSchemeId;
   final String toSchemeId;
   final int discountCents;
+  final BbiDiscountOrder discountOrder;
 }
 
 class WalkEstimate {
@@ -591,8 +603,11 @@ class TransitLeg extends JourneyLeg {
     required this.inVehicleSec,
     required this.fareCents,
     required this.fareKnown,
+    this.adultFareCents,
     this.fareSource = 'unknown',
     this.bbiAppliedCents = 0,
+    this.concessionApplied = false,
+    this.concessionExcluded = false,
     this.headwayEstimated = true,
     this.headwaySec,
     this.peakCongestionSec = 0,
@@ -618,11 +633,20 @@ class TransitLeg extends JourneyLeg {
   final int waitSec;
   final int inVehicleSec;
 
-  /// Adult fare in HK cents; null when unknown (NEVER 0).
+  /// Effective leg fare in HK cents under active [FareProfile]; null when unknown (NEVER 0).
   final int? fareCents;
   final bool fareKnown;
+
+  /// Underlying adult fare in HK cents before concession/BBI (null when unknown).
+  final int? adultFareCents;
   final String fareSource;
   final int bbiAppliedCents;
+
+  /// True when the JoyYou $2/20% concession was applied to this leg.
+  final bool concessionApplied;
+
+  /// True when JoyYou mode is active but this leg is excluded (charged full adult fare).
+  final bool concessionExcluded;
   final bool headwayEstimated;
   final int? headwaySec;
   final int peakCongestionSec;
@@ -643,7 +667,8 @@ class JourneyItinerary {
     required this.totalWalkMeters,
     required this.totalWalkSec,
     required this.transfers,
-    required this.fareStatus,
+    this.fareStatus = FareStatus.known,
+    this.fareProfile = FareProfile.adult,
     this.generalizedCostSec,
     this.totalFareCents,
     this.knownFareSubtotalCents = 0,
@@ -675,10 +700,11 @@ class JourneyItinerary {
   final int totalWalkSec;
   final int transfers;
 
-  /// Non-null only when ALL transit legs have known adult fares (NEVER 0 for unknown).
+  /// Non-null only when ALL transit legs have known fares (NEVER 0 for unknown).
   final int? totalFareCents;
   final int knownFareSubtotalCents;
   final FareStatus fareStatus;
+  final FareProfile fareProfile;
   final bool hasPremiumRoute;
 
   /// Explicit fallback isolation flags — never mix into primary Pareto frontier.
@@ -720,6 +746,7 @@ class JourneyItinerary {
       totalWalkSec: totalWalkSec,
       transfers: transfers,
       fareStatus: fareStatus,
+      fareProfile: fareProfile,
       totalFareCents: totalFareCents,
       knownFareSubtotalCents: knownFareSubtotalCents,
       hasPremiumRoute: hasPremiumRoute,
@@ -742,6 +769,7 @@ class RoutingQuery {
     required this.destination,
     required this.departureTime,
     this.isPublicHoliday = false,
+    this.fareProfile = FareProfile.adult,
     this.config,
     this.disruptionOverlay = const DisruptionOverlay.empty(),
     this.disruptionNow,
@@ -751,6 +779,7 @@ class RoutingQuery {
   final VenueAnchor destination;
   final DateTime departureTime;
   final bool isPublicHoliday;
+  final FareProfile fareProfile;
   final RoutingConfig? config;
 
   /// Optional direction-aware DisruptionOverlay hook (empty by default in P1b; P2 plugs in live feeds).

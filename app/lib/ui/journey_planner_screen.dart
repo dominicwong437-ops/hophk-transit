@@ -103,6 +103,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
   bool _isPublicHoliday = false;
   double _walkSpeedMps = 1.2;
   bool _badWeather = false;
+  FareProfile _fareProfile = FareProfile.adult;
 
   RoutingGraph? _cachedGraph;
   String? _cachedVersion;
@@ -318,6 +319,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
         destination: destAnchor,
         departureTime: _departureTime,
         isPublicHoliday: _isPublicHoliday,
+        fareProfile: _fareProfile,
         disruptionOverlay: _effectiveOverlay(snap),
         config: RoutingConfig(
           walkSpeedMps: _walkSpeedMps,
@@ -515,7 +517,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
               )
             else ...[
               Text(
-                'Top Options (${result.itineraries.length}) · Estimated · ${(result.stats.elapsedMicros / 1000).toStringAsFixed(1)} ms',
+                'Top Options (${result.itineraries.length}) · Estimated'
+                '${result.itineraries.any((i) => i.fareProfile == FareProfile.joyYou) ? ' · JoyYou (\$2/20%)' : ''}'
+                ' · ${(result.stats.elapsedMicros / 1000).toStringAsFixed(1)} ms',
                 style: const TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
@@ -562,6 +566,14 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
                   ],
                 ),
               ),
+            const Padding(
+              padding: EdgeInsets.only(top: 6, left: 4, right: 4),
+              child: Text(
+                'Fares exclude BBI interchange discounts',
+                key: Key('planner_bbi_footnote'),
+                style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+              ),
+            ),
           ],
         ],
       ),
@@ -675,6 +687,32 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
                     ),
                   ),
                 ),
+                ChoiceChip(
+                  key: const Key('planner_fare_adult_chip'),
+                  label: const Text('Adult'),
+                  selected: _fareProfile == FareProfile.adult,
+                  onSelected: (selected) {
+                    if (!selected || _fareProfile == FareProfile.adult) return;
+                    setState(() => _fareProfile = FareProfile.adult);
+                    if (_resolveEndpointAnchor(isOrigin: true) != null &&
+                        _resolveEndpointAnchor(isOrigin: false) != null) {
+                      _planJourney();
+                    }
+                  },
+                ),
+                ChoiceChip(
+                  key: const Key('planner_fare_joyyou_chip'),
+                  label: const Text('JoyYou (\$2/20%)'),
+                  selected: _fareProfile == FareProfile.joyYou,
+                  onSelected: (selected) {
+                    if (!selected || _fareProfile == FareProfile.joyYou) return;
+                    setState(() => _fareProfile = FareProfile.joyYou);
+                    if (_resolveEndpointAnchor(isOrigin: true) != null &&
+                        _resolveEndpointAnchor(isOrigin: false) != null) {
+                      _planJourney();
+                    }
+                  },
+                ),
               ],
             ),
             const SizedBox(height: 10),
@@ -777,9 +815,10 @@ class _ItineraryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isJoyYou = itinerary.fareProfile == FareProfile.joyYou;
     final fareText = itinerary.fareStatus == FareStatus.unknown || itinerary.totalFareCents == null
         ? 'Unknown fare'
-        : itinerary.formattedFareLabel;
+        : (isJoyYou ? 'JoyYou ${itinerary.formattedFareLabel}' : itinerary.formattedFareLabel);
     final walkM = itinerary.totalWalkMeters.round();
     final xferLabel = itinerary.transfers == 0
         ? 'Direct'
@@ -902,6 +941,12 @@ class _ItineraryCard extends StatelessWidget {
     final fareLabel = tLeg.fareKnown && tLeg.fareCents != null
         ? 'HK\$${(tLeg.fareCents! / 100).toStringAsFixed(1)}'
         : 'Unknown fare';
+    final adultRef = tLeg.concessionApplied &&
+            tLeg.adultFareCents != null &&
+            tLeg.fareCents != null &&
+            tLeg.fareCents! < tLeg.adultFareCents!
+        ? ' (adult HK\$${(tLeg.adultFareCents! / 100).toStringAsFixed(1)})'
+        : '';
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
@@ -922,7 +967,7 @@ class _ItineraryCard extends StatelessWidget {
                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                 ),
                 Text(
-                  'Wait ~${(tLeg.waitSec / 60).ceil()}m · Ride ~${(tLeg.inVehicleSec / 60).ceil()}m · $fareLabel'
+                  'Wait ~${(tLeg.waitSec / 60).ceil()}m · Ride ~${(tLeg.inVehicleSec / 60).ceil()}m · $fareLabel$adultRef'
                   '${tLeg.bbiAppliedCents > 0 ? ' (BBI -HK\$${(tLeg.bbiAppliedCents / 100).toStringAsFixed(1)})' : ''}',
                   style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
                 ),
@@ -942,12 +987,20 @@ class _ItineraryCard extends StatelessWidget {
                     ],
                   ),
                 ],
-                if (tLeg.cautionBadges.isNotEmpty || tLeg.disruptionWarnings.isNotEmpty) ...[
+                if (tLeg.concessionExcluded ||
+                    tLeg.cautionBadges.isNotEmpty ||
+                    tLeg.disruptionWarnings.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   Wrap(
                     spacing: 4,
                     runSpacing: 3,
                     children: [
+                      if (tLeg.concessionExcluded)
+                        const _MiniTag(
+                          label: 'Full fare (excluded)',
+                          bg: Color(0xFFFEF3C7),
+                          fg: Color(0xFF92400E),
+                        ),
                       for (final w in tLeg.disruptionWarnings)
                         _MiniTag(label: w, bg: const Color(0xFFFEE2E2), fg: const Color(0xFF991B1B)),
                       for (final b in tLeg.cautionBadges)

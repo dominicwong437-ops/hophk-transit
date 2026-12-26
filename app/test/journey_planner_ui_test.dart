@@ -161,7 +161,6 @@ void main() {
     // Offline Pareto card renders cleanly with Estimated & fare labels even when ETA returns HTTP 500!
     expect(find.text('Estimated'), findsWidgets);
     expect(find.textContaining('HK\$11.0'), findsWidgets);
-    expect(find.byKey(const Key('planner_fallbacks_tile')), findsOneWidget);
     // Error status chip shown from fault-isolated ETA enrichment.
     expect(find.text('Error'), findsWidgets);
 
@@ -170,7 +169,22 @@ void main() {
       matchesGoldenFile('goldens/journey_planner_screen.png'),
     );
 
-    // Toggle holiday & bad-weather chips and swap endpoints.
+    // Scroll down to verify collapsed fallback tile is rendered below primary cards.
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('planner_fallbacks_tile')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.byKey(const Key('planner_fallbacks_tile')), findsOneWidget);
+
+    // Scroll back up to toggle holiday & bad-weather chips and swap endpoints.
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('planner_swap_button')),
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.byKey(const Key('planner_swap_button')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('planner_holiday_chip')));
     await tester.tap(find.byKey(const Key('planner_weather_chip')));
     await tester.tap(find.byKey(const Key('planner_swap_button')));

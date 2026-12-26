@@ -242,24 +242,180 @@ int minTransferBufferSec(int headwaySec) {
   return (0.15 * headwaySec).round().clamp(120, 300);
 }
 
-/// Explicit 2026-04-03 HK elderly-concession ($2) exclusion route codes (old-app lesson).
+/// Explicit 2026-04-03 HK elderly-concession ($2 / 20% off) exclusion route codes.
 const Set<String> elderlyExcludedRouteCodes = {
   '848', '868', '869', '872', '872X', '887', '888', '889', '891', '893',
   'P960', 'P968',
   'H1', 'H2', 'H3', 'H4', 'HK1',
 };
 
-/// Return true when a route is excluded from HK elderly concessionary fares (2026-04-03 rules).
-bool isElderlyConcessionExcluded(RoutingRoute route) {
+/// EAL stations excluded from the HK $2 / 20% off scheme (cross-boundary & Racecourse).
+const Set<String> ealElderlyExcludedStationCodes = {'LOW', 'LMC', 'RAC'};
+
+bool _stopMatchesStationCodes({
+  String? stopUid,
+  String? stopCode,
+  required Set<String> codes,
+}) {
+  if (stopCode != null && codes.contains(stopCode.trim().toUpperCase())) {
+    return true;
+  }
+  if (stopUid != null && stopUid.isNotEmpty) {
+    final parts = stopUid.trim().toUpperCase().split(':');
+    if (parts.isNotEmpty && codes.contains(parts.last)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Return true when a route/leg is excluded from HK elderly / JoyYou concessionary fares
+/// (2026-04-03 rules: AEL, EAL Lo Wu/Lok Ma Chau/Racecourse, franchised bus A*/NA*,
+/// Racecourse buses, P960/P968, tourist H1-H4/HK1, or DB `concession_eligible == false`).
+bool isElderlyConcessionExcluded(
+  RoutingRoute route, {
+  String? fromStopUid,
+  String? toStopUid,
+  String? fromStopCode,
+  String? toStopCode,
+  bool? stageConcessionEligible,
+}) {
+  if (stageConcessionEligible == false) return true;
+
   final code = route.routeCode.trim().toUpperCase();
   if (elderlyExcludedRouteCodes.contains(code)) return true;
-  final op = route.operatorCode.toUpperCase();
+
+  final op = route.operatorCode.trim().toUpperCase();
   if (op == 'AEL') return true;
+
+  final svc = route.svcType.trim().toUpperCase();
+  if (op == 'MTR' && (code == 'EAL' || svc == 'LMC' || svc == 'RAC')) {
+    if (_stopMatchesStationCodes(
+          stopUid: fromStopUid,
+          stopCode: fromStopCode,
+          codes: ealElderlyExcludedStationCodes,
+        ) ||
+        _stopMatchesStationCodes(
+          stopUid: toStopUid,
+          stopCode: toStopCode,
+          codes: ealElderlyExcludedStationCodes,
+        )) {
+      return true;
+    }
+  }
+
   if (RegExp(r'^(A|NA)\d').hasMatch(code) &&
-      (op == 'LWB' || op == 'CTB' || op == 'LWB+CTB' || op == 'NLB')) {
+      (op == 'LWB' ||
+          op == 'CTB' ||
+          op == 'LWB+CTB' ||
+          op == 'NLB' ||
+          op == 'KMB' ||
+          op == 'KMB+CTB')) {
     return true;
   }
   return false;
+}
+
+/// Compute HK JoyYou ("兩蚊兩折", effective 2026-04-03) fare in HK cents from an
+/// applicable adult Octopus fare [adultFareCents]:
+/// - `F < 200`: pay `F`
+/// - `200 <= F <= 1000`: pay `200` (HK$2.0)
+/// - `F > 1000`: round `F * 0.2` half-up to nearest 10 cents (`((F + 25) ~/ 50) * 10`).
+/// No monthly 240-trip cap applies.
+int computeJoyYouFareCents(int adultFareCents) {
+  if (adultFareCents < 0) return 0;
+  if (adultFareCents < 200) return adultFareCents;
+  if (adultFareCents <= 1000) return 200;
+  return ((adultFareCents + 25) ~/ 50) * 10;
+}
+
+/// Result of applying active [FareProfile], exclusion check, and optional BBI rule.
+class ComputedLegFare {
+  const ComputedLegFare({
+    required this.finalFareCents,
+    required this.adultFareCents,
+    required this.bbiAppliedCents,
+    required this.concessionApplied,
+    required this.concessionExcluded,
+  });
+
+  final int? finalFareCents;
+  final int? adultFareCents;
+  final int bbiAppliedCents;
+  final bool concessionApplied;
+  final bool concessionExcluded;
+}
+
+/// Apply [fareProfile] and an optional explicit BBI discount with exact TD/1823 ordering:
+/// - `beforeConcession` (franchised bus / general BBI): deduct BBI from adult fare FIRST,
+///   then apply the $2/20% rule to the discounted leg-2 fare.
+/// - `afterConcession` (MTR-offered interchange discounts): apply the $2/20% rule FIRST,
+///   then deduct MTR's interchange discount.
+/// Unknown (`null`) adult fares ALWAYS stay `null` (never coerced to 0).
+ComputedLegFare applyFareProfileAndBbi({
+  required int? adultFareCents,
+  required FareProfile fareProfile,
+  required bool concessionExcluded,
+  int bbiDiscountCents = 0,
+  BbiDiscountOrder bbiDiscountOrder = BbiDiscountOrder.beforeConcession,
+}) {
+  if (adultFareCents == null) {
+    return ComputedLegFare(
+      finalFareCents: null,
+      adultFareCents: null,
+      bbiAppliedCents: 0,
+      concessionApplied: false,
+      concessionExcluded: concessionExcluded,
+    );
+  }
+
+  final safeBbi = bbiDiscountCents > 0 ? bbiDiscountCents : 0;
+
+  if (fareProfile == FareProfile.adult) {
+    final afterBbi = adultFareCents - safeBbi;
+    return ComputedLegFare(
+      finalFareCents: afterBbi < 0 ? 0 : afterBbi,
+      adultFareCents: adultFareCents,
+      bbiAppliedCents: safeBbi,
+      concessionApplied: false,
+      concessionExcluded: false,
+    );
+  }
+
+  // FareProfile.joyYou
+  if (concessionExcluded) {
+    final afterBbi = adultFareCents - safeBbi;
+    return ComputedLegFare(
+      finalFareCents: afterBbi < 0 ? 0 : afterBbi,
+      adultFareCents: adultFareCents,
+      bbiAppliedCents: safeBbi,
+      concessionApplied: false,
+      concessionExcluded: true,
+    );
+  }
+
+  if (bbiDiscountOrder == BbiDiscountOrder.afterConcession) {
+    final joyFare = computeJoyYouFareCents(adultFareCents);
+    final finalFare = joyFare - safeBbi;
+    return ComputedLegFare(
+      finalFareCents: finalFare < 0 ? 0 : finalFare,
+      adultFareCents: adultFareCents,
+      bbiAppliedCents: safeBbi,
+      concessionApplied: true,
+      concessionExcluded: false,
+    );
+  }
+
+  // Default: BbiDiscountOrder.beforeConcession (franchised bus / general BBI).
+  final discountedAdult = adultFareCents - safeBbi < 0 ? 0 : adultFareCents - safeBbi;
+  final joyAfterBbi = computeJoyYouFareCents(discountedAdult);
+  return ComputedLegFare(
+    finalFareCents: joyAfterBbi,
+    adultFareCents: adultFareCents,
+    bbiAppliedCents: safeBbi,
+    concessionApplied: true,
+    concessionExcluded: false,
+  );
 }
 
 class ResolvedFare {
@@ -267,12 +423,16 @@ class ResolvedFare {
     required this.cents,
     required this.source,
     this.bbiGroup,
+    this.concessionEligible,
   });
 
   /// Adult fare in HK cents; null when unknown (NEVER 0).
   final int? cents;
   final String source;
   final String? bbiGroup;
+
+  /// Optional DB flag from `fare_stage.concession_eligible` (`null` when unpopulated).
+  final bool? concessionEligible;
 
   bool get known => cents != null;
 }
@@ -367,6 +527,7 @@ ResolvedFare resolveLegFare({
         cents: best.fareFullCents,
         source: 'fare_stage:$kind:${best.dayType}',
         bbiGroup: best.bbiGroup ?? route.bbiSchemeId,
+        concessionEligible: best.concessionEligible,
       );
     }
   }

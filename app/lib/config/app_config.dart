@@ -8,7 +8,8 @@ class AppConfig {
   AppConfig._();
 
   static const String appVersion = '0.1.0';
-  static const int supportedSchemaVersion = 2;
+  static const int supportedSchemaVersion = 3;
+  static const int minSupportedSchemaVersion = 2;
 
   static const String githubRepository = 'dominicwong437-ops/hophk-transit';
   static const String defaultLatestUrl =
@@ -16,7 +17,7 @@ class AppConfig {
 
   static const String seedAssetPath = 'assets/seed/hophk_seed.db';
   static const String publicKeysAssetPath = 'assets/keys/public_keys.json';
-  static const String seedDataVersion = 'seed-fixture-v2';
+  static const String seedDataVersion = 'seed-fixture-v3';
 
   static const int maxRawDbBytes = 80 * 1024 * 1024; // 80 MiB
   static const int maxGzDbBytes = 25 * 1024 * 1024; // 25 MiB

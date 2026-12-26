@@ -11,6 +11,7 @@
 
 import 'dart:math' as math;
 
+import 'bbi_engine.dart';
 import 'routing_graph.dart';
 import 'routing_models.dart';
 import 'schedule_and_fare.dart';
@@ -29,6 +30,7 @@ class _SearchState {
     required this.visitedStops,
     required this.lastRouteScheme,
     required this.transitLegCount,
+    required this.bbiSuccessiveCount,
     required this.hasPremiumRoute,
     required this.minRemainingMeters,
   });
@@ -44,6 +46,7 @@ class _SearchState {
   final Set<String> visitedStops;
   final String? lastRouteScheme;
   final int transitLegCount;
+  final int bbiSuccessiveCount;
   final bool hasPremiumRoute;
   final double minRemainingMeters;
 }
@@ -246,6 +249,7 @@ class JourneyRouter {
           visitedStops: {stop.stopUid},
           lastRouteScheme: null,
           transitLegCount: 0,
+          bbiSuccessiveCount: 0,
           hasPremiumRoute: false,
           minRemainingMeters: bestDistToDest(stop.lat, stop.lon),
         ),
@@ -655,12 +659,6 @@ class JourneyRouter {
                 fareStages: graph.fareStagesByRoute[route.routeUid] ?? const [],
               );
 
-              final bbiRule = state.transitLegCount >= 1
-                  ? graph.lookupExplicitBbiRule(
-                      state.lastRouteScheme,
-                      fare.bbiGroup ?? route.bbiSchemeId,
-                    )
-                  : null;
               final concessionExcluded = isElderlyConcessionExcluded(
                 route,
                 fromStopUid: fromStop.stopUid,
@@ -669,14 +667,80 @@ class JourneyRouter {
                 toStopCode: targetStop.stopCode,
                 stageConcessionEligible: fare.concessionEligible,
               );
-              final computedFare = applyFareProfileAndBbi(
-                adultFareCents: fare.cents,
-                fareProfile: query.fareProfile,
-                concessionExcluded: concessionExcluded,
-                bbiDiscountCents: bbiRule?.discountCents ?? 0,
-                bbiDiscountOrder: bbiRule?.discountOrder ?? BbiDiscountOrder.beforeConcession,
-              );
-              final legFare = computedFare.finalFareCents;
+
+              // Evaluate DDL v3 BBI rule engine first (window measured from leg-1 tap-on/start).
+              final bbiNowUtc = query.bbiNowUtc ?? query.departureTime.toUtc();
+              BbiFareEvaluation? v3BbiEval;
+              if (prevTransit != null && graph.bbiRulesByFromKey.isNotEmpty) {
+                final elapsedFromPrevTapOnSec =
+                    prevTransit.inVehicleSec + xferSec + waitSec;
+                v3BbiEval = selectBestBbiRule(
+                  rulesByFromKey: graph.bbiRulesByFromKey,
+                  groupsByStop: graph.groupsByStop,
+                  prevTransit: prevTransit,
+                  nextRoute: route,
+                  nextBoardStop: fromStop,
+                  prevAlightStop: graph.stops[prevTransit.toStopUid],
+                  elapsedSincePrevTapOnSec: elapsedFromPrevTapOnSec,
+                  prevSuccessiveCount: state.bbiSuccessiveCount,
+                  leg2AdultFareCents: fare.cents,
+                  fareProfile: query.fareProfile,
+                  concessionExcluded: concessionExcluded,
+                  nowUtc: bbiNowUtc,
+                );
+              }
+
+              int? legFare;
+              bool legFareKnown;
+              int? legAdultFareCents;
+              int bbiAppliedCents;
+              String? bbiRuleId;
+              String? bbiSourceId;
+              String? bbiConfidence;
+              String? bbiSourceUrl;
+              bool concessionApplied;
+              bool legConcessionExcluded;
+              bool bbiAppliedThisLeg;
+
+              if (v3BbiEval != null) {
+                legFare = v3BbiEval.finalFareCents;
+                legFareKnown = v3BbiEval.fareKnown;
+                legAdultFareCents = fare.cents;
+                bbiAppliedCents = v3BbiEval.bbiAppliedCents;
+                bbiRuleId = v3BbiEval.rule.ruleId;
+                bbiSourceId = v3BbiEval.rule.sourceId;
+                bbiConfidence = v3BbiEval.rule.confidence.dbValue;
+                bbiSourceUrl = v3BbiEval.rule.sourceUrl;
+                concessionApplied = v3BbiEval.concessionApplied;
+                legConcessionExcluded = v3BbiEval.concessionExcluded;
+                bbiAppliedThisLeg = true;
+              } else {
+                final legacyBbiRule = state.transitLegCount >= 1
+                    ? graph.lookupExplicitBbiRule(
+                        state.lastRouteScheme,
+                        fare.bbiGroup ?? route.bbiSchemeId,
+                      )
+                    : null;
+                final computedFare = applyFareProfileAndBbi(
+                  adultFareCents: fare.cents,
+                  fareProfile: query.fareProfile,
+                  concessionExcluded: concessionExcluded,
+                  bbiDiscountCents: legacyBbiRule?.discountCents ?? 0,
+                  bbiDiscountOrder:
+                      legacyBbiRule?.discountOrder ?? BbiDiscountOrder.beforeConcession,
+                );
+                legFare = computedFare.finalFareCents;
+                legFareKnown = fare.known;
+                legAdultFareCents = computedFare.adultFareCents;
+                bbiAppliedCents = computedFare.bbiAppliedCents;
+                bbiRuleId = null;
+                bbiSourceId = null;
+                bbiConfidence = null;
+                bbiSourceUrl = null;
+                concessionApplied = computedFare.concessionApplied;
+                legConcessionExcluded = computedFare.concessionExcluded;
+                bbiAppliedThisLeg = legacyBbiRule != null && bbiAppliedCents > 0;
+              }
 
               // Caution badges (strictly additive — never hides sole route).
               final badges = <String>[];
@@ -729,12 +793,16 @@ class JourneyRouter {
                 waitSec: waitSec,
                 inVehicleSec: inVehSec,
                 fareCents: legFare,
-                fareKnown: fare.known,
-                adultFareCents: computedFare.adultFareCents,
+                fareKnown: legFareKnown,
+                adultFareCents: legAdultFareCents,
                 fareSource: fare.source,
-                bbiAppliedCents: computedFare.bbiAppliedCents,
-                concessionApplied: computedFare.concessionApplied,
-                concessionExcluded: computedFare.concessionExcluded,
+                bbiAppliedCents: bbiAppliedCents,
+                bbiRuleId: bbiRuleId,
+                bbiSourceId: bbiSourceId,
+                bbiConfidence: bbiConfidence,
+                bbiSourceUrl: bbiSourceUrl,
+                concessionApplied: concessionApplied,
+                concessionExcluded: legConcessionExcluded,
                 headwayEstimated: fromFreq,
                 headwaySec: matchedHeadwaySec,
                 peakCongestionSec: peakCongestion,
@@ -752,7 +820,7 @@ class JourneyRouter {
               final newWalkMeters = state.totalWalkMeters + xferDist;
               final newWalkSec = state.totalWalkSec + xferSec;
               final newKnownFare = state.knownFareCents + (legFare ?? 0);
-              final newHasUnknown = state.hasUnknownFare || !fare.known;
+              final newHasUnknown = state.hasUnknownFare || !legFareKnown;
               final newPremium = state.hasPremiumRoute || isPremium;
 
               expandedStates++;
@@ -835,6 +903,9 @@ class JourneyRouter {
                   visitedStops: newVisited,
                   lastRouteScheme: fare.bbiGroup ?? route.bbiSchemeId,
                   transitLegCount: state.transitLegCount + 1,
+                  bbiSuccessiveCount: bbiAppliedThisLeg
+                      ? state.bbiSuccessiveCount + 1
+                      : 0,
                   hasPremiumRoute: newPremium,
                   minRemainingMeters: math.min(state.minRemainingMeters, distRem),
                 );

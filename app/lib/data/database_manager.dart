@@ -111,6 +111,7 @@ class DatabaseManager {
     Directory? rootDirectory,
     Future<Uint8List> Function()? seedBytesLoader,
     this.expectedSchemaVersion = AppConfig.supportedSchemaVersion,
+    this.minExpectedSchemaVersion = AppConfig.minSupportedSchemaVersion,
     this.maxHistoryVersions = AppConfig.maxHistoryVersions,
   }) : _dbFactory = dbFactory ?? databaseFactory,
        _rootDirectoryOverride = rootDirectory,
@@ -120,6 +121,7 @@ class DatabaseManager {
   final Directory? _rootDirectoryOverride;
   final Future<Uint8List> Function() _seedBytesLoader;
   final int expectedSchemaVersion;
+  final int minExpectedSchemaVersion;
   final int maxHistoryVersions;
 
   final Lock _lock = Lock();
@@ -329,10 +331,10 @@ class DatabaseManager {
       final uv = uvRows.isNotEmpty
           ? (uvRows.first.values.first as int? ?? 0)
           : 0;
-      if (uv != expectedSchemaVersion) {
+      if (uv < minExpectedSchemaVersion || uv > expectedSchemaVersion) {
         throw DatabaseIntegrityException(
           'schema_version_mismatch',
-          'SQLite user_version $uv != expected $expectedSchemaVersion',
+          'SQLite user_version $uv not in supported range [$minExpectedSchemaVersion..$expectedSchemaVersion]',
         );
       }
 

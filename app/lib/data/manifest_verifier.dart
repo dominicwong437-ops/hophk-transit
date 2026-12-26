@@ -71,6 +71,7 @@ class ManifestVerifier {
   ManifestVerifier({
     PinnedKeyRegistry? keyRegistry,
     this.supportedSchemaVersion = AppConfig.supportedSchemaVersion,
+    this.minSupportedSchemaVersion = AppConfig.minSupportedSchemaVersion,
     this.currentAppVersion = AppConfig.appVersion,
     this.githubRepository = AppConfig.githubRepository,
     this.maxRawDbBytes = AppConfig.maxRawDbBytes,
@@ -79,6 +80,7 @@ class ManifestVerifier {
 
   final PinnedKeyRegistry keyRegistry;
   final int supportedSchemaVersion;
+  final int minSupportedSchemaVersion;
   final String currentAppVersion;
   final String githubRepository;
   final int maxRawDbBytes;
@@ -306,12 +308,14 @@ class ManifestVerifier {
       );
     }
 
-    // 2. Schema and app version compatibility.
+    // 2. Schema and app version compatibility (accept v2 LKG compat and v3; fail closed on v1 / v4+).
     final schemaVersion = manifest['schema_version'];
-    if (schemaVersion is! int || schemaVersion != supportedSchemaVersion) {
+    if (schemaVersion is! int ||
+        schemaVersion < minSupportedSchemaVersion ||
+        schemaVersion > supportedSchemaVersion) {
       throw ManifestVerificationException(
         'schema_incompatible',
-        'Manifest rejected: schema_version $schemaVersion != supported $supportedSchemaVersion',
+        'Manifest rejected: schema_version $schemaVersion not in supported range [$minSupportedSchemaVersion..$supportedSchemaVersion]',
       );
     }
     final minAppVersion = manifest['min_app_version'];

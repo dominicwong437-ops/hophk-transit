@@ -319,7 +319,10 @@ void main() {
         200,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('Fares exclude BBI interchange discounts'), findsOneWidget);
+      expect(
+        find.text('Includes known BBI discounts; unverified/expired/gap schemes excluded (NLB internal, MTR↔bus/AEL, KMB↔GMB, kaito).'),
+        findsOneWidget,
+      );
 
       // Scroll back up to toggle JoyYou ($2/20%) -> auto re-plans.
       await tester.scrollUntilVisible(

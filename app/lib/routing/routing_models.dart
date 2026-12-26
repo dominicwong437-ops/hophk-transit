@@ -606,6 +606,10 @@ class TransitLeg extends JourneyLeg {
     this.adultFareCents,
     this.fareSource = 'unknown',
     this.bbiAppliedCents = 0,
+    this.bbiRuleId,
+    this.bbiSourceId,
+    this.bbiConfidence,
+    this.bbiSourceUrl,
     this.concessionApplied = false,
     this.concessionExcluded = false,
     this.headwayEstimated = true,
@@ -641,6 +645,10 @@ class TransitLeg extends JourneyLeg {
   final int? adultFareCents;
   final String fareSource;
   final int bbiAppliedCents;
+  final String? bbiRuleId;
+  final String? bbiSourceId;
+  final String? bbiConfidence;
+  final String? bbiSourceUrl;
 
   /// True when the JoyYou $2/20% concession was applied to this leg.
   final bool concessionApplied;
@@ -720,6 +728,10 @@ class JourneyItinerary {
 
   List<TransitLeg> get transitLegs => legs.whereType<TransitLeg>().toList(growable: false);
   List<WalkLeg> get walkLegs => legs.whereType<WalkLeg>().toList(growable: false);
+  int get totalBbiSavedCents => transitLegs.fold(0, (s, l) => s + l.bbiAppliedCents);
+  bool get usesCommunityBbi => transitLegs.any(
+        (l) => l.bbiConfidence == 'community_wiki' && l.bbiRuleId != null,
+      );
 
   String get formattedFareLabel {
     if (fareStatus == FareStatus.unknown || totalFareCents == null) {
@@ -773,6 +785,7 @@ class RoutingQuery {
     this.config,
     this.disruptionOverlay = const DisruptionOverlay.empty(),
     this.disruptionNow,
+    this.bbiNowUtc,
   });
 
   final VenueAnchor origin;
@@ -787,6 +800,9 @@ class RoutingQuery {
 
   /// Optional reference UTC timestamp for disruption TTL expiry evaluation (defaults to departureTime).
   final DateTime? disruptionNow;
+
+  /// Optional reference UTC timestamp for fail-closed BBI `recheck_after`/effective window checks.
+  final DateTime? bbiNowUtc;
 }
 
 class RoutingStats {

@@ -569,7 +569,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
             const Padding(
               padding: EdgeInsets.only(top: 6, left: 4, right: 4),
               child: Text(
-                'Fares exclude BBI interchange discounts',
+                'Includes known BBI discounts; unverified/expired/gap schemes excluded (NLB internal, MTR↔bus/AEL, KMB↔GMB, kaito).',
                 key: Key('planner_bbi_footnote'),
                 style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
               ),
@@ -856,6 +856,12 @@ class _ItineraryCard extends StatelessWidget {
               bg: itinerary.totalFareCents == null ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5),
               fg: itinerary.totalFareCents == null ? const Color(0xFF92400E) : const Color(0xFF065F46),
             ),
+            if (itinerary.usesCommunityBbi)
+              const _MiniTag(
+                label: 'Community BBI',
+                bg: Color(0xFFEDE9FE),
+                fg: Color(0xFF5B21B6),
+              ),
           ],
         ),
         subtitle: Padding(
@@ -890,6 +896,18 @@ class _ItineraryCard extends StatelessWidget {
         children: [
           const Divider(height: 12),
           for (final leg in itinerary.legs) _buildLegRow(leg),
+          if (itinerary.usesCommunityBbi)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Community BBI data © Hong Kong Bus/Rail Wiki contributors (CC BY-SA) — estimated.',
+                  key: Key('itinerary_community_bbi_attribution'),
+                  style: TextStyle(fontSize: 10, color: Color(0xFF5B21B6)),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -947,6 +965,11 @@ class _ItineraryCard extends StatelessWidget {
             tLeg.fareCents! < tLeg.adultFareCents!
         ? ' (adult HK\$${(tLeg.adultFareCents! / 100).toStringAsFixed(1)})'
         : '';
+    final bbiLabel = tLeg.bbiAppliedCents > 0
+        ? ' (BBI -HK\$${(tLeg.bbiAppliedCents / 100).toStringAsFixed(1)})'
+        : (tLeg.bbiRuleId != null && tLeg.fareCents == 0 ? ' (BBI free)' : '');
+    final isCommunityBbi =
+        tLeg.bbiConfidence == 'community_wiki' && tLeg.bbiRuleId != null;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
@@ -967,8 +990,7 @@ class _ItineraryCard extends StatelessWidget {
                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                 ),
                 Text(
-                  'Wait ~${(tLeg.waitSec / 60).ceil()}m · Ride ~${(tLeg.inVehicleSec / 60).ceil()}m · $fareLabel$adultRef'
-                  '${tLeg.bbiAppliedCents > 0 ? ' (BBI -HK\$${(tLeg.bbiAppliedCents / 100).toStringAsFixed(1)})' : ''}',
+                  'Wait ~${(tLeg.waitSec / 60).ceil()}m · Ride ~${(tLeg.inVehicleSec / 60).ceil()}m · $fareLabel$adultRef$bbiLabel',
                   style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
                 ),
                 if (eta != null) ...[
@@ -987,7 +1009,8 @@ class _ItineraryCard extends StatelessWidget {
                     ],
                   ),
                 ],
-                if (tLeg.concessionExcluded ||
+                if (isCommunityBbi ||
+                    tLeg.concessionExcluded ||
                     tLeg.cautionBadges.isNotEmpty ||
                     tLeg.disruptionWarnings.isNotEmpty) ...[
                   const SizedBox(height: 4),
@@ -995,6 +1018,12 @@ class _ItineraryCard extends StatelessWidget {
                     spacing: 4,
                     runSpacing: 3,
                     children: [
+                      if (isCommunityBbi)
+                        const _MiniTag(
+                          label: 'Community BBI',
+                          bg: Color(0xFFEDE9FE),
+                          fg: Color(0xFF5B21B6),
+                        ),
                       if (tLeg.concessionExcluded)
                         const _MiniTag(
                           label: 'Full fare (excluded)',

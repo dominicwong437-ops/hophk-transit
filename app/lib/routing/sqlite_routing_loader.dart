@@ -1,11 +1,18 @@
-// SQLite loader populating RoutingGraph from DDL v2 seed or live HopHK Transit databases.
+// SQLite loader populating RoutingGraph from DDL v2/v3 HopHK Transit databases.
+// Fail-closed BBI loader: missing (v2 LKG DB), stale, or malformed `bbi_rule` rows
+// produce zero BBI rules and never crash routing.
 
 import 'package:sqflite/sqflite.dart';
 
+import 'bbi_engine.dart';
 import 'routing_graph.dart';
 import 'routing_models.dart';
 
-Future<RoutingGraph> loadRoutingGraphFromDb(DatabaseExecutor db) async {
+Future<RoutingGraph> loadRoutingGraphFromDb(
+  DatabaseExecutor db, {
+  DateTime? nowUtc,
+}) async {
+  final evalNow = (nowUtc ?? DateTime.now()).toUtc();
   final stopRows = await db.rawQuery('''
     SELECT stop_uid, operator, mode, stop_code, name_zh, name_en, lat, lon, active, coord_source
     FROM stop
@@ -50,6 +57,35 @@ Future<RoutingGraph> loadRoutingGraphFromDb(DatabaseExecutor db) async {
     SELECT route_uid, day_type, first_time, last_time
     FROM first_last
   ''');
+
+  // Optional DDL v3 BBI rules (absent on v2 LKG DBs; malformed/stale fail closed).
+  final activeBbiRules = <BbiRule>[];
+  try {
+    final tblCheck = await db.rawQuery(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bbi_rule' LIMIT 1",
+    );
+    if (tblCheck.isNotEmpty) {
+      final bbiRows = await db.rawQuery('''
+        SELECT rule_id, scheme_id, from_op, from_route, from_bound,
+               to_op, to_route, to_bound,
+               interchange_stop_uid, interchange_group_id, interchange_name, match_method,
+               window_min, discount_type, amount_cents, discount_order,
+               adult_octopus_only, max_successive,
+               source_id, confidence, source_url, rev_id, raw_discount_text,
+               fetched_at, effective_from, effective_to, recheck_after
+        FROM bbi_rule
+      ''');
+      for (final row in bbiRows) {
+        final parsed = BbiRule.tryFromDbRow(row);
+        if (parsed != null && isBbiRuleActive(parsed, nowUtc: evalNow)) {
+          activeBbiRules.add(parsed);
+        }
+      }
+    }
+  } catch (_) {
+    // Fail-closed: corrupt/unexpected bbi_rule table disables BBI only, never routing.
+    activeBbiRules.clear();
+  }
 
   return RoutingGraph(
     stops: stopRows
@@ -162,5 +198,6 @@ Future<RoutingGraph> loadRoutingGraphFromDb(DatabaseExecutor db) async {
               lastTime: (r['last_time'] as String?) ?? '',
             ))
         .toList(growable: false),
+    bbiRules: activeBbiRules,
   );
 }

@@ -165,7 +165,7 @@ void main() {
       await settleWithRealAsync(tester);
 
       expect(find.text('HopHK Transit'), findsOneWidget);
-      expect(find.textContaining('DB: seed-fixture-v2'), findsOneWidget);
+      expect(find.textContaining('DB: seed-fixture-v3'), findsOneWidget);
 
       await expectLater(
         find.byType(RouteSearchScreen),

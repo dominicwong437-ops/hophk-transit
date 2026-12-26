@@ -3,6 +3,7 @@
 
 import 'dart:math' as math;
 
+import 'bbi_engine.dart';
 import 'routing_models.dart';
 import 'schedule_and_fare.dart';
 import 'walk_model.dart';
@@ -28,6 +29,7 @@ class RoutingGraph {
     List<RoutingFrequency> frequencies = const [],
     List<RoutingFirstLast> firstLast = const [],
     this.explicitBbiDiscounts = const [],
+    List<BbiRule> bbiRules = const [],
   }) {
     // 1. Filter Tier-A stops only.
     for (final s in stops) {
@@ -135,6 +137,18 @@ class RoutingGraph {
       if (!this.routes.containsKey(fl.routeUid)) continue;
       firstLastByRoute.putIfAbsent(fl.routeUid, () => []).add(fl);
     }
+
+    // 6. Isolated DDL v3 BBI rules indexed by "FROM_OP|FROM_ROUTE".
+    for (final rule in bbiRules) {
+      if (excludedAgencies.contains(rule.fromOp.toUpperCase()) ||
+          excludedAgencies.contains(rule.toOp.toUpperCase())) {
+        continue;
+      }
+      bbiRulesByFromKey.putIfAbsent(rule.fromKey, () => []).add(rule);
+    }
+    for (final list in bbiRulesByFromKey.values) {
+      list.sort((a, b) => a.ruleId.compareTo(b.ruleId));
+    }
   }
 
   final Map<String, RoutingStop> stops = {};
@@ -157,6 +171,7 @@ class RoutingGraph {
   final Map<String, List<RoutingFrequency>> frequenciesByRoute = {};
   final Map<String, List<RoutingFirstLast>> firstLastByRoute = {};
   final List<ExplicitBbiDiscount> explicitBbiDiscounts;
+  final Map<String, List<BbiRule>> bbiRulesByFromKey = {};
 
   final Map<int, List<RoutingStop>> _grid = {};
   int excludedRouteCount = 0;

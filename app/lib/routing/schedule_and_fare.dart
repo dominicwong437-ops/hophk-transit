@@ -156,6 +156,32 @@ List<String> _dayTypePriority(DateTime date, bool isPublicHoliday) {
   return (math.min(avgWait, config.maxWaitSec), true);
 }
 
+/// Transfer feasibility buffer from headway: `round(0.15 * headwaySec).clamp(120, 300)` (2-5 min).
+int minTransferBufferSec(int headwaySec) {
+  if (headwaySec <= 0) return 120;
+  return (0.15 * headwaySec).round().clamp(120, 300);
+}
+
+/// Explicit 2026-04-03 HK elderly-concession ($2) exclusion route codes (old-app lesson).
+const Set<String> elderlyExcludedRouteCodes = {
+  '848', '868', '869', '872', '872X', '887', '888', '889', '891', '893',
+  'P960', 'P968',
+  'H1', 'H2', 'H3', 'H4', 'HK1',
+};
+
+/// Return true when a route is excluded from HK elderly concessionary fares (2026-04-03 rules).
+bool isElderlyConcessionExcluded(RoutingRoute route) {
+  final code = route.routeCode.trim().toUpperCase();
+  if (elderlyExcludedRouteCodes.contains(code)) return true;
+  final op = route.operatorCode.toUpperCase();
+  if (op == 'AEL') return true;
+  if (RegExp(r'^(A|NA)\d').hasMatch(code) &&
+      (op == 'LWB' || op == 'CTB' || op == 'LWB+CTB' || op == 'NLB')) {
+    return true;
+  }
+  return false;
+}
+
 class ResolvedFare {
   const ResolvedFare({
     required this.cents,

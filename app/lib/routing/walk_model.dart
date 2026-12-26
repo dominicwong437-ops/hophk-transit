@@ -127,16 +127,41 @@ class WalkModel {
     return op == 'MTR' || op == 'AEL';
   }
 
-  /// Look up explicit MTR/AEL interchange penalty (240-360s for listed pairs, else 180s).
+  /// Look up explicit MTR/AEL interchange penalty (240-600s for listed pairs/line-pairs, else 180s).
   /// Returns null when the two stops are not an MTR/AEL interchange.
-  int? mtrInterchangePenaltySec(RoutingStop from, RoutingStop to) {
+  int? mtrInterchangePenaltySec(
+    RoutingStop from,
+    RoutingStop to, {
+    String? fromLine,
+    String? toLine,
+  }) {
     if (!isRailSystemStop(from) || !isRailSystemStop(to)) return null;
     final codeA = normalizeRailStationCode(from);
     final codeB = normalizeRailStationCode(to);
+    final lineAUp = fromLine?.trim().toUpperCase();
+    final lineBUp = toLine?.trim().toUpperCase();
     final nameA = from.nameEn.trim().toUpperCase();
     final nameB = to.nameEn.trim().toUpperCase();
 
+    // First pass: exact station-pair + line-pair match (e.g. ADM|EAL-ISL = 300s).
+    if (lineAUp != null && lineBUp != null && lineAUp.isNotEmpty && lineBUp.isNotEmpty) {
+      for (final entry in config.interchangeTable) {
+        if (entry.lineA == null || entry.lineB == null) continue;
+        final a = entry.stationA.toUpperCase();
+        final b = entry.stationB.toUpperCase();
+        final la = entry.lineA!.toUpperCase();
+        final lb = entry.lineB!.toUpperCase();
+        final stationMatch = (codeA == a && codeB == b) || (codeA == b && codeB == a);
+        final lineMatch = (lineAUp == la && lineBUp == lb) || (lineAUp == lb && lineBUp == la);
+        if (stationMatch && lineMatch) {
+          return entry.penaltySec;
+        }
+      }
+    }
+
+    // Second pass: generic station-pair match (no line restriction).
     for (final entry in config.interchangeTable) {
+      if (entry.lineA != null || entry.lineB != null) continue;
       final a = entry.stationA.toUpperCase();
       final b = entry.stationB.toUpperCase();
       final forward = (codeA == a && codeB == b);
@@ -151,5 +176,12 @@ class WalkModel {
       return config.defaultMtrInterchangeSec;
     }
     return null;
+  }
+
+  /// Extra platform-to-exit walk seconds for deep MTR stations (ADM/HKU/SYP/HOM).
+  int deepExitPenaltyForStop(RoutingStop stop) {
+    if (!isRailSystemStop(stop)) return 0;
+    final code = normalizeRailStationCode(stop);
+    return config.deepExitPenaltySec[code] ?? 0;
   }
 }

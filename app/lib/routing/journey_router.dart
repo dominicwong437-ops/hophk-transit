@@ -103,11 +103,11 @@ class JourneyRouter {
     }
 
     // 1. Build initial states from all origin VenueAnchor entrances (<= maxAccessWalkMeters).
-    // If multiple entrances reach the same stop_uid, keep the shortest real walk!
+    // Include +550m sprawling-station pre-filter buffer so long MTR stations (HKU, SYP) aren't missed.
     final accessByStop = <String, (EntrancePoint, WalkEstimate, RoutingStop)>{};
     for (final ent in query.origin.entrances) {
       final rawCap = cfg.maxAccessWalkMeters / math.min(cfg.urbanDetourFactor, cfg.flatDetourFactor);
-      for (final stop in graph.stopsNear(ent.lat, ent.lon, rawCap + 100.0)) {
+      for (final stop in graph.stopsNear(ent.lat, ent.lon, rawCap + cfg.sprawlingStationBufferMeters)) {
         final est = walk.estimate(
           fromId: ent.id,
           fromLat: ent.lat,
@@ -129,7 +129,7 @@ class JourneyRouter {
     final egressByStop = <String, (EntrancePoint, WalkEstimate)>{};
     for (final ent in query.destination.entrances) {
       final rawCap = cfg.maxEgressWalkMeters / math.min(cfg.urbanDetourFactor, cfg.flatDetourFactor);
-      for (final stop in graph.stopsNear(ent.lat, ent.lon, rawCap + 100.0)) {
+      for (final stop in graph.stopsNear(ent.lat, ent.lon, rawCap + cfg.sprawlingStationBufferMeters)) {
         final est = walk.estimate(
           fromId: stop.stopUid,
           fromLat: stop.lat,
@@ -146,6 +146,18 @@ class JourneyRouter {
         }
       }
     }
+
+    // AEL isolation: domestic trips (neither endpoint near HKIA or AsiaWorld-Expo) never board AEL.
+    bool nearAirportOrExpo(VenueAnchor anchor) {
+      for (final e in anchor.entrances) {
+        if (haversineMeters(e.lat, e.lon, 22.3160, 113.9369) <= 3000.0 ||
+            haversineMeters(e.lat, e.lon, 22.3210, 113.9415) <= 3000.0) {
+          return true;
+        }
+      }
+      return false;
+    }
+    final isAirportTrip = nearAirportOrExpo(query.origin) || nearAirportOrExpo(query.destination);
 
     final candidates = <JourneyItinerary>[];
 
@@ -206,24 +218,27 @@ class JourneyRouter {
     final sortedAccessKeys = accessByStop.keys.toList()..sort();
     for (final stopUid in sortedAccessKeys) {
       final (ent, est, stop) = accessByStop[stopUid]!;
+      final deepExitSec = walk.deepExitPenaltyForStop(stop);
+      final accessDurSec = est.durationSec + deepExitSec;
       final accessLeg = WalkLeg(
         fromId: ent.id,
         toId: stop.stopUid,
         fromLabel: ent.labelEn ?? query.origin.nameEn,
         toLabel: stop.nameEn.isNotEmpty ? stop.nameEn : stop.stopUid,
         distanceMeters: est.effectiveMeters,
-        durationSec: est.durationSec,
+        durationSec: accessDurSec,
         distanceSource: est.distanceSource,
         isCentroidFallback: query.origin.isCentroidFallback,
         badWeatherApplied: est.badWeatherApplied,
         slopeFactor: est.slopeFactor,
+        hardSlope: ent.hardSlope,
       );
       frontier.add(
         _SearchState(
           currentStopUid: stop.stopUid,
-          elapsedSec: est.durationSec,
+          elapsedSec: accessDurSec,
           totalWalkMeters: est.effectiveMeters,
-          totalWalkSec: est.durationSec,
+          totalWalkSec: accessDurSec,
           knownFareCents: 0,
           hasUnknownFare: false,
           legs: [accessLeg],
@@ -427,22 +442,60 @@ class JourneyRouter {
           final servings = graph.routesByStop[fromStop.stopUid];
           if (servings == null || servings.isEmpty) continue;
 
+          final prevTransit = state.legs.whereType<TransitLeg>().isNotEmpty
+              ? state.legs.whereType<TransitLeg>().last
+              : null;
+
           for (final srv in servings) {
             if (state.usedRoutes.contains(srv.routeUid)) continue;
             final route = graph.routes[srv.routeUid];
             if (route == null) continue;
+
+            // AEL isolation: domestic MTR journeys never board separate-fare Airport Express.
+            if (cfg.isolateAelToAirportTrips &&
+                !isAirportTrip &&
+                route.operatorCode.toUpperCase() == 'AEL') {
+              prunedDominance++;
+              continue;
+            }
+
             final routeStops = graph.routeStopsByRoute[srv.routeUid];
             if (routeStops == null || routeStops.length < 2) continue;
 
             // Only apply same-station MTR interchange penalty when actually boarding another rail line.
+            // Pass (fromLine, toLine) so station-line-pair penalties like ADM|EAL-ISL (300s) apply.
             final isRailToRail = route.operatorCode.toUpperCase() == 'MTR' ||
                 route.operatorCode.toUpperCase() == 'AEL';
-            final xferWalk = (baseXferWalk != null &&
-                    baseXferWalk.fromId == baseXferWalk.toId &&
-                    baseXferWalk.isMtrInterchange &&
-                    !isRailToRail)
-                ? null
-                : baseXferWalk;
+            WalkLeg? xferWalk;
+            if (baseXferWalk != null &&
+                baseXferWalk.fromId == baseXferWalk.toId &&
+                baseXferWalk.isMtrInterchange) {
+              if (isRailToRail) {
+                final linePenalty = walk.mtrInterchangePenaltySec(
+                  fromStop,
+                  fromStop,
+                  fromLine: prevTransit?.routeCode,
+                  toLine: route.routeCode,
+                );
+                xferWalk = WalkLeg(
+                  fromId: baseXferWalk.fromId,
+                  toId: baseXferWalk.toId,
+                  fromLabel: baseXferWalk.fromLabel,
+                  toLabel: baseXferWalk.toLabel,
+                  distanceMeters: baseXferWalk.distanceMeters,
+                  durationSec: linePenalty ?? baseXferWalk.durationSec,
+                  distanceSource: baseXferWalk.distanceSource,
+                  isTransfer: true,
+                  isMtrInterchange: true,
+                  badWeatherApplied: baseXferWalk.badWeatherApplied,
+                  slopeFactor: baseXferWalk.slopeFactor,
+                );
+              } else {
+                xferWalk = null;
+              }
+            } else {
+              xferWalk = baseXferWalk;
+            }
             final xferSec = xferWalk?.durationSec ?? 0;
             final xferDist = xferWalk?.distanceMeters ?? 0.0;
             final boardTimeSec = baseTimeSec + state.elapsedSec + xferSec;
@@ -583,17 +636,20 @@ class JourneyRouter {
               final egress = egressByStop[targetStop.stopUid];
               if (egress != null) {
                 final (destEnt, egressEst) = egress;
+                final deepExitSec = walk.deepExitPenaltyForStop(targetStop);
+                final egressDurSec = egressEst.durationSec + deepExitSec;
                 final egressLeg = WalkLeg(
                   fromId: targetStop.stopUid,
                   toId: destEnt.id,
                   fromLabel: targetStop.nameEn.isNotEmpty ? targetStop.nameEn : targetStop.stopUid,
                   toLabel: destEnt.labelEn ?? query.destination.nameEn,
                   distanceMeters: egressEst.effectiveMeters,
-                  durationSec: egressEst.durationSec,
+                  durationSec: egressDurSec,
                   distanceSource: egressEst.distanceSource,
                   isCentroidFallback: query.destination.isCentroidFallback,
                   badWeatherApplied: egressEst.badWeatherApplied,
                   slopeFactor: egressEst.slopeFactor,
+                  hardSlope: destEnt.hardSlope,
                 );
                 final finalLegs = <JourneyLeg>[...newLegs, egressLeg];
                 final totalTime = newElapsed + egressLeg.durationSec;
@@ -693,10 +749,14 @@ class JourneyRouter {
       }
     }
 
-    // 6. Pareto frontier over (totalTimeSec, fare, transfers), unknown-fare safe.
+    // 6. Primary Pareto frontier over (totalTimeSec, fare, transfers), unknown-fare safe.
+    // Overpriced/over-radius fallback itineraries stay isolated and never mix into primary Pareto.
+    final primaryPool = deduped
+        .where((it) => !it.isHigherFareFallback && !it.isWalkRadiusFallback)
+        .toList();
     final pareto = <JourneyItinerary>[];
-    deduped.sort(_compareItineraries);
-    for (final cand in deduped) {
+    primaryPool.sort(_compareItineraries);
+    for (final cand in primaryPool) {
       final dominated = pareto.any((existing) => _dominates(existing, cand));
       if (!dominated) {
         pareto.add(cand);

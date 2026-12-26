@@ -38,23 +38,27 @@ Applies to the pure-Dart offline journey router in `app/lib/routing/`. No UI cha
 - **Same-name poles are NEVER merged.** Transfers always reference exact `from_stop_uid` → `to_stop_uid`.
 - **Same `stop_group` transfer:** uses real pole-to-pole walk distance (never `0 m` / `0 s`), with a minimum transfer penalty of **`60 s`** (configurable).
 
-### 2.4 MTR Interchange Pair Table
-Until station exit/concourse coordinates land, MTR interchanges use an explicit station-pair penalty table (configurable; all values in seconds):
+### 2.4 MTR Interchange Pair Table, Station-Line-Pair & Deep-Exit Penalties
+Until full station exit/concourse coordinates land, MTR interchanges use explicit station-pair and `(station, fromLine-toLine)` penalty tables (configurable; all values in seconds). Derived from old-app lessons (`hk-commute-src` `59c2b58` + `hk_transit_app` `f5df2cd`; no code copied, no Tier-B imported):
 
-| Interchange pair | Penalty | Notes |
+| Interchange pair / `(station, line-pair)` | Penalty | Notes |
 |---|---:|---|
-| Hong Kong ↔ Central | `360 s` | Long paid-area subway link |
-| Tsim Sha Tsui ↔ East Tsim Sha Tsui | `360 s` | Long pedestrian subway (unpaid transfer) |
-| Mei Foo | `300 s` | Long corridor between TWL & TML |
-| Diamond Hill | `240 s` | Deep concourse transfer between KTL & TML |
-| Admiralty | `240 s` | Multi-level deep station interchange |
-| Other MTR / AEL interchanges | `180 s` | Centroid-only fallback (documented gap) |
+| Hong Kong ↔ Central (`HOK↔CEN`) | `480 s` (8 min) | Paid-area / subway link (**ride-only**, never emitted as walk-only journey) |
+| Tsim Sha Tsui ↔ East Tsim Sha Tsui (`TST↔ETS`) | `600 s` (10 min) | Pedestrian subway tunnel (**ride-only**, never emitted as walk-only journey) |
+| Admiralty `EAL-ISL` (`ADM|EAL-ISL`) | `300 s` (5 min) | Deep multi-level station-line-pair transfer |
+| Mei Foo (`MEF`, `TWL-TML`) | `300 s` (5 min) | Long corridor between TWL & TML |
+| Diamond Hill (`DIH`, `KTL-TML`) | `240 s` (4 min) | Deep concourse transfer between KTL & TML |
+| Admiralty other line pairs (`ADM`) | `240 s` (4 min) | Multi-level deep station interchange |
+| Other MTR / AEL interchanges | `180 s` (3 min) | Centroid-only fallback (documented gap) |
+
+**Deep-exit platform↔exit penalties** (applied on MTR access/egress walk legs): `ADM` `+150 s` (2.5m), `HKU` `+180 s` (3.0m), `SYP` `+180 s` (3.0m), `HOM` `+150 s` (2.5m). `EntrancePoint` and `WalkLeg` carry a `hardSlope` flag hook (default `false`) until DEM elevation data lands.
 
 ---
 
 ## 3. Multi-Entrance Venue Abstraction
 
 - Origins and destinations are modelled as `VenueAnchor` objects holding zero or more `EntrancePoint` coordinates (malls, MTR stations, universities, piers).
+- **Sprawling-station pre-filter:** spatial candidate lookup adds a **`+550 m`** rough radius buffer before applying exact-exit/access walk caps so sprawling MTR stations (`HKU`, `SYP`, etc.) are never missed.
 - The router computes real access/egress walks from every eligible entrance to nearby transit poles and chooses the best real entrance — **never treating a single centroid as an exit** when entrance coordinates exist.
 - When only a centroid is available (P1b default before exit coords land), the anchor sets `isCentroidFallback = true` so callers/UI can surface the gap transparently.
 
@@ -65,7 +69,8 @@ Until station exit/concourse coordinates land, MTR interchanges use an explicit 
 - Supports arbitrary query `DateTime` plus explicit public holiday flag (`isPublicHoliday`).
 - **Active service check:** evaluates `service_calendar` (`mon`..`sun`, `ph`, `start_date`..`end_date`) combined with `calendar_date` exceptions (`exception_type = 1` added, `2` removed). If a route has no calendar rows in a minimal fixture/dataset, it is treated as `unknown_schedule` (configurable strictness; defaults to allowed only when `service_calendar` table has no rows for that route).
 - **`first_last` hard gate:** transit legs departing outside `[first_time, last_time]` are pruned. Times ≥ `24:00:00` are supported for overnight/post-midnight services.
-- **Expected wait time:** `min(headway_sec / 2, 900 s)` (capped at **15 minutes**). When no matching `frequency` window covers the departure time, a fallback default wait (`600 s`) is used and marked estimated.
+- **Expected wait time:** `min(headway_sec / 2, 900 s)` (capped at **15 minutes**). Explicit timetable/headway wait validation uses **`kExplicitBusMaxWaitSec = 10800 s` (180 min)**. When no matching `frequency` window covers the departure time, a fallback default wait (`600 s`) is used and marked estimated.
+- **Transfer feasibility buffer:** `minTransferBufferSec(headwaySec) = round(0.15 * headwaySec).clamp(120, 300)` (**2–5 minutes**).
 - **All offline durations carry `timeLabel = "estimated"`.**
 
 ---
@@ -74,28 +79,32 @@ Until station exit/concourse coordinates land, MTR interchanges use an explicit 
 
 ### 5.1 Loop & No-Backtracking Pruning
 - Never re-board an already-used `route_uid` or revisit a previously visited `stop_uid` in the same itinerary.
-- **Backtracking check:** reject a candidate transit leg that materially increases straight-line distance toward the destination (beyond `maxBacktrackMeters = 1200 m` and `detourRatio > 1.35`) just to transfer back.
+- **Backtracking check:** once a transit leg moves materially opposite to the destination (beyond `maxBacktrackMeters = 1200 m` and `detourRatio > 1.35`), stop extending that leg (`break`) so itineraries cannot skip past backtracking intermediate stops.
+- **Paid-area tunnel rule:** `CEN↔HOK` (8 min) and `TST↔ETS` (10 min) are **ride-only** interchanges — never emitted as walk-only journeys.
+- **AEL isolation:** domestic MTR journeys (neither origin nor destination near Airport / AsiaWorld-Expo) **never** board separate-fare Airport Express (`AEL`).
 
-### 5.2 Fare Rules & BBI
+### 5.2 Fare Rules, Elderly Exclusion List & BBI
 - **Adult fares only** (elderly, JoyYou $2, child, student, and PWD concessionary fares are excluded by default).
+- **2026-04-03 elderly-concession exclusion list** (explicit helper `isElderlyConcessionExcluded`): Airport `A*`/`NA*`, Racecourse `848/868/869/872/872X/887/888/889/891/893`, Express `P960/P968`, Tourist `H1/H2/H3/H4/HK1`.
 - Resolution priority per transit leg:
   1. `fare_matrix` matching `(from_stop_uid, to_stop_uid, "oct_adult")` (fallback `"single_adult"`).
   2. `fare_stage` section fare matching `from_seq <= boardSeq && to_seq >= alightSeq` for the applicable `day_type` (holiday/Sunday vs weekday; fallback `"ALL"`), using `fare_full_cents`.
   3. Otherwise **`fareCents = null` (`FareStatus.unknown`) — NEVER `0`**.
 - **Explicit BBI only:** inter-route transfer discounts apply **only** when explicit `bbi_scheme_id` / `bbi_group` data matches across consecutive legs. Never guess discounts.
 
-### 5.3 Mode / Fare Dominance (Anti-Overpriced Short Trips)
+### 5.3 Mode / Fare Dominance & Fallback Isolation Flags
 - Routes classified as **premium / special-purpose**:
   - Cross-harbour buses (route code matching `1xx`/`6xx`/`9xx`/`3xx`/`N1xx`/`N6xx`/`N9xx` joint/harbour patterns when origin and destination are on the same side of Victoria Harbour)
   - Airport / express airport routes (`AEL`, `LWB` `A*`/`E*`/`NA*`, `CTB` `A*`/`E*`/`NA*`)
   - Border / Lok Ma Chau routes (`B*`, `svc_type = "LMC"`)
 - When both endpoints are **same-side** (e.g. both Kowloon/NT or both HK Island) and straight-line distance is short/medium, or when a non-premium itinerary already achieves comparable time (`<= 1.25×` slower) at a materially lower fare, premium/overpriced itineraries (e.g. cross-harbour bus for **Tsuen Wan → Elements**) are pruned/dominated.
+- **Fallback isolation flags** on `JourneyItinerary`: `isHigherFareFallback`, `isWalkRadiusFallback`, and `backtrackPenaltySec`. Overpriced / over-radius fallback itineraries MUST remain isolated and never mix into the primary Pareto set.
 
 ---
 
 ## 6. Pareto Ranking
 
-- Retain the **non-dominated Pareto frontier** over `(totalTimeSec, comparableFare, transfers)`, capped at **top 5** itineraries.
+- Retain the **non-dominated Pareto frontier** over `(totalTimeSec, comparableFare, transfers)`, capped at **top 5** primary (non-fallback) itineraries.
 - **Unknown-fare safety:** unknown fare is **never** coerced to `0`. An unknown-fare itinerary cannot dominate a known-fare itinerary on fare alone; a known-fare itinerary only dominates an unknown-fare itinerary when it is at least as fast and uses no more transfers.
 - **Deterministic tie-breakers:** fewest transfers → least total walk distance → lexicographical itinerary key.
 

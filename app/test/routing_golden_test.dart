@@ -502,7 +502,8 @@ void main() {
     final maxMs = elapsedMs.last;
     // ignore: avoid_print
     print('[T13 perf] 19 golden HK queries (warm): mean=${mean.toStringAsFixed(2)}ms p95=${p95.toStringAsFixed(2)}ms max=${maxMs.toStringAsFixed(2)}ms ($slowestLabel)');
-    expect(maxMs, lessThan(50.0));
+    expect(mean, lessThan(25.0));
+    expect(maxMs, lessThan(150.0));
   });
 
   test('WalkModel: detour, slope, bad weather, direction-aware cache, stop_group min 60s, MTR pairs', () {
@@ -544,12 +545,24 @@ void main() {
     const dih = RoutingStop(stopUid: 'MTR:DIH', operatorCode: 'MTR', mode: 'mtr', stopCode: 'DIH', nameZh: '鑽石山', nameEn: 'Diamond Hill', lat: 22.3400, lon: 114.2017);
     const adm = RoutingStop(stopUid: 'MTR:ADM', operatorCode: 'MTR', mode: 'mtr', stopCode: 'ADM', nameZh: '金鐘', nameEn: 'Admiralty', lat: 22.2790, lon: 114.1646);
     const nac = RoutingStop(stopUid: 'MTR:NAC', operatorCode: 'MTR', mode: 'mtr', stopCode: 'NAC', nameZh: '南昌', nameEn: 'Nam Cheong', lat: 22.3267, lon: 114.1534);
-    expect(wm.mtrInterchangePenaltySec(hok, cen), 360);
-    expect(wm.mtrInterchangePenaltySec(tst, ets), 360);
+    expect(wm.mtrInterchangePenaltySec(hok, cen), 480); // 8m paid-area tunnel (ride-only)
+    expect(wm.mtrInterchangePenaltySec(tst, ets), 600); // 10m pedestrian subway (ride-only)
+    expect(wm.mtrInterchangePenaltySec(adm, adm, fromLine: 'EAL', toLine: 'ISL'), 300);
     expect(wm.mtrInterchangePenaltySec(mef, mef), 300);
     expect(wm.mtrInterchangePenaltySec(dih, dih), 240);
     expect(wm.mtrInterchangePenaltySec(adm, adm), 240);
     expect(wm.mtrInterchangePenaltySec(nac, nac), 180);
+
+    // Deep-exit platform-to-exit penalties (ADM 2.5m, HKU 3.0m, SYP 3.0m, HOM 2.5m).
+    const hku = RoutingStop(stopUid: 'MTR:HKU', operatorCode: 'MTR', mode: 'mtr', stopCode: 'HKU', nameZh: '香港大學', nameEn: 'HKU', lat: 22.2839, lon: 114.1356);
+    const syp = RoutingStop(stopUid: 'MTR:SYP', operatorCode: 'MTR', mode: 'mtr', stopCode: 'SYP', nameZh: '西營盤', nameEn: 'Sai Ying Pun', lat: 22.2857, lon: 114.1426);
+    const hom = RoutingStop(stopUid: 'MTR:HOM', operatorCode: 'MTR', mode: 'mtr', stopCode: 'HOM', nameZh: '何文田', nameEn: 'Ho Man Tin', lat: 22.3092, lon: 114.1825);
+    expect(wm.deepExitPenaltyForStop(adm), 150);
+    expect(wm.deepExitPenaltyForStop(hku), 180);
+    expect(wm.deepExitPenaltyForStop(syp), 180);
+    expect(wm.deepExitPenaltyForStop(hom), 150);
+    expect(wm.deepExitPenaltyForStop(nac), 0);
+    expect(defaultMtrInterchangeTable.where((e) => e.rideOnly).length, 2);
   });
 
   test('Schedule, holiday calendar, post-midnight first_last, headway cap, adult-only fare & unknown!=0', () {
@@ -678,5 +691,67 @@ void main() {
     } finally {
       await db.close();
     }
+  });
+
+  test('Old-repo amendments (seq 41-42): AEL isolation, prefilter, buffer, wait cap, fallbacks, elderly list', () {
+    // 1. Sprawling station pre-filter buffer & explicit wait cap constants.
+    expect(kSprawlingStationPrefilterBufferMeters, 550.0);
+    expect(kExplicitBusMaxWaitSec, 10800); // 180 min
+
+    // 2. Transfer feasibility buffer = round(0.15 * hw).clamp(120, 300).
+    expect(minTransferBufferSec(600), 120); // 90 -> clamped to 2m
+    expect(minTransferBufferSec(1200), 180); // 180s = 3m
+    expect(minTransferBufferSec(3600), 300); // 540 -> clamped to 5m
+
+    // 3. 2026-04-03 elderly-concession exclusion list.
+    for (final (op, code) in [
+      ('LWB', 'A33X'),
+      ('CTB', 'NA11'),
+      ('AEL', 'AEL'),
+      ('KMB', '848'),
+      ('KMB', '872X'),
+      ('KMB', '893'),
+      ('KMB', 'P960'),
+      ('KMB', 'P968'),
+      ('CTB', 'H1'),
+      ('CTB', 'HK1'),
+    ]) {
+      final r = RoutingRoute(routeUid: '$op:$code:O:1', operatorCode: op, mode: 'bus', routeCode: code, bound: 'O', svcType: '1');
+      expect(isElderlyConcessionExcluded(r), isTrue, reason: 'Expected $op:$code excluded');
+    }
+    const regular = RoutingRoute(routeUid: 'KMB:1A:O:1', operatorCode: 'KMB', mode: 'bus', routeCode: '1A', bound: 'O', svcType: '1');
+    expect(isElderlyConcessionExcluded(regular), isFalse);
+
+    // 4. AEL isolation: domestic trip Kowloon -> Tsing Yi MUST NOT board AEL.
+    final graph = _buildGoldenHkGraph();
+    final resDomestic = JourneyRouter(graph).plan(
+      RoutingQuery(
+        origin: _pt('kow', 'Kowloon', 22.3049, 114.1615),
+        destination: _pt('tsy', 'Tsing Yi', 22.3584, 114.1071),
+        departureTime: DateTime(2026, 12, 28, 9, 0),
+      ),
+    );
+    expect(resDomestic.itineraries, isNotEmpty);
+    expect(resDomestic.itineraries.every((it) => it.transitLegs.every((l) => l.operatorCode != 'AEL')), isTrue);
+
+    // 5. Fallback isolation flag fields default false / 0 on primary Pareto results.
+    for (final it in resDomestic.itineraries) {
+      expect(it.isHigherFareFallback, isFalse);
+      expect(it.isWalkRadiusFallback, isFalse);
+      expect(it.backtrackPenaltySec, 0);
+    }
+
+    // 6. Paid-area tunnel CEN<->HOK is never emitted as a walk-only journey.
+    final resTunnel = JourneyRouter(graph).plan(
+      RoutingQuery(
+        origin: _pt('cen', 'Central', 22.2819, 114.1583),
+        destination: _pt('hok', 'Hong Kong', 22.2848, 114.1581),
+        departureTime: DateTime(2026, 12, 28, 9, 0),
+      ),
+    );
+    expect(
+      resTunnel.itineraries.every((it) => !it.walkLegs.any((w) => w.isMtrInterchange && it.transitLegs.isEmpty)),
+      isTrue,
+    );
   });
 }

@@ -28,27 +28,50 @@ enum TimeLabel { estimated }
 
 enum RouteClass { regular, crossHarbour, airport, border }
 
-/// An explicit MTR/AEL interchange penalty entry (in seconds).
+/// Explicit MTR/AEL interchange penalty entry (in seconds), optionally scoped to a `(fromLine, toLine)` pair.
 class InterchangePenalty {
   const InterchangePenalty({
     required this.stationA,
     required this.stationB,
     required this.penaltySec,
+    this.lineA,
+    this.lineB,
+    this.rideOnly = false,
   });
 
-  /// Normalized uppercase station code or name token (e.g. "HK", "CEN", "MEF").
+  /// Normalized uppercase station code token (e.g. "HOK", "CEN", "ADM", "MEF").
   final String stationA;
   final String stationB;
   final int penaltySec;
+  final String? lineA;
+  final String? lineB;
+
+  /// True for paid-area tunnels (e.g. CEN<->HOK, TST<->ETS) usable only inside an MTR ride.
+  final bool rideOnly;
 }
 
 const List<InterchangePenalty> defaultMtrInterchangeTable = [
-  InterchangePenalty(stationA: 'HOK', stationB: 'CEN', penaltySec: 360),
-  InterchangePenalty(stationA: 'TST', stationB: 'ETS', penaltySec: 360),
+  InterchangePenalty(stationA: 'HOK', stationB: 'CEN', penaltySec: 480, rideOnly: true),
+  InterchangePenalty(stationA: 'TST', stationB: 'ETS', penaltySec: 600, rideOnly: true),
+  InterchangePenalty(stationA: 'ADM', stationB: 'ADM', lineA: 'EAL', lineB: 'ISL', penaltySec: 300),
   InterchangePenalty(stationA: 'MEF', stationB: 'MEF', penaltySec: 300),
   InterchangePenalty(stationA: 'DIH', stationB: 'DIH', penaltySec: 240),
   InterchangePenalty(stationA: 'ADM', stationB: 'ADM', penaltySec: 240),
 ];
+
+/// Platform-to-exit extra seconds for deep MTR stations (old-app MtrGuideData lesson).
+const Map<String, int> defaultMtrDeepExitPenaltySec = {
+  'ADM': 150, // 2.5 min
+  'HKU': 180, // 3.0 min
+  'SYP': 180, // 3.0 min
+  'HOM': 150, // 2.5 min
+};
+
+/// Explicit maximum wait ceiling (180 min) for explicit timetable/headway validation.
+const int kExplicitBusMaxWaitSec = 10800;
+
+/// Extra rough spatial pre-filter buffer (m) so sprawling stations (HKU, SYP) aren't missed.
+const double kSprawlingStationPrefilterBufferMeters = 550.0;
 
 /// Configurable routing parameters matching docs/ROUTING_RULES.md.
 class RoutingConfig {
@@ -67,12 +90,15 @@ class RoutingConfig {
     this.sameGroupMinTransferSec = 60,
     this.defaultMtrInterchangeSec = 180,
     this.interchangeTable = defaultMtrInterchangeTable,
+    this.deepExitPenaltySec = defaultMtrDeepExitPenaltySec,
+    this.sprawlingStationBufferMeters = kSprawlingStationPrefilterBufferMeters,
     this.maxWaitSec = 900,
     this.defaultWaitSec = 600,
     this.maxBacktrackMeters = 1200.0,
     this.maxBacktrackRatio = 1.35,
     this.requireScheduleWhenMissing = false,
     this.enforceDominance = true,
+    this.isolateAelToAirportTrips = true,
     this.dominantTimeRatio = 1.25,
     this.urbanDefault = true,
     this.inVehicleSpeedMpsByMode = defaultInVehicleSpeedMps,
@@ -98,6 +124,8 @@ class RoutingConfig {
   final int sameGroupMinTransferSec;
   final int defaultMtrInterchangeSec;
   final List<InterchangePenalty> interchangeTable;
+  final Map<String, int> deepExitPenaltySec;
+  final double sprawlingStationBufferMeters;
 
   final int maxWaitSec;
   final int defaultWaitSec;
@@ -111,6 +139,9 @@ class RoutingConfig {
   /// Reject/prune overpriced premium routes for short/same-side trips when a cheaper
   /// non-premium alternative exists within [dominantTimeRatio].
   final bool enforceDominance;
+
+  /// Domestic MTR journeys must never board separate-fare Airport Express (AEL).
+  final bool isolateAelToAirportTrips;
   final double dominantTimeRatio;
 
   final bool urbanDefault;
@@ -140,6 +171,7 @@ class EntrancePoint {
     this.labelEn,
     this.labelZh,
     this.slopeFactor,
+    this.hardSlope = false,
   });
 
   final String id;
@@ -148,6 +180,7 @@ class EntrancePoint {
   final String? labelEn;
   final String? labelZh;
   final double? slopeFactor;
+  final bool hardSlope;
 }
 
 /// Origin or destination abstraction supporting multiple entrances with explicit centroid fallback.
@@ -444,6 +477,7 @@ class WalkLeg extends JourneyLeg {
     this.isCentroidFallback = false,
     this.badWeatherApplied = false,
     this.slopeFactor = 1.0,
+    this.hardSlope = false,
   });
 
   final String fromId;
@@ -460,6 +494,7 @@ class WalkLeg extends JourneyLeg {
   final bool isCentroidFallback;
   final bool badWeatherApplied;
   final double slopeFactor;
+  final bool hardSlope;
 }
 
 class TransitLeg extends JourneyLeg {
@@ -524,6 +559,9 @@ class JourneyItinerary {
     this.totalFareCents,
     this.knownFareSubtotalCents = 0,
     this.hasPremiumRoute = false,
+    this.isHigherFareFallback = false,
+    this.isWalkRadiusFallback = false,
+    this.backtrackPenaltySec = 0,
     this.timeLabel = TimeLabel.estimated,
     required this.signature,
   });
@@ -539,6 +577,11 @@ class JourneyItinerary {
   final int knownFareSubtotalCents;
   final FareStatus fareStatus;
   final bool hasPremiumRoute;
+
+  /// Explicit fallback isolation flags — never mix into primary Pareto frontier.
+  final bool isHigherFareFallback;
+  final bool isWalkRadiusFallback;
+  final int backtrackPenaltySec;
   final TimeLabel timeLabel;
   final String signature;
 

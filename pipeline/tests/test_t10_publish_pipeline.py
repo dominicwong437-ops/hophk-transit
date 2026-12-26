@@ -132,7 +132,7 @@ def test_signing_fail_closed_cases():
             verify_manifest(bad_signed, reg)
 
     repo_reg = load_public_keys(DEFAULT_PUBLIC_KEYS_PATH)
-    assert repo_reg["keys"] == {}
+    assert set(repo_reg["keys"].keys()) == {"k1", "k2"}
     with pytest.raises(ManifestVerificationError):
         verify_manifest(signed, repo_reg)
 

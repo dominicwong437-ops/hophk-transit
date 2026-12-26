@@ -1,26 +1,32 @@
-"""Tier-A live data fetcher with rate-limiting, backoff retries, cache/resume, and SHA-256 manifest (T10a).
+"""Tier-A live data fetcher + snapshot adapters for all 7 HopHK ETL loaders (T10a/T10b).
 
 Design rules:
 - Strict licence_tier == "A" gate from pipeline/source_register.yaml before ANY fetch.
 - Enforces https:// scheme (no userinfo) and exact host match vs registered source URL host.
 - Resolves rel_path and cached file paths strictly inside out_dir (rejects ../, abs, symlinks).
+- Safe GTFS unzip with zip-slip, symlink, absolute path, and zip-bomb guards.
 - Per-host rate-limit spacing, exponential backoff on 429/5xx/timeouts (honoring Retry-After).
 - On-disk cache + resume state verified by SHA-256; corrupted cached files are re-fetched.
-- Atomic writes (temp file + os.replace); fail-closed on any source or fanout error.
+- Tracks request_count, cache_hits, retry_count, bytes_fetched, elapsed_sec.
+- Atomic writes (temp file + os.replace); fail-closed on ANY source or fanout error.
 - Never writes raw fetched snapshots into git; always targets an explicit out_dir/cache_dir.
 - Supports injectable transport/clock/sleep for 100% offline mocked tests.
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
+import io
 import json
 import os
+import stat
 import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,6 +38,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_REGISTER_PATH = REPO_ROOT / "pipeline" / "source_register.yaml"
 
 RETRYABLE_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
+MAX_GTFS_FILES = 100
+MAX_GTFS_UNCOMPRESSED_BYTES = 250 * 1024 * 1024
+
+CSDI_MTR_MST_WFS_QUERY = (
+    "service=WFS&version=2.0.0&request=GetFeature"
+    "&typeNames=csdi:PedRouteRelTerminalPoly"
+    "&outputFormat=application/json&srsName=EPSG:4326"
+)
 
 TransportFn = Callable[[str, str, bytes | None, float], tuple[int, bytes, dict[str, str]]]
 
@@ -78,6 +92,78 @@ def validate_source_url(url: str, registered_url: str, source_id: str) -> str:
     if parsed.port not in (None, 443) and parsed.port != reg_parsed.port:
         raise FetchError(f"Source '{source_id}' URL port '{parsed.port}' does not match registered port")
     return url
+
+
+def safe_unzip_gtfs(
+    zip_bytes: bytes,
+    dst_dir: Path,
+    *,
+    max_files: int = MAX_GTFS_FILES,
+    max_total_bytes: int = MAX_GTFS_UNCOMPRESSED_BYTES,
+) -> list[str]:
+    """Safely extract GTFS .txt files with zip-slip, symlink, and zip-bomb guards."""
+    dst_dir = Path(dst_dir)
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    dst_resolved = dst_dir.resolve()
+    extracted: list[str] = []
+    total_bytes = 0
+
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
+    except zipfile.BadZipFile as exc:
+        raise FetchError(f"Invalid GTFS zip archive: {exc}") from exc
+
+    with zf:
+        infos = zf.infolist()
+        if len(infos) > max_files:
+            raise FetchError(f"GTFS zip exceeds max_files ({len(infos)} > {max_files})")
+
+        staged: list[tuple[str, bytes]] = []
+        for info in infos:
+            name = info.filename
+            if not name or "\x00" in name:
+                raise FetchError(f"Unsafe zip member name: {name!r}")
+            # Reject symlinks (Unix S_IFLNK)
+            unix_mode = info.external_attr >> 16
+            if stat.S_ISLNK(unix_mode):
+                raise FetchError(f"Symlink rejected in GTFS zip: {name!r}")
+            if name.endswith("/"):
+                continue
+            if "\\" in name:
+                raise FetchError(f"Backslash rejected in GTFS zip member: {name!r}")
+            rel = Path(name)
+            if rel.is_absolute() or ".." in rel.parts:
+                raise FetchError(f"Zip-slip path rejected in GTFS zip: {name!r}")
+            target = (dst_dir / rel).resolve()
+            if target == dst_resolved or not target.is_relative_to(dst_resolved):
+                raise FetchError(f"GTFS zip member escapes target dir: {name!r}")
+
+            if info.file_size < 0:
+                raise FetchError(f"Negative file size in GTFS zip: {name!r}")
+            total_bytes += info.file_size
+            if total_bytes > max_total_bytes:
+                raise FetchError(f"GTFS zip exceeds uncompressed size cap ({total_bytes} > {max_total_bytes})")
+
+            if rel.suffix.lower() != ".txt":
+                continue
+            data = zf.read(info)
+            if len(data) != info.file_size:
+                total_bytes += len(data) - info.file_size
+                if total_bytes > max_total_bytes:
+                    raise FetchError("GTFS zip exceeds uncompressed size cap")
+            staged.append((rel.as_posix(), data))
+
+        if not staged:
+            raise FetchError("GTFS zip contains no .txt files")
+
+        for rel_name, data in staged:
+            target = (dst_dir / rel_name).resolve()
+            if not target.is_relative_to(dst_resolved):
+                raise FetchError(f"GTFS zip member escapes target dir: {rel_name!r}")
+            _write_bytes_atomic(target, data)
+            extracted.append(rel_name)
+
+    return sorted(extracted)
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -158,6 +244,20 @@ class LiveFetcher:
         self._last_host_call: dict[str, float] = {}
         self.state_path = self.out_dir / "resume_state.json"
         self._state: dict[str, dict[str, Any]] = self._load_state()
+        self._start_time = self.clock()
+        self.request_count = 0
+        self.cache_hits = 0
+        self.retry_count = 0
+        self.bytes_fetched = 0
+
+    def stats(self) -> dict[str, Any]:
+        return {
+            "request_count": self.request_count,
+            "cache_hits": self.cache_hits,
+            "retry_count": self.retry_count,
+            "bytes_fetched": self.bytes_fetched,
+            "elapsed_sec": round(max(0.0, self.clock() - self._start_time), 3),
+        }
 
     def _safe_resolve_path(self, rel_path: str) -> Path:
         if not isinstance(rel_path, str) or not rel_path or "\x00" in rel_path:
@@ -205,6 +305,7 @@ class LiveFetcher:
         if _sha256_file(path) != expected_sha:
             # Corrupted cache entry: invalidate and re-fetch.
             return None
+        self.cache_hits += 1
         return {**rec, "cached": True}
 
     def fetch_one(
@@ -234,6 +335,9 @@ class LiveFetcher:
         last_err: str | None = None
         for attempt in range(self.max_retries + 1):
             self._throttle(url)
+            self.request_count += 1
+            if attempt > 0:
+                self.retry_count += 1
             try:
                 status, data, headers = self.transport(url, http_method, body, self.timeout_sec)
             except Exception as exc:
@@ -246,6 +350,7 @@ class LiveFetcher:
 
             if 200 <= status < 300:
                 _write_bytes_atomic(dst, data)
+                self.bytes_fetched += len(data)
                 sha = _sha256_bytes(data)
                 rec = {
                     "source_id": source_id,
@@ -302,12 +407,308 @@ class LiveFetcher:
         return records
 
     def write_raw_manifest(self, records: list[dict[str, Any]], manifest_path: Path | None = None) -> dict[str, Any]:
-        """Write raw SHA-256 manifest for fetched Tier-A snapshots."""
+        """Write raw SHA-256 manifest + request/time stats for fetched Tier-A snapshots."""
         out = manifest_path or (self.out_dir / "raw_manifest.json")
         payload = {
             "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             "file_count": len(records),
+            "stats": self.stats(),
             "files": records,
         }
         _write_json_atomic(out, payload)
         return payload
+
+
+def _read_json_rel(fetcher: LiveFetcher, rel_path: str) -> Any:
+    path = fetcher._safe_resolve_path(rel_path)
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise FetchError(f"Invalid JSON in fetched snapshot '{rel_path}': {exc}") from exc
+
+
+def fetch_all_tier_a_snapshots(
+    fetcher: LiveFetcher,
+    *,
+    igeocom_url: str | None = None,
+    use_cache: bool = True,
+) -> dict[str, Any]:
+    """Fetch all Tier-A sources and materialize exact snapshot layout for all 7 ETL loaders.
+
+    Layout under fetcher.out_dir / "snapshots":
+      gtfs_en/*.txt, gtfs_tc/*.txt, kmb/{routes,stops,route_stops}.json,
+      ctb/{routes,stops,route_stops}.json, nlb/{routes,stops}.json,
+      gmb/{routes,route_details,route_stops,stops}.json,
+      mtr_x4/{mtr_lines_and_stations.csv,mtr_lines_fares.csv,lrt_routes_and_stops.csv,
+              lrt_fares.csv,mtr_bus_routes.csv,mtr_bus_stops.csv,
+              csdi_mtr_mst.geojson,landsd_igeocom.json}
+    Fails closed on any fetch/parse/zip error without writing raw_manifest.json.
+    """
+    records: list[dict[str, Any]] = []
+    snap_dir = fetcher.out_dir / "snapshots"
+
+    # 1. TD GTFS EN & TC (safe unzip with zip-slip guard)
+    for sid, sub in (("td_gtfs_en", "gtfs_en"), ("td_gtfs_tc", "gtfs_tc")):
+        rec = fetcher.fetch_one(sid, f"raw/{sid}.zip", use_cache=use_cache)
+        records.append(rec)
+        zip_bytes = fetcher._safe_resolve_path(rec["file"]).read_bytes()
+        safe_unzip_gtfs(zip_bytes, snap_dir / sub)
+
+    # 2. KMB/LWB bulk JSON
+    for sid, fname in (
+        ("kmb_route", "routes.json"),
+        ("kmb_stop", "stops.json"),
+        ("kmb_route_stop", "route_stops.json"),
+    ):
+        rec = fetcher.fetch_one(sid, f"snapshots/kmb/{fname}", use_cache=use_cache)
+        records.append(rec)
+
+    # 3. CTB route list -> per-(route, direction) route-stops -> per-stop metadata
+    ctb_route_rec = fetcher.fetch_one("ctb_route", "raw/ctb_routes.json", use_cache=use_cache)
+    records.append(ctb_route_rec)
+    ctb_routes_raw = _read_json_rel(fetcher, ctb_route_rec["file"]).get("data", [])
+    ctb_route_entries: list[dict[str, Any]] = []
+    ctb_route_stops: list[dict[str, Any]] = []
+    ctb_stop_ids: set[str] = set()
+    for r in ctb_routes_raw:
+        rcode = str(r.get("route", "")).strip().upper()
+        if not rcode:
+            continue
+        for direction, bound_code in (("outbound", "O"), ("inbound", "I")):
+            rs_rec = fetcher.fetch_one(
+                "ctb_route_stop",
+                f"raw/ctb_rs/{rcode}_{bound_code}.json",
+                url_override=f"https://rt.data.gov.hk/v2/transport/citybus/route-stop/CTB/{urllib.parse.quote(rcode, safe='')}/{direction}",
+                cache_key=f"ctb_route_stop:{rcode}:{direction}",
+                use_cache=use_cache,
+            )
+            records.append(rs_rec)
+            rs_data = _read_json_rel(fetcher, rs_rec["file"]).get("data", [])
+            if rs_data:
+                ctb_route_entries.append({
+                    **r,
+                    "co": "CTB",
+                    "route": rcode,
+                    "bound": r.get("bound") or bound_code,
+                })
+                for row in rs_data:
+                    ctb_route_stops.append(row)
+                    sid_val = str(row.get("stop", "")).strip()
+                    if sid_val:
+                        ctb_stop_ids.add(sid_val)
+    ctb_stops: list[dict[str, Any]] = []
+    for sid_val in sorted(ctb_stop_ids):
+        s_rec = fetcher.fetch_one(
+            "ctb_stop",
+            f"raw/ctb_stop/{sid_val}.json",
+            url_override=f"https://rt.data.gov.hk/v2/transport/citybus/stop/{urllib.parse.quote(sid_val, safe='')}",
+            cache_key=f"ctb_stop:{sid_val}",
+            use_cache=use_cache,
+        )
+        records.append(s_rec)
+        s_payload = _read_json_rel(fetcher, s_rec["file"]).get("data")
+        if isinstance(s_payload, dict) and s_payload:
+            ctb_stops.append(s_payload)
+    _write_json_atomic(snap_dir / "ctb" / "routes.json", {"type": "RouteList", "version": "2.0", "data": ctb_route_entries})
+    _write_json_atomic(snap_dir / "ctb" / "route_stops.json", {"type": "RouteStop", "version": "2.0", "data": ctb_route_stops})
+    _write_json_atomic(snap_dir / "ctb" / "stops.json", {"type": "StopList", "version": "2.0", "data": ctb_stops})
+
+    # 4. NLB route list -> per-route stops
+    nlb_route_rec = fetcher.fetch_one("nlb_route", "snapshots/nlb/routes.json", use_cache=use_cache)
+    records.append(nlb_route_rec)
+    nlb_routes = _read_json_rel(fetcher, nlb_route_rec["file"]).get("routes", [])
+    nlb_route_stops: dict[str, list[dict[str, Any]]] = {}
+    for r in nlb_routes:
+        rid = str(r.get("routeId", "")).strip()
+        if not rid:
+            continue
+        ns_rec = fetcher.fetch_one(
+            "nlb_stop",
+            f"raw/nlb_stop/{rid}.json",
+            url_override=f"https://rt.data.gov.hk/v2/transport/nlb/stop.php?action=list&routeId={urllib.parse.quote(rid, safe='')}",
+            cache_key=f"nlb_stop:{rid}",
+            use_cache=use_cache,
+        )
+        records.append(ns_rec)
+        nlb_route_stops[rid] = _read_json_rel(fetcher, ns_rec["file"]).get("stops", [])
+    _write_json_atomic(snap_dir / "nlb" / "stops.json", {"routeStops": nlb_route_stops})
+
+    # 5. GMB route list -> per-(region, route_code) detail -> per-(route_id, route_seq) route-stops -> per-stop
+    gmb_route_rec = fetcher.fetch_one("gmb_route", "raw/gmb_routes.json", use_cache=use_cache)
+    records.append(gmb_route_rec)
+    gmb_raw_data = _read_json_rel(fetcher, gmb_route_rec["file"]).get("data", {})
+    gmb_route_pairs: list[tuple[str, str]] = []
+    if isinstance(gmb_raw_data, dict) and isinstance(gmb_raw_data.get("routes"), dict):
+        for reg, codes in sorted(gmb_raw_data["routes"].items()):
+            for code in codes:
+                gmb_route_pairs.append((str(reg).upper(), str(code).upper()))
+    elif isinstance(gmb_raw_data, list):
+        for item in gmb_raw_data:
+            gmb_route_pairs.append((str(item.get("region", "")).upper(), str(item.get("route_code", "")).upper()))
+    gmb_routes_norm = [{"region": reg, "route_code": code} for reg, code in gmb_route_pairs if reg and code]
+    gmb_details: list[dict[str, Any]] = []
+    gmb_route_stops: list[dict[str, Any]] = []
+    gmb_stop_ids: set[str] = set()
+    for r_item in gmb_routes_norm:
+        reg, code = r_item["region"], r_item["route_code"]
+        d_rec = fetcher.fetch_one(
+            "gmb_route_detail",
+            f"raw/gmb_detail/{reg}_{code}.json",
+            url_override=f"https://data.etagmb.gov.hk/route/{urllib.parse.quote(reg, safe='')}/{urllib.parse.quote(code, safe='')}",
+            cache_key=f"gmb_route_detail:{reg}:{code}",
+            use_cache=use_cache,
+        )
+        records.append(d_rec)
+        d_data = _read_json_rel(fetcher, d_rec["file"]).get("data", [])
+        for d in d_data if isinstance(d_data, list) else []:
+            rid = d.get("route_id")
+            dirs = d.get("directions")
+            if isinstance(dirs, list):
+                for dr in dirs:
+                    rseq = dr.get("route_seq")
+                    gmb_details.append({
+                        "route_id": rid,
+                        "region": reg,
+                        "route_code": code,
+                        "route_seq": rseq,
+                        "orig_tc": dr.get("orig_tc", ""),
+                        "orig_en": dr.get("orig_en", ""),
+                        "dest_tc": dr.get("dest_tc", ""),
+                        "dest_en": dr.get("dest_en", ""),
+                    })
+                    rs_rec = fetcher.fetch_one(
+                        "gmb_route_stop",
+                        f"raw/gmb_rs/{rid}_{rseq}.json",
+                        url_override=f"https://data.etagmb.gov.hk/route-stop/{rid}/{rseq}",
+                        cache_key=f"gmb_route_stop:{rid}:{rseq}",
+                        use_cache=use_cache,
+                    )
+                    records.append(rs_rec)
+                    rs_list = _read_json_rel(fetcher, rs_rec["file"]).get("data", {}).get("route_stops", [])
+                    for rs in rs_list:
+                        gmb_route_stops.append({
+                            "route_id": rid,
+                            "region": reg,
+                            "route_code": code,
+                            "route_seq": rseq,
+                            "stop_seq": rs.get("stop_seq"),
+                            "stop_id": rs.get("stop_id"),
+                        })
+                        if rs.get("stop_id") is not None:
+                            gmb_stop_ids.add(str(rs["stop_id"]))
+            else:
+                rseq = d.get("route_seq")
+                gmb_details.append(d)
+                rs_rec = fetcher.fetch_one(
+                    "gmb_route_stop",
+                    f"raw/gmb_rs/{rid}_{rseq}.json",
+                    url_override=f"https://data.etagmb.gov.hk/route-stop/{rid}/{rseq}",
+                    cache_key=f"gmb_route_stop:{rid}:{rseq}",
+                    use_cache=use_cache,
+                )
+                records.append(rs_rec)
+                rs_payload = _read_json_rel(fetcher, rs_rec["file"]).get("data", {})
+                rs_list = rs_payload.get("route_stops", []) if isinstance(rs_payload, dict) else rs_payload
+                for rs in rs_list:
+                    gmb_route_stops.append({
+                        "route_id": rid,
+                        "region": reg,
+                        "route_code": code,
+                        "route_seq": rseq,
+                        "stop_seq": rs.get("stop_seq"),
+                        "stop_id": rs.get("stop_id"),
+                    })
+                    if rs.get("stop_id") is not None:
+                        gmb_stop_ids.add(str(rs["stop_id"]))
+    gmb_stops: list[dict[str, Any]] = []
+    for sid_val in sorted(gmb_stop_ids):
+        gs_rec = fetcher.fetch_one(
+            "gmb_stop",
+            f"raw/gmb_stop/{sid_val}.json",
+            url_override=f"https://data.etagmb.gov.hk/stop/{urllib.parse.quote(sid_val, safe='')}",
+            cache_key=f"gmb_stop:{sid_val}",
+            use_cache=use_cache,
+        )
+        records.append(gs_rec)
+        gs_data = _read_json_rel(fetcher, gs_rec["file"]).get("data", {})
+        coords = (gs_data.get("coordinates") or {}).get("wgs84") or {}
+        lat = gs_data.get("lat", coords.get("latitude"))
+        lon = gs_data.get("lon", gs_data.get("long", coords.get("longitude")))
+        gmb_stops.append({
+            "stop_id": int(sid_val) if sid_val.isdigit() else sid_val,
+            "name_tc": gs_data.get("name_tc", ""),
+            "name_en": gs_data.get("name_en", ""),
+            "lat": lat,
+            "lon": lon,
+        })
+    _write_json_atomic(snap_dir / "gmb" / "routes.json", {"type": "GMBRouteList", "data": gmb_routes_norm})
+    _write_json_atomic(snap_dir / "gmb" / "route_details.json", {"type": "GMBRouteDetail", "data": gmb_details})
+    _write_json_atomic(snap_dir / "gmb" / "route_stops.json", {"type": "GMBRouteStop", "data": gmb_route_stops})
+    _write_json_atomic(snap_dir / "gmb" / "stops.json", {"type": "GMBStop", "data": gmb_stops})
+
+    # 6. MTRx4 CSVs + CSDI WFS GeoJSON + LandsD iGeoCom JSON
+    for sid, fname in (
+        ("mtr_lines_and_stations", "mtr_lines_and_stations.csv"),
+        ("mtr_lines_fares", "mtr_lines_fares.csv"),
+        ("lrt_routes_and_stops", "lrt_routes_and_stops.csv"),
+        ("lrt_fares", "lrt_fares.csv"),
+        ("mtr_bus_routes", "mtr_bus_routes.csv"),
+        ("mtr_bus_stops", "mtr_bus_stops.csv"),
+    ):
+        records.append(fetcher.fetch_one(sid, f"snapshots/mtr_x4/{fname}", use_cache=use_cache))
+
+    csdi_meta = require_tier_a_source("csdi_mtr_mst", fetcher.register_path)
+    csdi_url = f"{csdi_meta['url']}?{CSDI_MTR_MST_WFS_QUERY}"
+    csdi_rec = fetcher.fetch_one("csdi_mtr_mst", "snapshots/mtr_x4/csdi_mtr_mst.geojson", url_override=csdi_url, use_cache=use_cache)
+    _read_json_rel(fetcher, csdi_rec["file"])
+    records.append(csdi_rec)
+
+    ig_rec = fetcher.fetch_one(
+        "landsd_igeocom",
+        "snapshots/mtr_x4/landsd_igeocom.json",
+        url_override=igeocom_url,
+        use_cache=use_cache,
+    )
+    ig_path = fetcher._safe_resolve_path(ig_rec["file"])
+    try:
+        ig_json = json.loads(ig_path.read_text(encoding="utf-8"))
+        if not isinstance(ig_json, dict) or ig_json.get("type") != "FeatureCollection":
+            raise FetchError("landsd_igeocom response is not a GeoJSON FeatureCollection (pass --igeocom-url pointing to the GeoJSON resource)")
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise FetchError(
+            "landsd_igeocom response is not valid JSON GeoJSON (register URL may be a portal page; pass --igeocom-url)"
+        ) from exc
+    records.append(ig_rec)
+
+    return fetcher.write_raw_manifest(records)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Fetch all Tier-A live sources into ETL snapshot layout.")
+    parser.add_argument("--out", required=True, type=Path, help="Output directory outside git repo.")
+    parser.add_argument("--min-interval", type=float, default=0.25, help="Per-host min spacing in seconds.")
+    parser.add_argument("--max-retries", type=int, default=3, help="Max retries per request.")
+    parser.add_argument("--igeocom-url", default=None, help="Optional direct LandsD iGeoCom GeoJSON URL (same host).")
+    parser.add_argument("--no-cache", action="store_true", help="Disable resume cache.")
+    args = parser.parse_args(argv)
+
+    fetcher = LiveFetcher(
+        args.out,
+        min_interval_sec=args.min_interval,
+        max_retries=args.max_retries,
+    )
+    manifest = fetch_all_tier_a_snapshots(
+        fetcher,
+        igeocom_url=args.igeocom_url,
+        use_cache=not args.no_cache,
+    )
+    print(json.dumps({
+        "file_count": manifest["file_count"],
+        "stats": manifest["stats"],
+        "snapshots_dir": str(args.out / "snapshots"),
+    }, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

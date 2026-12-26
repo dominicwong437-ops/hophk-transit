@@ -1,5 +1,18 @@
 {
   "version": 1,
-  "note": "Placeholder public key registry for T10a. Real active key (private half in GitHub Secret only) and offline backup public key are pinned by Doll before T10b first live deploy. NEVER commit private keys.",
-  "keys": {}
+  "note": "Pinned Ed25519 public keys approved by Doll (T10b). k1 active private key resides in GitHub Secret ED25519_PRIVATE_KEY only; k2 backup private key is held offline by Doll. NEVER commit private keys.",
+  "keys": {
+    "k1": {
+      "algorithm": "ed25519",
+      "public_key_b64": "+llfsCFBBo44zYbVLTDkMD5GuKRP4+YZ6coJ77HuOSg=",
+      "role": "active",
+      "status": "active"
+    },
+    "k2": {
+      "algorithm": "ed25519",
+      "public_key_b64": "CIa//jlxNaXo3F89YoKMuFRboGh4lyF4FPj4cj6GkYs=",
+      "role": "backup",
+      "status": "active"
+    }
+  }
 }

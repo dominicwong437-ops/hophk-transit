@@ -78,6 +78,34 @@ DEFAULT_OPERATOR_FLOORS: dict[str, int] = {
     "MTR_BUS": 1,
 }
 
+# Provisional live production floors (>>1) until first inspected live baseline.
+LIVE_OPERATOR_ROUTE_FLOORS: dict[str, int] = {
+    "KMB": 200,
+    "LWB": 20,
+    "CTB": 100,
+    "NLB": 10,
+    "GMB": 200,
+    "TRAM": 5,
+    "FERRY": 20,
+    "MTR": 8,
+    "AEL": 2,
+    "LRT": 8,
+    "MTR_BUS": 10,
+}
+
+LIVE_OPERATOR_STOP_FLOORS: dict[str, int] = {
+    "KMB/LWB": 1000,
+    "CTB": 500,
+    "NLB": 50,
+    "GMB": 500,
+    "TRAM": 50,
+    "FERRY": 20,
+    "MTR": 50,
+    "AEL": 4,
+    "LRT": 50,
+    "MTR_BUS": 50,
+}
+
 # Explicit expected-exclusion allowlist for out-of-scope TD GTFS agencies.
 # Anything outside this set is classified as an unexpected quarantine defect.
 EXPECTED_EXCLUDED_AGENCIES: frozenset[str] = frozenset({"DB", "XB", "PI", "PTRAM"})
@@ -645,6 +673,7 @@ def evaluate_gates(
     raw_size_bytes: int = 0,
     gz_size_bytes: int = 0,
     operator_floors: dict[str, int] | None = None,
+    operator_stop_floors: dict[str, int] | None = None,
     allow_quarantine: bool = False,
     raw_max_bytes: int = RAW_MAX_BYTES,
     gz_max_bytes: int = GZ_MAX_BYTES,
@@ -691,7 +720,7 @@ def evaluate_gates(
         {"provenance_violations": prov_violations, "table_violations": used_source_violations},
     )
 
-    # 5. operator_fixture_floors
+    # 5. operator_fixture_floors (route floors + optional live stop floors)
     op_counts = dict(
         conn.execute("SELECT operator, COUNT(*) FROM route GROUP BY operator").fetchall()
     )
@@ -700,7 +729,21 @@ def evaluate_gates(
         for op, min_cnt in sorted(floors.items())
         if op_counts.get(op, 0) < min_cnt
     }
-    record("operator_fixture_floors", len(floor_failures) == 0, {"failures": floor_failures})
+    stop_floor_failures: dict[str, dict[str, int]] = {}
+    if operator_stop_floors:
+        stop_op_counts = dict(
+            conn.execute("SELECT operator, COUNT(*) FROM stop GROUP BY operator").fetchall()
+        )
+        stop_floor_failures = {
+            op: {"count": stop_op_counts.get(op, 0), "min_required": min_cnt}
+            for op, min_cnt in sorted(operator_stop_floors.items())
+            if stop_op_counts.get(op, 0) < min_cnt
+        }
+    record(
+        "operator_fixture_floors",
+        len(floor_failures) == 0 and len(stop_floor_failures) == 0,
+        {"failures": floor_failures, "stop_failures": stop_floor_failures},
+    )
 
     # 6. hk_bbox
     bad_stops = [
@@ -967,11 +1010,22 @@ def build_database(
     curated_overrides: dict[str, Any] | None = None,
     gz_out_path: Path | None = None,
     allow_quarantine: bool = False,
+    prod: bool = False,
+    quarantine_report_path: Path | None = None,
     operator_floors: dict[str, int] | None = None,
+    operator_stop_floors: dict[str, int] | None = None,
     raw_max_bytes: int = RAW_MAX_BYTES,
     gz_max_bytes: int = GZ_MAX_BYTES,
 ) -> dict[str, Any]:
-    """Build SQLite DB atomically, run gates, write gzip + unsigned dry-run manifest."""
+    """Build SQLite DB atomically, run gates, write gzip + manifest (dry-run by default; prod via prod=True)."""
+    if prod and allow_quarantine:
+        raise ValueError("Cannot combine prod=True (--prod) with allow_quarantine=True (--allow-quarantine)")
+    eff_route_floors = (
+        LIVE_OPERATOR_ROUTE_FLOORS if (prod and operator_floors is None) else operator_floors
+    )
+    eff_stop_floors = (
+        LIVE_OPERATOR_STOP_FLOORS if (prod and operator_stop_floors is None) else operator_stop_floors
+    )
     out_path = Path(out_path)
     manifest_path = Path(manifest_path)
     gz_path = Path(gz_out_path) if gz_out_path is not None else out_path.with_name(out_path.name + ".gz")
@@ -1096,7 +1150,8 @@ def build_database(
                 register_path=register_path,
                 raw_size_bytes=raw_size_bytes,
                 gz_size_bytes=gz_size_bytes,
-                operator_floors=operator_floors,
+                operator_floors=eff_route_floors,
+                operator_stop_floors=eff_stop_floors,
                 allow_quarantine=allow_quarantine,
                 raw_max_bytes=raw_max_bytes,
                 gz_max_bytes=gz_max_bytes,
@@ -1118,12 +1173,36 @@ def build_database(
         fts5_probe = run_fts5_trigram_probe()
         q_split = classify_quarantine(quarantine)
         failed_gates = [g["name"] for g in gates if not g["passed"]]
+        is_prod_clean = bool(
+            prod
+            and not failed_gates
+            and not allow_quarantine
+            and q_split["unexpected_count"] == 0
+        )
+
+        if quarantine_report_path is not None:
+            qr_path = Path(quarantine_report_path)
+            qr_path.parent.mkdir(parents=True, exist_ok=True)
+            qr_payload = {
+                "data_version": dv,
+                "prod": bool(prod),
+                "failed_gates": failed_gates,
+                "quarantine_count": len(quarantine),
+                "expected_excluded_count": q_split["expected_excluded_count"],
+                "expected_excluded_by_module": q_split["expected_excluded_by_module"],
+                "expected_excluded_by_reason": q_split["expected_excluded_by_reason"],
+                "unexpected_quarantine_count": q_split["unexpected_count"],
+                "unexpected_by_module": q_split["unexpected_by_module"],
+                "unexpected_by_reason": q_split["unexpected_by_reason"],
+                "unexpected_sample": q_split["unexpected"][:50],
+            }
+            qr_path.write_text(json.dumps(qr_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
         manifest: dict[str, Any] = {
             "schema_version": EXPECTED_SCHEMA_VERSION,
             "min_app_version": min_app_version,
             "data_version": dv,
-            "dry_run": True,
+            "dry_run": not is_prod_clean,
             "signature": None,
             "raw_sha256": raw_sha256,
             "raw_size_bytes": raw_size_bytes,
@@ -1170,20 +1249,42 @@ def build_database(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build offline HopHK SQLite DB with gates and dry-run manifest.")
+    parser = argparse.ArgumentParser(description="Build offline HopHK SQLite DB with gates and manifest.")
     parser.add_argument("--out", required=True, type=Path, help="Output SQLite DB path.")
     parser.add_argument("--manifest", required=True, type=Path, help="Output manifest JSON path.")
     parser.add_argument("--gz-out", type=Path, default=None, help="Optional output gzip path (default: <out>.gz).")
     parser.add_argument("--data-version", default=None, help="Explicit data_version string.")
     parser.add_argument("--min-app-version", default=DEFAULT_MIN_APP_VERSION, help="Minimum app version.")
-    parser.add_argument("--fixtures-dir", type=Path, default=DEFAULT_FIXTURES_DIR, help="Fixtures root directory.")
+    parser.add_argument(
+        "--fixtures-dir",
+        "--snapshot-dir",
+        dest="fixtures_dir",
+        type=Path,
+        default=DEFAULT_FIXTURES_DIR,
+        help="Input fixtures or live snapshots root directory.",
+    )
     parser.add_argument("--curated-overrides", type=Path, default=None, help="Optional curated override JSON file.")
+    parser.add_argument(
+        "--quarantine-report",
+        type=Path,
+        default=None,
+        help="Optional path to always emit split quarantine/reason inspection JSON (even on failure).",
+    )
+    parser.add_argument(
+        "--prod",
+        action="store_true",
+        help="Production build: live operator floors, dry_run=false only when all strict gates pass. Incompatible with --allow-quarantine.",
+    )
     parser.add_argument(
         "--allow-quarantine",
         action="store_true",
         help="Dry-run only: override unexpected quarantine items (expected excluded_agency rows always pass strict).",
     )
     args = parser.parse_args(argv)
+
+    if args.prod and args.allow_quarantine:
+        print(json.dumps({"error": "Cannot combine --prod with --allow-quarantine"}))
+        return 2
 
     overrides = None
     if args.curated_overrides is not None:
@@ -1198,6 +1299,8 @@ def main(argv: list[str] | None = None) -> int:
         curated_overrides=overrides,
         gz_out_path=args.gz_out,
         allow_quarantine=args.allow_quarantine,
+        prod=args.prod,
+        quarantine_report_path=args.quarantine_report,
     )
     summary = {
         "schema_version": manifest["schema_version"],

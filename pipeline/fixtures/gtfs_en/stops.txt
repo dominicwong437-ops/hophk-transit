@@ -1,0 +1,15 @@
+stop_id,stop_name,stop_lat,stop_lon
+S1,Star Ferry,22.2938,114.1687
+S2,Tsim Sha Tsui,22.2974,114.1722
+S3,Tsuen Wan West,22.3688,114.1100
+S4,Airport,22.3159,113.9367
+S5,North Point Ferry,22.2933,114.2004
+S6,Kennedy Town,22.2816,114.1282
+S7,Central,22.2820,114.1588
+S8,The Peak,22.2712,114.1499
+S9,Mui Wo,22.2646,114.0017
+S10,Tai O,22.2537,113.8622
+S11,Shau Kei Wan,22.2791,114.2292
+S12,Tuen Mun Ferry,22.3718,113.9660
+S13,Siu Lun,22.3845,113.9781
+S14,Kwun Tong,22.3122,114.2266

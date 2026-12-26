@@ -1,0 +1,15 @@
+agency_id,agency_name,agency_url,agency_timezone
+KMB,Kowloon Motor Bus,https://www.kmb.hk,Asia/Hong_Kong
+LWB,Long Win Bus,https://www.lwb.hk,Asia/Hong_Kong
+CTB,Citybus,https://www.citybus.com.hk,Asia/Hong_Kong
+GMB,Green Minibus,https://www.td.gov.hk,Asia/Hong_Kong
+NLB,New Lantao Bus,https://www.nlb.com.hk,Asia/Hong_Kong
+TRAM,Hong Kong Tramways,https://www.hktramways.com,Asia/Hong_Kong
+FERRY,Ferry Services,https://www.td.gov.hk,Asia/Hong_Kong
+LRTFeeder,MTR Bus,https://www.mtr.com.hk,Asia/Hong_Kong
+KMB+CTB,KMB and Citybus Joint,https://www.kmb.hk,Asia/Hong_Kong
+LWB+CTB,LWB and Citybus Joint,https://www.lwb.hk,Asia/Hong_Kong
+DB,Discovery Bay Transit,https://www.td.gov.hk,Asia/Hong_Kong
+XB,Cross Boundary Coach,https://www.td.gov.hk,Asia/Hong_Kong
+PI,Park Island Transport,https://www.td.gov.hk,Asia/Hong_Kong
+PTRAM,Peak Tram,https://www.td.gov.hk,Asia/Hong_Kong

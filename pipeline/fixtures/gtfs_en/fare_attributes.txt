@@ -1,0 +1,4 @@
+fare_id,price,currency_type,payment_method,transfers
+F1,6.50,HKD,0,0
+F2,18.90,HKD,0,0
+F3,12.10,HKD,0,0

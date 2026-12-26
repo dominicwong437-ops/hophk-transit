@@ -1,0 +1,16 @@
+route_id,agency_id,route_short_name,route_long_name,route_type
+1001,KMB,1A,Star Ferry - Sau Mau Ping,3
+1002,LWB,A31,Tsuen Wan West - Airport,3
+1003,CTB,10,North Point Ferry - Kennedy Town,3
+1004,GMB,1,Central - The Peak,3
+1005,NLB,1,Mui Wo - Tai O,3
+1006,TRAM,E,Kennedy Town - Shau Kei Wan,0
+1007,FERRY,SF,Central - Tsim Sha Tsui,4
+1008,LRTFeeder,506,Tuen Mun Ferry - Siu Lun,3
+1009,KMB+CTB,101,Kennedy Town - Kwun Tong,3
+1010,LWB+CTB,A11,North Point - Airport,3
+2001,DB,DB01R,Discovery Bay - Tung Chung,3
+2002,XB,B1,Tin Shui Wai - Lok Ma Chau,3
+2003,PI,NR331,Ma Wan - Tsuen Wan,3
+2004,PTRAM,PT,Garden Road - The Peak,7
+2005,UNK,X99,Unknown Agency Route,3

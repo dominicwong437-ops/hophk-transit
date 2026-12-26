@@ -577,3 +577,34 @@ def test_fetch_live_gmb_invalid_ids_quarantined_and_igeocom_host_guard(tmp_path:
             f_bad.fetch_one("landsd_igeocom", "snapshots/mtr_x4/landsd_igeocom.json", url_override=bad_ig)
         assert ig_calls == []
 
+
+def test_t0_spike_baseline_guard():
+    from pipeline.rollback import is_t0_spike_baseline
+
+    raw_yaml = WORKFLOW_PATH.read_text(encoding="utf-8")
+    assert "is_t0_spike_baseline" in raw_yaml
+
+    t0_placeholder = {
+        "schema_version": 1,
+        "build_id": "t0-spike",
+        "db_url": "https://github.com/dominicwong437-ops/hophk-transit/releases/download/t0-spike/seed_dummy.sqlite.gz",
+        "db_sha256": "0" * 64,
+        "pmtiles_url": "https://example.com/dummy.pmtiles",
+    }
+    # 1. t0-placeholder + history.json 404 (None) -> baseline ok
+    assert is_t0_spike_baseline(None, t0_placeholder) is True
+
+    # 2. t0-placeholder + history.json 200 (list, even empty) -> NOT baseline (fail closed)
+    assert is_t0_spike_baseline([], t0_placeholder) is False
+    assert is_t0_spike_baseline([{"data_version": "v1"}], t0_placeholder) is False
+
+    # 3. non-t0 missing manifest_url -> NOT baseline (fail closed)
+    assert is_t0_spike_baseline(None, {"schema_version": 1, "build_id": "prod-1"}) is False
+    assert is_t0_spike_baseline(None, {"schema_version": 2, "build_id": "t0-spike"}) is False
+    assert is_t0_spike_baseline(None, {"schema_version": True, "build_id": "t0-spike"}) is False
+
+    # 4. t0 with manifest_url or manifest_sha256 present -> normal verify path
+    assert is_t0_spike_baseline(None, {**t0_placeholder, "manifest_url": "https://github.com/dominicwong437-ops/hophk-transit/releases/download/t0-spike/manifest.json"}) is False
+    assert is_t0_spike_baseline(None, {**t0_placeholder, "manifest_sha256": "a" * 64}) is False
+
+

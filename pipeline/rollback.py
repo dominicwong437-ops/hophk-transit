@@ -67,6 +67,22 @@ def _require_https_url(url: Any, label: str) -> str:
     return url
 
 
+def is_t0_spike_baseline(prev_hist: Any, prev_latest: Any) -> bool:
+    """Return True ONLY when history.json is 404 (None) and latest.json is the exact T0 spike placeholder."""
+    if prev_hist is not None:
+        return False
+    if not isinstance(prev_latest, dict):
+        return False
+    sv = prev_latest.get("schema_version")
+    return (
+        prev_latest.get("build_id") == "t0-spike"
+        and not isinstance(sv, bool)
+        and sv == 1
+        and "manifest_url" not in prev_latest
+        and "manifest_sha256" not in prev_latest
+    )
+
+
 def validate_prev_manifest_url(url: Any, github_repository: str) -> str:
     """Restrict previous manifest URL to HTTPS github.com/<repo>/releases/... or <owner>.github.io/<repo>/..."""
     if not isinstance(github_repository, str) or "/" not in github_repository:

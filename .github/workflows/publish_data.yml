@@ -153,7 +153,7 @@ jobs:
           python3 - <<'PY'
           import json, os, urllib.error, urllib.request
           from pathlib import Path
-          from pipeline.rollback import validate_prev_manifest_url, verify_prev_manifest
+          from pipeline.rollback import is_t0_spike_baseline, validate_prev_manifest_url, verify_prev_manifest
           from pipeline.signing import DEFAULT_PUBLIC_KEYS_PATH, load_public_keys
           repo = os.environ["GITHUB_REPOSITORY"]
           owner, name = repo.split("/", 1)
@@ -189,20 +189,23 @@ jobs:
                   json.dumps(prev_latest, ensure_ascii=False, indent=2) + "\n",
                   encoding="utf-8",
               )
-              mf_url = validate_prev_manifest_url(prev_latest.get("manifest_url"), repo)
-              mf_sha = prev_latest.get("manifest_sha256")
-              if not isinstance(mf_sha, str) or not mf_sha:
-                  raise SystemExit("ERROR: Existing latest.json missing non-empty manifest_sha256")
-              with urllib.request.urlopen(mf_url, timeout=20) as resp:
-                  mf_bytes = resp.read()
-              registry = load_public_keys(DEFAULT_PUBLIC_KEYS_PATH)
-              verify_prev_manifest(
-                  prev_latest,
-                  mf_bytes,
-                  github_repository=repo,
-                  public_keys_registry=registry,
-              )
-              (state_dir / "prev_manifest.json").write_bytes(mf_bytes)
+              if is_t0_spike_baseline(prev_hist, prev_latest):
+                  print("INFO: Detected T0 spike placeholder latest.json with history.json 404; proceeding as first live baseline (no prev_manifest.json).")
+              else:
+                  mf_url = validate_prev_manifest_url(prev_latest.get("manifest_url"), repo)
+                  mf_sha = prev_latest.get("manifest_sha256")
+                  if not isinstance(mf_sha, str) or not mf_sha:
+                      raise SystemExit("ERROR: Existing latest.json missing non-empty manifest_sha256")
+                  with urllib.request.urlopen(mf_url, timeout=20) as resp:
+                      mf_bytes = resp.read()
+                  registry = load_public_keys(DEFAULT_PUBLIC_KEYS_PATH)
+                  verify_prev_manifest(
+                      prev_latest,
+                      mf_bytes,
+                      github_repository=repo,
+                      public_keys_registry=registry,
+                  )
+                  (state_dir / "prev_manifest.json").write_bytes(mf_bytes)
           PY
 
       - name: Fetch live Tier-A sources into snapshot layout

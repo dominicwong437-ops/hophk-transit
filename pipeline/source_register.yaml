@@ -491,4 +491,16 @@
   licence_url: https://www.fandom.com/licensing
   checked_at: "2026-12-26T15:44:24Z"
   http_status: 200
-  notes: "Doll-approved Option 2 BBI policy exception (seq 41/45) — SECONDARY community_wiki gap-filler ONLY for isolated bbi_rule rows not covered by operator_web (KMB/CTB ALWAYS override). MediaWiki API siteinfo verified CC-BY-SA (香港巴士大典, https://www.fandom.com/licensing). Attribution + share-alike required; 90-day fail-closed recheck_after expiry. PagesCarry explicit '尚未完成更新' banner — unparseable/template-only rows quarantined fail-closed, never guessed."
+  notes: "Doll-approved Option 2 BBI policy exception (seq 41/45) — SECONDARY community_wiki gap-filler ONLY for isolated bbi_rule rows not covered by operator_web (KMB/CTB ALWAYS override). MediaWiki API siteinfo verified CC-BY-SA (香港巴士大典, https://www.fandom.com/licensing). Attribution + share-alike required; 90-day fail-closed recheck_after expiry. Pages carry explicit '尚未完成更新' banner — unparseable/template-only rows quarantined fail-closed, never guessed."
+
+- source_id: hkrail_fandom_bbi
+  operator: COMMUNITY_WIKI
+  data_type: bbi
+  url: https://hkrail.fandom.com/api.php
+  method: GET
+  licence_tier: B_bbi_exception
+  licence_url: https://www.fandom.com/licensing
+  checked_at: "2026-12-26T15:59:00Z"
+  http_status: 200
+  notes: "Doll-approved Option 2 BBI policy exception (seq 41/45/46 all-operator amendment) — SECONDARY community_wiki gap-filler ONLY for isolated bbi_rule rail/cross-operator rows (MTR<->GMB $0.5 2023-11-05..2028-06, MTR<->LRT/MTR_BUS, AEL<->MTR notes). MediaWiki API siteinfo verified CC-BY-SA (香港鐵路大典, https://www.fandom.com/licensing). Verified revids: 港鐵轉乘優惠=194130 (2026-09-07T12:48:42Z), 輕鐵轉車票=142913 (2022-06-06T14:41:44Z). Attribution + share-alike required; 90-day fail-closed recheck_after expiry. Unknown discount_order quarantined fail-closed."
+

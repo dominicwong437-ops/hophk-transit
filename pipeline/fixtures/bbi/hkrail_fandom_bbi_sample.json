@@ -1,0 +1,14 @@
+{
+  "license": "CC-BY-SA",
+  "license_url": "https://www.fandom.com/licensing",
+  "pages": [
+    {
+      "title": "港鐵轉乘優惠",
+      "revid": "194130",
+      "url": "https://hkrail.fandom.com/wiki/港鐵轉乘優惠?oldid=194130",
+      "effective_from": "2023-11-05",
+      "effective_to": "2028-06-30",
+      "wikitext": "{|class=\"wikitable\" style=\"width:100%;\"\n! 主要對象\n! 第一程路線（方向）\n! 轉乘地點\n! 第二程路線（方向）\n! 優惠車資\n! 時限\n! 備註\n|-\n| 港鐵小巴\n| {{MTR|TML}}\n| [[屯門站]]\n| {{GMB|44}}\n| 減 $0.5\n| 90分鐘\n| 港鐵提供；適用於樂悠咭\n|-\n| 港鐵巴士\n| {{MTR|TML}}\n| [[屯門站]]\n| {{MTR_BUS|506}}\n| 免費\n| 60分鐘\n| 港鐵提供\n|-\n| 港鐵輕鐵\n| {{MTR|TML}}\n| [[兆康站]]\n| {{LRT|505}}\n| 免費\n| 30分鐘\n| 港鐵提供\n|-\n| 折扣次序未明\n| {{MTR|TWL}}\n| [[荃灣站]]\n| {{KMB|40}}\n| 減 $1.0\n| 90分鐘\n| 未註明營辦商提供次序，必須隔離\n|}"
+    }
+  ]
+}

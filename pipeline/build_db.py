@@ -1237,6 +1237,8 @@ def build_database(
             "row_count": 0,
             "parsed_count": 0,
             "quarantine_count": 0,
+            "by_operator": {},
+            "audited_none_operators": [],
             "by_source": {},
         }
         bbi_dir = fixtures_dir / "bbi"
@@ -1256,6 +1258,8 @@ def build_database(
                     "row_count": 0,
                     "parsed_count": 0,
                     "quarantine_count": 0,
+                    "by_operator": {},
+                    "audited_none_operators": [],
                     "by_source": {},
                 }
             conn.execute(

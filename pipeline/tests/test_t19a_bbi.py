@@ -53,7 +53,14 @@ def test_ddl_v3_bbi_rule_and_register_isolation():
     conn.close()
 
     exc = load_bbi_exception_sources(REGISTER_PATH)
-    assert {"kmb_bbi_f1", "kmb_bbi_b1", "ctb_bbi_en", "ctb_bbi_tc", "hkbus_fandom_bbi"}.issubset(exc.keys())
+    assert {
+        "kmb_bbi_f1",
+        "kmb_bbi_b1",
+        "ctb_bbi_en",
+        "ctb_bbi_tc",
+        "hkbus_fandom_bbi",
+        "hkrail_fandom_bbi",
+    }.issubset(exc.keys())
     assert all(e["licence_tier"] == BBI_EXCEPTION_TIER for e in exc.values())
 
 
@@ -283,9 +290,102 @@ def test_load_bbi_to_sqlite_records_provenance():
         fetched_at="2026-12-26T15:00:00Z",
     )
     assert summary["degraded"] is False
-    assert summary["row_count"] >= 10
+    assert summary["row_count"] >= 14
+    assert summary["quarantine_by_reason"].get("unknown_discount_order", 0) >= 1
+    assert summary["audited_none_operators"] == ["FERRY"]
+    by_op = summary["by_operator"]
+    for op in ("KMB", "LWB", "CTB", "NLB", "MTR", "GMB", "MTR_BUS", "LRT", "TRAM"):
+        assert by_op.get(op, 0) >= 1, f"Missing operator count for {op}: {by_op}"
+    assert "FERRY" not in by_op
+
     prov = dict(conn.execute("SELECT source_id, licence_tier FROM source_provenance").fetchall())
     assert prov["kmb_bbi_f1"] == BBI_EXCEPTION_TIER
     assert prov["ctb_bbi_en"] == BBI_EXCEPTION_TIER
     assert prov["hkbus_fandom_bbi"] == BBI_EXCEPTION_TIER
+    assert prov["hkrail_fandom_bbi"] == BBI_EXCEPTION_TIER
     conn.close()
+
+
+def test_cross_operator_rules_and_unknown_discount_order_quarantine():
+    rail_payload = json.loads((BBI_FIXTURES_DIR / "hkrail_fandom_bbi_sample.json").read_text(encoding="utf-8"))
+    pg = rail_payload["pages"][0]
+    rail_rules, rail_q = parse_fandom_bbi_wikitext(
+        pg["wikitext"],
+        page_title=pg["title"],
+        rev_id=pg["revid"],
+        source_id="hkrail_fandom_bbi",
+        source_url=pg["url"],
+        fetched_at="2026-12-26T15:00:00Z",
+        effective_from=pg.get("effective_from"),
+        effective_to=pg.get("effective_to"),
+    )
+    assert len(rail_rules) == 3
+    assert len(rail_q) == 1
+    assert rail_q[0]["reason"] == "unknown_discount_order"
+    assert rail_q[0]["from_op"] == "MTR" and rail_q[0]["to_op"] == "KMB"
+
+    by_pair = {(r.from_op, r.to_op): r for r in rail_rules}
+    assert by_pair[("MTR", "GMB")].amount_cents == 50
+    assert by_pair[("MTR", "GMB")].discount_order == "after_concession"
+    assert by_pair[("MTR", "GMB")].effective_from == "2023-11-05"
+    assert by_pair[("MTR", "GMB")].effective_to == "2028-06-30"
+    assert by_pair[("MTR", "MTR_BUS")].discount_type == "free"
+    assert by_pair[("MTR", "MTR_BUS")].discount_order == "after_concession"
+    assert by_pair[("MTR", "LRT")].discount_type == "free"
+    assert by_pair[("MTR", "LRT")].discount_order == "after_concession"
+
+    # KMB<->TRAM (joyyou_excluded flagged) and NLB<->LWB
+    bus_payload = json.loads((BBI_FIXTURES_DIR / "fandom_bbi_sample.json").read_text(encoding="utf-8"))
+    tram_pg = bus_payload["pages"][1]
+    tram_rules, tram_q = parse_fandom_bbi_wikitext(
+        tram_pg["wikitext"],
+        page_title=tram_pg["title"],
+        rev_id=tram_pg["revid"],
+        source_id="hkbus_fandom_bbi",
+        source_url=tram_pg["url"],
+        fetched_at="2026-12-26T15:00:00Z",
+    )
+    assert len(tram_q) == 0 and len(tram_rules) == 1
+    assert tram_rules[0].from_op == "KMB" and tram_rules[0].to_op == "TRAM"
+    assert tram_rules[0].discount_type == "free"
+    assert tram_rules[0].window_min == 180
+    assert "joyyou_excluded" in tram_rules[0].raw_discount_text
+
+    nlb_pg = bus_payload["pages"][2]
+    nlb_rules, nlb_q = parse_fandom_bbi_wikitext(
+        nlb_pg["wikitext"],
+        page_title=nlb_pg["title"],
+        rev_id=nlb_pg["revid"],
+        source_id="hkbus_fandom_bbi",
+        source_url=nlb_pg["url"],
+        fetched_at="2026-12-26T15:00:00Z",
+    )
+    assert len(nlb_q) == 0 and len(nlb_rules) == 1
+    assert nlb_rules[0].from_op == "NLB" and nlb_rules[0].to_op == "LWB"
+    assert nlb_rules[0].amount_cents == 100
+    assert nlb_rules[0].discount_order == "before_concession"
+
+    # CTB API row referencing MTR without explicit discountOrder must quarantine fail-closed
+    ctb_rs, ctb_qs = parse_ctb_bbi(
+        [
+            {
+                "firstProvider": "CTB",
+                "firstRoute": "1",
+                "firstBound": "F",
+                "secondProvider": "MTR",
+                "secondRoute": "TWL",
+                "secondBound": "F",
+                "timeLimit": "90",
+                "discount": "FR",
+                "discountAmount": {"adult": "1.0"},
+            }
+        ],
+        scheme_id="CTB:MTR_AMBIG",
+        source_id="ctb_bbi_en",
+        source_url="https://www.citybus.com.hk/",
+        fetched_at="2026-12-26T15:00:00Z",
+    )
+    assert ctb_rs == []
+    assert len(ctb_qs) == 1
+    assert ctb_qs[0]["reason"] == "unknown_discount_order"
+

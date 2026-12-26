@@ -6,7 +6,7 @@ Policy boundary (Doll Option 2 exception, seq 41/45):
 - Only sources registered with `licence_tier == "B_bbi_exception"` may write to
   the isolated `bbi_rule` table:
     * operator_web (primary): kmb_bbi_f1, kmb_bbi_b1, ctb_bbi_en, ctb_bbi_tc
-    * community_wiki (secondary gap-filler): hkbus_fandom_bbi (CC BY-SA)
+    * community_wiki (secondary gap-filler): hkbus_fandom_bbi, hkrail_fandom_bbi (CC BY-SA)
 - Precedence: operator_web ALWAYS overrides community_wiki.
 - Quarantine: unparseable/ambiguous rows are dropped & logged — NEVER guessed.
 - Non-blocking degrade: BBI fetch/parse errors must NOT abort core Tier-A publish.
@@ -41,6 +41,10 @@ VALID_DISCOUNT_TYPES = frozenset({
     "rebate",
 })
 
+VALID_DISCOUNT_ORDERS = frozenset({"before_concession", "after_concession"})
+MTR_GROUP_OPS = frozenset({"MTR", "AEL", "LRT", "MTR_BUS"})
+AUDITED_NONE_OPERATORS: tuple[str, ...] = ("FERRY",)
+
 KMB_VALIDITY_TO_MIN: dict[str, int] = {
     "^": 30,
     "#": 60,
@@ -57,6 +61,11 @@ CTB_PROVIDER_MAP: dict[str, str] = {
     "NLB": "NLB",
     "GMB": "GMB",
     "MTR": "MTR",
+    "AEL": "AEL",
+    "LRT": "LRT",
+    "MTR_BUS": "MTR_BUS",
+    "TRAM": "TRAM",
+    "FERRY": "FERRY",
 }
 
 CTB_BOUND_MAP: dict[str, str] = {
@@ -73,17 +82,63 @@ WIKI_OP_TEMPLATE_MAP: dict[str, str] = {
     "LWB": "LWB",
     "NLB": "NLB",
     "GMB": "GMB",
+    "HKGMB": "GMB",
     "CHT": "KMB+CTB",
     "EHT": "KMB+CTB",
     "WHC": "KMB+CTB",
     "MTR": "MTR",
+    "AEL": "AEL",
+    "LRT": "LRT",
+    "LR": "LRT",
+    "MTR_BUS": "MTR_BUS",
+    "MTRBUS": "MTR_BUS",
+    "LRTFEEDER": "MTR_BUS",
     "TRAM": "TRAM",
+    "FERRY": "FERRY",
 }
 
 CONFIDENCE_RANK: dict[str, int] = {
     "community_wiki": 1,
     "operator_web": 2,
 }
+
+
+def resolve_discount_order(
+    from_op: str,
+    to_op: str,
+    *,
+    explicit_order: str | None = None,
+    note: str = "",
+    source_kind: str = "wiki",
+) -> str | None:
+    """Resolve JoyYou discount_order deterministically, or None to quarantine.
+
+    - Franchised bus / general BBI: 'before_concession'
+    - MTR-offered schemes (MTR<->GMB, MTR<->LRT, MTR<->MTR_BUS, LRT<->MTR_BUS, AEL<->MTR): 'after_concession'
+    - Ambiguous / unknown sponsor affecting JoyYou math -> None (fail-closed quarantine).
+    """
+    if explicit_order is not None and str(explicit_order).strip() != "":
+        val = str(explicit_order).strip().lower()
+        return val if val in VALID_DISCOUNT_ORDERS else None
+
+    note_l = (note or "").lower()
+    if any(k in note_l for k in ("unknown_discount_order", "unknown order", "折扣次序不詳", "折扣次序待核")):
+        return None
+    if any(k in note_l for k in ("after_concession", "港鐵提供", "mtr-offered", "mtr offered")):
+        return "after_concession"
+    if any(k in note_l for k in ("before_concession", "巴士公司提供", "bus-offered", "bus offered")):
+        return "before_concession"
+
+    fop = from_op.upper()
+    top = to_op.upper()
+    if fop in MTR_GROUP_OPS or top in MTR_GROUP_OPS:
+        other_ops = {fop, top} - MTR_GROUP_OPS
+        if not other_ops or other_ops <= {"GMB"}:
+            return "after_concession"
+        # Cross-operator MTR <-> bus/tram/ferry without explicit sponsor is ambiguous.
+        return None
+
+    return "before_concession"
 
 
 @dataclass(frozen=True)
@@ -516,6 +571,26 @@ def parse_ctb_bbi(
             })
             continue
 
+        disc_order = resolve_discount_order(
+            from_op,
+            to_op,
+            explicit_order=rec.get("discountOrder"),
+            note=str(rec.get("remark") or ""),
+            source_kind="ctb",
+        )
+        if disc_order is None:
+            quarantine.append({
+                "source_id": source_id,
+                "reason": "unknown_discount_order",
+                "scheme_id": scheme_id,
+                "from_op": from_op,
+                "from_route": from_route,
+                "to_op": to_op,
+                "to_route": to_route,
+                "raw": str(rec.get("discountOrder") or rec.get("remark") or ""),
+            })
+            continue
+
         stop_name = str(rec.get("stopName") or "").strip() or None
         rid = _make_rule_id(
             source_id=source_id,
@@ -548,7 +623,7 @@ def parse_ctb_bbi(
                 window_min=window_min,
                 discount_type=d_type,
                 amount_cents=amount_cents,
-                discount_order="before_concession",
+                discount_order=disc_order,
                 adult_octopus_only=1,
                 max_successive=1,
                 source_id=source_id,
@@ -570,10 +645,10 @@ def parse_ctb_bbi(
 # ---------------------------------------------------------------------------
 
 def _extract_single_route(cell: str) -> tuple[str, str] | None:
-    """Extract a single (operator, route_code) from simple wiki cells like `{{CTB|1}}`."""
+    """Extract a single (operator, route_code) from simple wiki cells like `{{CTB|1}}` or `{{MTR_BUS|506}}`."""
     # Strip trailing direction notes in fullwidth parentheses.
     main = re.sub(r"（.*?）|\(.*?\)", "", cell).strip()
-    matches = re.findall(r"\{\{\s*([A-Za-z]+)\s*\|\s*([A-Za-z0-9]+)\s*\}\}", main)
+    matches = re.findall(r"\{\{\s*([A-Za-z_]+)\s*\|\s*([A-Za-z0-9]+)\s*\}\}", main)
     if len(matches) != 1:
         return None
     tmpl, rcode = matches[0]
@@ -606,44 +681,23 @@ def parse_fandom_bbi_wikitext(
     source_id: str = "hkbus_fandom_bbi",
     source_url: str,
     fetched_at: str,
+    effective_from: str | None = None,
+    effective_to: str | None = None,
 ) -> tuple[list[BbiRule], list[dict[str, Any]]]:
-    """Conservatively parse simple 7-col HK Bus Wiki BBI tables.
+    """Conservatively parse simple 7-col HK Bus / Rail Wiki BBI tables.
 
-    Handles `rowspan` carry-forward. Any multi-route, unknown template, or
-    unparseable discount/window cell is quarantined fail-closed (never guessed).
+    Handles `rowspan` carry-forward. Any multi-route, unknown template,
+    unparseable discount/window cell, or unknown discount_order is quarantined
+    fail-closed (never guessed).
     """
     rules: list[BbiRule] = []
     quarantine: list[dict[str, Any]] = []
     recheck_after = _iso_date_plus_days(fetched_at, DEFAULT_WIKI_RECHECK_DAYS)
 
-    # Active rowspan slots indexed by column position: col -> (remaining_rows, cell_text)
-    rowspans: dict[int, tuple[int, str]] = {}
-    in_table = False
-
-    for line in wikitext.splitlines():
-        s = line.strip()
-        if s.startswith("{|") and "wikitable" in s:
-            in_table = True
-            rowspans.clear()
-            continue
-        if not in_table:
-            continue
-        if s.startswith("|}"):
-            in_table = False
-            rowspans.clear()
-            continue
-        if s.startswith("|-") or s.startswith("!") or not s.startswith("|"):
-            continue
-        # Handle single-row pipe-delimited or multi-line cell block lazily;
-        # we only accumulate rows written as `||`-separated single lines OR
-        # simple 7-column `|` lines buffered until `|-`.
-    # Full block parser by splitting tables & rows cleanly.
-    rules.clear()
-    quarantine.clear()
     for tbl_m in re.finditer(r"\{\|[^\n]*wikitable[^\n]*\n(.*?)\n\|\}", wikitext, re.S):
         tbl_body = tbl_m.group(1)
         rows = re.split(r"\n\|-[^\n]*\n", tbl_body)
-        rowspans = {}
+        rowspans: dict[int, tuple[int, str]] = {}
         for row_text in rows:
             lines = [ln.strip() for ln in row_text.splitlines() if ln.strip()]
             if not lines or all(ln.startswith("!") for ln in lines):
@@ -731,13 +785,35 @@ def parse_fandom_bbi_wikitext(
 
             from_op, from_route = first_pair
             to_op, to_route = second_pair
+            note_text = _clean_wiki_text(cols[6]) if len(cols) >= 7 else ""
+            disc_order = resolve_discount_order(
+                from_op,
+                to_op,
+                note=note_text,
+                source_kind="wiki",
+            )
+            if disc_order is None:
+                quarantine.append({
+                    "source_id": source_id,
+                    "reason": "unknown_discount_order",
+                    "page": page_title,
+                    "from_op": from_op,
+                    "from_route": from_route,
+                    "to_op": to_op,
+                    "to_route": to_route,
+                    "raw": note_text[:80],
+                })
+                continue
+
             ic_name = _clean_wiki_text(cols[2]) or None
             d_type, amount_cents = parsed_disc
-            disc_order = (
-                "after_concession"
-                if (from_op == "MTR" or to_op == "MTR")
-                else "before_concession"
-            )
+            raw_disc_audit = raw_disc
+            if (
+                ("樂悠" in note_text or "joyyou" in note_text.lower())
+                and ("不適用" in note_text or "excluded" in note_text.lower())
+            ):
+                raw_disc_audit = f"{raw_disc} [joyyou_excluded]"
+
             rid = _make_rule_id(
                 source_id=source_id,
                 scheme_id=f"WIKI:{page_title}",
@@ -776,10 +852,10 @@ def parse_fandom_bbi_wikitext(
                     confidence="community_wiki",
                     source_url=source_url,
                     rev_id=rev_id,
-                    raw_discount_text=raw_disc,
+                    raw_discount_text=raw_disc_audit,
                     fetched_at=fetched_at,
-                    effective_from=None,
-                    effective_to=None,
+                    effective_from=effective_from,
+                    effective_to=effective_to,
                     recheck_after=recheck_after,
                 )
             )
@@ -1045,10 +1121,14 @@ def load_bbi_to_sqlite(
             degraded = True
             by_source[sid] = {"error": str(exc)[:200], "parsed": 0, "quarantined": 0}
 
-    # Fandom MediaWiki JSON sample / snapshot
-    for fname in ("fandom_bbi_sample.json", "fandom_bbi.json"):
+    # Fandom MediaWiki JSON samples / snapshots (secondary CC BY-SA gap-fillers)
+    for fname, sid in (
+        ("fandom_bbi_sample.json", "hkbus_fandom_bbi"),
+        ("fandom_bbi.json", "hkbus_fandom_bbi"),
+        ("hkrail_fandom_bbi_sample.json", "hkrail_fandom_bbi"),
+        ("hkrail_fandom_bbi.json", "hkrail_fandom_bbi"),
+    ):
         fp = bbi_dir / fname
-        sid = "hkbus_fandom_bbi"
         if not fp.exists() or sid in by_source:
             continue
         meta = exc_sources.get(sid)
@@ -1074,6 +1154,8 @@ def load_bbi_to_sqlite(
                     source_id=sid,
                     source_url=str(pg.get("url") or meta["url"]),
                     fetched_at=ts,
+                    effective_from=pg.get("effective_from"),
+                    effective_to=pg.get("effective_to"),
                 )
                 src_rules.extend(rs)
                 src_q.extend(qs)
@@ -1123,6 +1205,10 @@ def load_bbi_to_sqlite(
     total_raw = len(all_rules) + len(all_quarantine)
     total_final = len(resolved_rules)
     q_reasons = Counter(str(q.get("reason") or "unknown") for q in all_quarantine)
+    by_op: Counter[str] = Counter()
+    for r in resolved_rules:
+        for op in {r.from_op.upper(), r.to_op.upper()}:
+            by_op[op] += 1
 
     return {
         "degraded": degraded,
@@ -1138,5 +1224,7 @@ def load_bbi_to_sqlite(
         "stop_resolution_rate": round(res_stats["stop_resolved_count"] / total_final, 4) if total_final else 0.0,
         "deduped_count": deduped_count,
         "precedence_overrides": overrides,
+        "by_operator": dict(sorted(by_op.items())),
+        "audited_none_operators": list(AUDITED_NONE_OPERATORS),
         "by_source": by_source,
     }

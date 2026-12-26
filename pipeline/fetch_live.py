@@ -16,10 +16,12 @@ Design rules:
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import io
 import json
 import os
+import random
 import stat
 import tempfile
 import time
@@ -37,9 +39,12 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_REGISTER_PATH = REPO_ROOT / "pipeline" / "source_register.yaml"
 
-RETRYABLE_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
+RETRYABLE_HTTP_STATUS = frozenset({403, 429, 500, 502, 503, 504})
 MAX_GTFS_FILES = 100
 MAX_GTFS_UNCOMPRESSED_BYTES = 250 * 1024 * 1024
+MAX_DECOMPRESSED_BYTES = 250 * 1024 * 1024
+DIAGNOSTIC_HEADERS = ("server", "cf-ray", "x-cache", "via")
+USER_AGENT = "HopHK-Pipeline/1.0 (+https://github.com/dominicwong437-ops/hophk-transit)"
 
 CSDI_MTR_MST_WFS_QUERY = (
     "service=WFS&version=2.0.0&request=GetFeature"
@@ -195,20 +200,70 @@ def _write_json_atomic(path: Path, data: Any) -> None:
     _write_bytes_atomic(path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
 
 
+def safe_decompress_gzip(data: bytes, headers: dict[str, str], *, max_bytes: int = MAX_DECOMPRESSED_BYTES) -> bytes:
+    """Safely decompress gzip HTTP response body with strict output size cap."""
+    enc = headers.get("content-encoding", "").lower()
+    if "gzip" not in enc:
+        return data
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb") as gf:
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = gf.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise FetchError(f"Gzip response exceeds max decompressed size cap ({total} > {max_bytes})")
+                chunks.append(chunk)
+            return b"".join(chunks)
+    except OSError as exc:
+        raise FetchError(f"Invalid gzip response body: {exc}") from exc
+
+
+def _format_http_error_diag(status: int, data: bytes, headers: dict[str, str]) -> str:
+    """Format concise non-2xx diagnostics (status, truncated body <=200 chars, CDN headers)."""
+    parts = [f"http_{status}"]
+    hdr_bits = [f"{k}={headers[k]}" for k in DIAGNOSTIC_HEADERS if headers.get(k)]
+    if hdr_bits:
+        parts.append("headers={" + ", ".join(hdr_bits) + "}")
+    if data:
+        snippet = " ".join(data[:1024].decode("utf-8", errors="replace").split())[:200]
+        if snippet:
+            parts.append(f"body={snippet!r}")
+    return " ".join(parts)
+
+
 def default_urllib_transport(
     url: str,
     method: str,
     body: bytes | None,
     timeout: float,
 ) -> tuple[int, bytes, dict[str, str]]:
-    req = urllib.request.Request(url, data=body, method=method, headers={"User-Agent": "HopHK-Pipeline/1.0"})
+    req = urllib.request.Request(
+        url,
+        data=body,
+        method=method,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json, */*",
+            "Accept-Encoding": "gzip",
+        },
+    )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             headers = {k.lower(): v for k, v in resp.headers.items()}
-            return resp.status, resp.read(), headers
+            raw = resp.read()
+            return resp.status, safe_decompress_gzip(raw, headers), headers
     except urllib.error.HTTPError as exc:
         headers = {k.lower(): v for k, v in (exc.headers.items() if exc.headers else [])}
-        return exc.code, exc.read(), headers
+        raw = exc.read()
+        try:
+            raw = safe_decompress_gzip(raw, headers)
+        except FetchError:
+            pass
+        return exc.code, raw, headers
 
 
 class LiveFetcher:
@@ -219,7 +274,7 @@ class LiveFetcher:
         out_dir: Path,
         *,
         register_path: Path = DEFAULT_REGISTER_PATH,
-        min_interval_sec: float = 0.25,
+        min_interval_sec: float = 1.0,
         timeout_sec: float = 30.0,
         max_retries: int = 3,
         backoff_base_sec: float = 0.5,
@@ -366,10 +421,13 @@ class LiveFetcher:
                 self._save_state()
                 return rec
 
-            last_err = f"http_{status}"
+            last_err = _format_http_error_diag(status, data, headers)
             if status in RETRYABLE_HTTP_STATUS and attempt < self.max_retries:
                 retry_after = headers.get("retry-after")
                 delay = self.backoff_base_sec * (2 ** attempt)
+                # Bounded jitter (0..25% of base delay) to avoid thundering herd on 403/429/5xx
+                if delay > 0:
+                    delay += random.uniform(0.0, delay * 0.25)
                 if retry_after is not None:
                     try:
                         delay = max(delay, float(retry_after))
@@ -476,14 +534,60 @@ def fetch_all_tier_a_snapshots(
         zip_bytes = fetcher._safe_resolve_path(rec["file"]).read_bytes()
         safe_unzip_gtfs(zip_bytes, snap_dir / sub)
 
-    # 2. KMB/LWB bulk JSON
-    for sid, fname in (
-        ("kmb_route", "routes.json"),
-        ("kmb_stop", "stops.json"),
-        ("kmb_route_stop", "route_stops.json"),
-    ):
-        rec = fetcher.fetch_one(sid, f"snapshots/kmb/{fname}", use_cache=use_cache)
-        records.append(rec)
+    # 2. KMB/LWB bulk JSON (with per-route fallback if bulk route-stop returns 403)
+    kmb_route_rec = fetcher.fetch_one("kmb_route", "snapshots/kmb/routes.json", use_cache=use_cache)
+    records.append(kmb_route_rec)
+    kmb_stop_rec = fetcher.fetch_one("kmb_stop", "snapshots/kmb/stops.json", use_cache=use_cache)
+    records.append(kmb_stop_rec)
+    kmb_fallback_meta: dict[str, Any] = {}
+    try:
+        kmb_rs_rec = fetcher.fetch_one("kmb_route_stop", "snapshots/kmb/route_stops.json", use_cache=use_cache)
+        records.append(kmb_rs_rec)
+    except FetchError as exc:
+        if "http_403" not in str(exc):
+            raise
+        kmb_routes_raw = _read_json_rel(fetcher, kmb_route_rec["file"]).get("data", [])
+        kmb_rs_combined: list[dict[str, Any]] = []
+        kmb_rs_quarantined: list[dict[str, Any]] = []
+        kmb_rs_routes_ok = 0
+        for r in kmb_routes_raw if isinstance(kmb_routes_raw, list) else []:
+            rcode = str(r.get("route", "")).strip().upper()
+            bound = str(r.get("bound", "")).strip().upper()
+            svc = str(r.get("service_type", "")).strip()
+            direction = "outbound" if bound == "O" else "inbound" if bound == "I" else ""
+            if not rcode or not direction or not svc.isdigit():
+                kmb_rs_quarantined.append({
+                    "route": rcode,
+                    "bound": bound,
+                    "service_type": svc,
+                    "reason": "invalid_kmb_route_key",
+                })
+                continue
+            r_q = urllib.parse.quote(rcode, safe="")
+            s_q = urllib.parse.quote(svc, safe="")
+            rs_rec = fetcher.fetch_one(
+                "kmb_route_stop",
+                f"raw/kmb_rs/{r_q}_{bound}_{s_q}.json",
+                url_override=f"https://data.etabus.gov.hk/v1/transport/kmb/route-stop/{r_q}/{direction}/{s_q}",
+                cache_key=f"kmb_route_stop:{r_q}:{bound}:{s_q}",
+                use_cache=use_cache,
+            )
+            records.append(rs_rec)
+            rs_rows = _read_json_rel(fetcher, rs_rec["file"]).get("data", [])
+            if isinstance(rs_rows, list):
+                kmb_rs_combined.extend(rs_rows)
+            kmb_rs_routes_ok += 1
+        rs_bytes = (json.dumps({"type": "RouteStopList", "data": kmb_rs_combined}, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        rs_dst = fetcher._safe_resolve_path("snapshots/kmb/route_stops.json")
+        _write_bytes_atomic(rs_dst, rs_bytes)
+        kmb_fallback_meta = {
+            "kmb_route_stop_fallback": True,
+            "kmb_route_stop_fallback_routes": kmb_rs_routes_ok,
+            "kmb_route_stop_quarantined_count": len(kmb_rs_quarantined),
+        }
+        if kmb_rs_quarantined:
+            _write_json_atomic(fetcher.out_dir / "raw" / "kmb_route_stop_quarantined.json", kmb_rs_quarantined)
+            kmb_fallback_meta["kmb_route_stop_quarantined"] = kmb_rs_quarantined
 
     # 3. CTB route list -> per-(route, direction) route-stops -> per-stop metadata
     ctb_route_rec = fetcher.fetch_one("ctb_route", "raw/ctb_routes.json", use_cache=use_cache)
@@ -728,17 +832,18 @@ def fetch_all_tier_a_snapshots(
         ) from exc
     records.append(ig_rec)
 
-    extra: dict[str, Any] | None = None
+    extra: dict[str, Any] = dict(kmb_fallback_meta)
     if gmb_quarantined:
         _write_json_atomic(fetcher.out_dir / "raw" / "gmb_quarantined.json", gmb_quarantined)
-        extra = {"gmb_quarantined_count": len(gmb_quarantined), "gmb_quarantined": gmb_quarantined}
-    return fetcher.write_raw_manifest(records, extra=extra)
+        extra["gmb_quarantined_count"] = len(gmb_quarantined)
+        extra["gmb_quarantined"] = gmb_quarantined
+    return fetcher.write_raw_manifest(records, extra=extra or None)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Fetch all Tier-A live sources into ETL snapshot layout.")
     parser.add_argument("--out", required=True, type=Path, help="Output directory outside git repo.")
-    parser.add_argument("--min-interval", type=float, default=0.25, help="Per-host min spacing in seconds.")
+    parser.add_argument("--min-interval", type=float, default=1.0, help="Per-host min spacing in seconds.")
     parser.add_argument("--max-retries", type=int, default=3, help="Max retries per request.")
     parser.add_argument("--igeocom-url", default=None, help="Optional direct LandsD iGeoCom GeoJSON URL (same host).")
     parser.add_argument("--no-cache", action="store_true", help="Disable resume cache.")

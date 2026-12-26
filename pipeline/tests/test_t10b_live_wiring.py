@@ -608,3 +608,128 @@ def test_t0_spike_baseline_guard():
     assert is_t0_spike_baseline(None, {**t0_placeholder, "manifest_sha256": "a" * 64}) is False
 
 
+def test_fetch_live_gzip_403_retry_diag_and_kmb_fallback(tmp_path: Path):
+    import gzip
+    from pipeline.fetch_live import safe_decompress_gzip
+
+    # 1. Safe gzip decompress + size cap + invalid gzip
+    raw = b'{"ok":true,"msg":"hello"}'
+    gz = gzip.compress(raw)
+    assert safe_decompress_gzip(gz, {"content-encoding": "gzip"}) == raw
+    assert safe_decompress_gzip(raw, {}) == raw
+    with pytest.raises(FetchError):
+        safe_decompress_gzip(gz, {"content-encoding": "gzip"}, max_bytes=5)
+    with pytest.raises(FetchError):
+        safe_decompress_gzip(b"not-gzip", {"content-encoding": "gzip"})
+
+    # 2. 403 retry succeeds + default min_interval_sec == 1.0
+    now = [0.0]
+    sleeps: list[float] = []
+    attempts = [0]
+
+    def retry_403_ok(_u: str, _m: str, _b: bytes | None, _t: float):
+        attempts[0] += 1
+        if attempts[0] == 1:
+            return 403, b"temporarily blocked", {"retry-after": "1.2", "server": "cloudflare", "cf-ray": "abc-HKG"}
+        return 200, b'{"data":[]}', {}
+
+    f_ok = LiveFetcher(
+        tmp_path / "r403_ok",
+        max_retries=2,
+        transport=retry_403_ok,
+        clock=lambda: now[0],
+        sleeper=lambda s: (sleeps.append(s), now.__setitem__(0, now[0] + s)),
+    )
+    assert f_ok.min_interval_sec == 1.0
+    rec = f_ok.fetch_one("kmb_route", "kmb/routes.json")
+    assert rec["cached"] is False
+    assert attempts[0] == 2
+    assert sleeps and sleeps[0] >= 1.2
+
+    # 3. 403 retry exhausted includes status, CDN headers, and body truncated <= 200 chars
+    long_body = ("WAF_BLOCK_" * 40).encode("utf-8")
+
+    def always_403(_u: str, _m: str, _b: bytes | None, _t: float):
+        return (
+            403,
+            long_body,
+            {"server": "cloudflare", "cf-ray": "xyz-HKG", "x-cache": "MISS", "via": "1.1 cdn"},
+        )
+
+    f_fail = LiveFetcher(
+        tmp_path / "r403_fail",
+        min_interval_sec=0.0,
+        max_retries=1,
+        backoff_base_sec=0.0,
+        transport=always_403,
+        clock=lambda: now[0],
+        sleeper=lambda s: now.__setitem__(0, now[0] + s),
+    )
+    with pytest.raises(FetchError) as exc_info:
+        f_fail.fetch_one("kmb_route_stop", "kmb/route_stops.json")
+    err_msg = str(exc_info.value)
+    assert "http_403" in err_msg
+    assert "server=cloudflare" in err_msg
+    assert "cf-ray=xyz-HKG" in err_msg
+    assert "x-cache=MISS" in err_msg
+    assert "via=1.1 cdn" in err_msg
+    body_part = err_msg.split("body=", 1)[1].strip("'")
+    assert len(body_part) <= 200
+
+    # 4. Bulk kmb_route_stop 403 -> automatic per-route fallback + quarantine invalid route key
+    gtfs_en_zip = _make_gtfs_zip(FIXTURES_DIR / "gtfs_en")
+    gtfs_tc_zip = _make_gtfs_zip(FIXTURES_DIR / "gtfs_tc")
+    ig_url = "https://data.gov.hk/en-data/dataset/hk-landsd-openmap-development-hkms-digital-geocom/igeocom.json"
+    kmb_routes = {
+        "data": [
+            {"route": "1A", "bound": "O", "service_type": "1"},
+            {"route": "BAD", "bound": "X", "service_type": "1"},
+        ]
+    }
+    routes_map: dict[str, bytes] = {
+        "https://static.data.gov.hk/td/pt-headway-en/gtfs.zip": gtfs_en_zip,
+        "https://static.data.gov.hk/td/pt-headway-tc/gtfs.zip": gtfs_tc_zip,
+        "https://data.etabus.gov.hk/v1/transport/kmb/route/": json.dumps(kmb_routes).encode("utf-8"),
+        "https://data.etabus.gov.hk/v1/transport/kmb/stop": b'{"data":[]}',
+        "https://data.etabus.gov.hk/v1/transport/kmb/route-stop/1A/outbound/1": json.dumps(
+            {"data": [{"route": "1A", "bound": "O", "service_type": "1", "seq": "1", "stop": "S1"}]}
+        ).encode("utf-8"),
+        "https://rt.data.gov.hk/v2/transport/citybus/route/CTB": b'{"data":[]}',
+        "https://rt.data.gov.hk/v2/transport/nlb/route.php?action=list": b'{"routes":[]}',
+        "https://data.etagmb.gov.hk/route": b'{"data":{"routes":{}}}',
+        "https://opendata.mtr.com.hk/data/mtr_lines_and_stations.csv": (FIXTURES_DIR / "mtr_x4" / "mtr_lines_and_stations.csv").read_bytes(),
+        "https://opendata.mtr.com.hk/data/mtr_lines_fares.csv": (FIXTURES_DIR / "mtr_x4" / "mtr_lines_fares.csv").read_bytes(),
+        "https://opendata.mtr.com.hk/data/light_rail_routes_and_stops.csv": (FIXTURES_DIR / "mtr_x4" / "lrt_routes_and_stops.csv").read_bytes(),
+        "https://opendata.mtr.com.hk/data/light_rail_fares.csv": (FIXTURES_DIR / "mtr_x4" / "lrt_fares.csv").read_bytes(),
+        "https://opendata.mtr.com.hk/data/mtr_bus_routes.csv": (FIXTURES_DIR / "mtr_x4" / "mtr_bus_routes.csv").read_bytes(),
+        "https://opendata.mtr.com.hk/data/mtr_bus_stops.csv": (FIXTURES_DIR / "mtr_x4" / "mtr_bus_stops.csv").read_bytes(),
+        ig_url: (FIXTURES_DIR / "mtr_x4" / "landsd_igeocom.json").read_bytes(),
+    }
+
+    def fb_transport(url: str, _m: str, _b: bytes | None, _t: float):
+        if url == "https://data.etabus.gov.hk/v1/transport/kmb/route-stop":
+            return 403, b"forbidden bulk", {"server": "cloudflare"}
+        if url in routes_map:
+            return 200, routes_map[url], {}
+        if "portal.csdi.gov.hk/" in url:
+            return 200, (FIXTURES_DIR / "mtr_x4" / "csdi_mtr_mst.geojson").read_bytes(), {}
+        return 404, b"not found", {}
+
+    f_fb = LiveFetcher(
+        tmp_path / "kmb_fb",
+        min_interval_sec=0.0,
+        max_retries=1,
+        backoff_base_sec=0.0,
+        transport=fb_transport,
+        clock=lambda: now[0],
+        sleeper=lambda s: now.__setitem__(0, now[0] + s),
+    )
+    raw_mf = fetch_all_tier_a_snapshots(f_fb, igeocom_url=ig_url)
+    assert raw_mf["kmb_route_stop_fallback"] is True
+    assert raw_mf["kmb_route_stop_fallback_routes"] == 1
+    assert raw_mf["kmb_route_stop_quarantined_count"] == 1
+    combined = json.loads((tmp_path / "kmb_fb" / "snapshots" / "kmb" / "route_stops.json").read_text(encoding="utf-8"))
+    assert len(combined["data"]) == 1 and combined["data"][0]["route"] == "1A"
+
+
+

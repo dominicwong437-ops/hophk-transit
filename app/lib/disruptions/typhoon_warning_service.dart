@@ -15,6 +15,7 @@ class TyphoonWarningState {
     required this.isT8OrAbove,
     required this.isTyphoonSignalActive,
     required this.isRainstormActive,
+    this.isUnavailable = false,
     this.typhoonCode,
     this.typhoonName,
     this.rainstormCode,
@@ -28,9 +29,18 @@ class TyphoonWarningState {
     isRainstormActive: false,
   );
 
+  /// Explicit unknown/unavailable state when HKO fetch fails and no cache exists.
+  static const TyphoonWarningState unavailable = TyphoonWarningState(
+    isT8OrAbove: false,
+    isTyphoonSignalActive: false,
+    isRainstormActive: false,
+    isUnavailable: true,
+  );
+
   final bool isT8OrAbove;
   final bool isTyphoonSignalActive;
   final bool isRainstormActive;
+  final bool isUnavailable;
   final String? typhoonCode;
   final String? typhoonName;
   final String? rainstormCode;
@@ -40,6 +50,7 @@ class TyphoonWarningState {
   bool get hasAnyAdvisory => isTyphoonSignalActive || isRainstormActive;
 
   String get shortLabel {
+    if (isUnavailable) return 'Warning status unavailable';
     if (isT8OrAbove) {
       return typhoonName ?? typhoonCode ?? 'Typhoon Signal No. 8+';
     }
@@ -156,23 +167,32 @@ class TyphoonWarningService {
     }
     String? tcCode;
     String? tcName;
+    String? tcAction;
     String? rainCode;
+    String? rainAction;
 
     final wtc = decoded['WTCSGNL'];
     if (wtc is Map<String, dynamic>) {
       tcCode = (wtc['code'] as String?)?.trim().toUpperCase();
       tcName = (wtc['name'] as String?)?.trim();
+      tcAction = (wtc['actionCode'] as String?)?.trim().toUpperCase();
     }
     final wrain = decoded['WRAIN'];
     if (wrain is Map<String, dynamic>) {
       rainCode = (wrain['code'] as String?)?.trim().toUpperCase();
+      rainAction = (wrain['actionCode'] as String?)?.trim().toUpperCase();
     }
 
-    final isT8Plus = tcCode != null &&
+    final isTcActive = tcCode != null &&
+        tcCode.isNotEmpty &&
+        tcCode != 'CANCEL' &&
+        tcAction != 'CANCEL';
+    final isT8Plus = isTcActive &&
         (tcCode.startsWith('TC8') || tcCode == 'TC9' || tcCode == 'TC10');
-    final isTcActive = tcCode != null && tcCode.isNotEmpty && tcCode != 'CANCEL';
-    final isRainActive =
-        rainCode != null && rainCode.isNotEmpty && rainCode != 'CANCEL';
+    final isRainActive = rainCode != null &&
+        rainCode.isNotEmpty &&
+        rainCode != 'CANCEL' &&
+        rainAction != 'CANCEL';
 
     return TyphoonWarningState(
       isT8OrAbove: isT8Plus,
@@ -195,6 +215,7 @@ class TyphoonWarningService {
         isT8OrAbove: _cached!.isT8OrAbove,
         isTyphoonSignalActive: _cached!.isTyphoonSignalActive,
         isRainstormActive: _cached!.isRainstormActive,
+        isUnavailable: _cached!.isUnavailable,
         typhoonCode: _cached!.typhoonCode,
         typhoonName: _cached!.typhoonName,
         rainstormCode: _cached!.rainstormCode,
@@ -208,14 +229,14 @@ class TyphoonWarningService {
           .get(Uri.parse(kHkoWarningSummaryUrl))
           .timeout(timeout);
       if (resp.statusCode != 200) {
-        return _cached ?? TyphoonWarningState.clear;
+        return _cached ?? TyphoonWarningState.unavailable;
       }
       final parsed = parseWarningSummaryJson(resp.body, fetchedAtUtc: now);
       _cached = parsed;
       _cachedAtUtc = now;
       return parsed;
     } catch (_) {
-      return _cached ?? TyphoonWarningState.clear;
+      return _cached ?? TyphoonWarningState.unavailable;
     }
   }
 }

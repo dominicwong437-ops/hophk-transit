@@ -8,6 +8,7 @@ import '../data/models.dart';
 import '../data/transit_repository.dart';
 import '../disruptions/disruption_coordinator.dart';
 import '../disruptions/disruption_models.dart';
+import '../disruptions/typhoon_warning_service.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
 import '../eta/tram_ferry_mappings.dart';
@@ -55,6 +56,8 @@ class JourneyPlannerScreen extends StatefulWidget {
     this.enableEtaEnrichment = true,
     this.placeSearchService,
     this.disruptionCoordinator,
+    this.typhoonWarningService,
+    this.initialTyphoonWarning,
     this.externalOrigin,
     this.externalDestination,
     this.externalOriginPlace,
@@ -80,6 +83,12 @@ class JourneyPlannerScreen extends StatefulWidget {
 
   /// Optional shared live Tier-A disruption coordinator (injected from HopHkApp or tests).
   final DisruptionCoordinator? disruptionCoordinator;
+
+  /// Optional Tier-A HKO warnsum service for T22 typhoon island-return advisories.
+  final TyphoonWarningService? typhoonWarningService;
+
+  /// Optional initial typhoon warning state (used in tests / goldens).
+  final TyphoonWarningState? initialTyphoonWarning;
 
   /// Optional external stop/place override from the Nearby/Map tab.
   /// Increment [externalEndpointSeq] whenever a new endpoint is pushed.
@@ -114,6 +123,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
   String? _error;
   RoutingResult? _result;
   DisruptionSnapshot? _disruptionSnapshot;
+  late TyphoonWarningState _typhoonWarning;
 
   final Map<String, EtaResult> _legEtas = {};
   bool _enrichingEta = false;
@@ -122,9 +132,13 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
   @override
   void initState() {
     super.initState();
+    _typhoonWarning = widget.initialTyphoonWarning ?? TyphoonWarningState.clear;
     _placeSearchService = widget.placeSearchService ?? PlaceSearchService();
     _origin = widget.externalOrigin ?? widget.initialOrigin;
     _originPlace = widget.externalOrigin == null ? widget.externalOriginPlace : null;
+    if (widget.typhoonWarningService != null) {
+      _refreshTyphoonWarning();
+    }
     _destination = widget.externalDestination ?? widget.initialDestination;
     _destinationPlace =
         widget.externalDestination == null ? widget.externalDestinationPlace : null;
@@ -521,6 +535,145 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
     return stop.nameEn.isNotEmpty ? stop.nameEn : stop.nameZh;
   }
 
+  Future<void> _refreshTyphoonWarning() async {
+    final svc = widget.typhoonWarningService;
+    if (svc == null) return;
+    final state = await svc.fetchWarningSummary();
+    if (!mounted) return;
+    setState(() => _typhoonWarning = state);
+  }
+
+  String? _deriveLastSailingTime(RoutingGraph? graph, JourneyItinerary itin) {
+    if (graph == null) return null;
+    for (final leg in itin.legs) {
+      if (leg is! TransitLeg || leg.operatorCode.toUpperCase() != 'FERRY') continue;
+      final rows = graph.firstLastByRoute[leg.routeUid];
+      if (rows == null || rows.isEmpty) continue;
+      for (final r in rows) {
+        if (r.lastTime.isNotEmpty) {
+          final hhmm = r.lastTime.length >= 5 ? r.lastTime.substring(0, 5) : r.lastTime;
+          return '$hhmm HKT';
+        }
+      }
+    }
+    return null;
+  }
+
+  Widget _buildFavouritesBar(AppPreferencesController? prefs) {
+    if (prefs == null) return const SizedBox.shrink();
+    final home = prefs.homeStop;
+    final favStops = prefs.favouriteStops;
+    if (home == null && favStops.isEmpty) return const SizedBox.shrink();
+
+    void applyAsDestination(FavouriteStop fav) {
+      final matched = _cachedGraph?.stops[fav.stopUid];
+      final stop = matched != null
+          ? TransitStop(
+              stopUid: matched.stopUid,
+              operatorCode: matched.operatorCode,
+              mode: matched.mode,
+              stopCode: fav.stopCode ?? '',
+              nameZh: matched.nameZh,
+              nameEn: matched.nameEn,
+              lat: matched.lat,
+              lon: matched.lon,
+            )
+          : TransitStop(
+              stopUid: fav.stopUid,
+              operatorCode: fav.operatorCode,
+              mode: fav.mode,
+              stopCode: fav.stopCode ?? '',
+              nameZh: fav.nameZh,
+              nameEn: fav.nameEn,
+              lat: 0,
+              lon: 0,
+            );
+      setState(() {
+        _destination = stop;
+        _destinationPlace = null;
+      });
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          if (home != null)
+            ActionChip(
+              key: const Key('planner_home_chip'),
+              avatar: const Icon(Icons.home, size: 16),
+              label: Text('Home · ${home.displayName}'),
+              onPressed: () => applyAsDestination(home),
+            ),
+          for (final fav in favStops.take(4))
+            if (fav.stopUid != home?.stopUid)
+              ActionChip(
+                key: Key('planner_fav_stop_${fav.stopUid}'),
+                avatar: const Icon(Icons.star, size: 16),
+                label: Text(fav.displayName),
+                onPressed: () => applyAsDestination(fav),
+              ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTyphoonBanner() {
+    final w = _typhoonWarning;
+    if (w.isUnavailable) {
+      return Container(
+        key: const Key('planner_typhoon_unavailable_note'),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFFCBD5E1)),
+        ),
+        child: const Text(
+          'HKO warning status unavailable (offline or timeout). Verify ferry/weather conditions before travel.',
+          style: TextStyle(fontSize: 11, color: Color(0xFF475569)),
+        ),
+      );
+    }
+    if (!w.hasAnyAdvisory) return const SizedBox.shrink();
+    final isSevere = w.isT8OrAbove;
+    return Container(
+      key: const Key('planner_typhoon_banner'),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: isSevere ? const Color(0xFFFEF2F2) : const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isSevere ? const Color(0xFFFCA5A5) : const Color(0xFFFCD34D),
+        ),
+      ),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Icon(
+            Icons.warning_amber_rounded,
+            size: 18,
+            color: isSevere ? const Color(0xFFB91C1C) : const Color(0xFFB45309),
+          ),
+          Text(
+            isSevere
+                ? 'T8+ Island-Return Advisory · ${w.shortLabel}: ferry legs demoted below sheltered routes.'
+                : 'Weather Advisory · ${w.shortLabel}',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: isSevere ? const Color(0xFF991B1B) : const Color(0xFF92400E),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final result = _result;
@@ -583,6 +736,11 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
         padding: const EdgeInsets.all(14),
         children: [
           _buildInputCard(),
+          _buildFavouritesBar(prefs),
+          if (_typhoonWarning.hasAnyAdvisory || _typhoonWarning.isUnavailable) ...[
+            const SizedBox(height: 8),
+            _buildTyphoonBanner(),
+          ],
           if (activeIncidents.isNotEmpty) ...[
             const SizedBox(height: 10),
             _DisruptionSummaryBanner(
@@ -646,21 +804,44 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
                 ],
               ),
               const SizedBox(height: 8),
-              for (var i = 0; i < result.itineraries.length; i++) ...[
-                _ItineraryCard(
-                  index: i + 1,
-                  itinerary: result.itineraries[i],
-                  legEtas: _legEtas,
-                  etaKeyFor: _etaKey,
-                  graph: activeGraph,
-                  departureTime: _departureTime,
-                  isPublicHoliday: _isPublicHoliday,
-                  isDepartNow: departNow,
-                  onShowInfo: _showInfoDialog,
-                  initiallyExpanded: i == 0,
-                ),
-                const SizedBox(height: 10),
-              ],
+              ...(() {
+                final entries = result.itineraries
+                    .map(
+                      (itin) => (
+                        itin: itin,
+                        adv: evaluateTyphoonReturn(
+                          itinerary: itin,
+                          warning: _typhoonWarning,
+                          lastSailingTime: _deriveLastSailingTime(activeGraph, itin),
+                        ),
+                      ),
+                    )
+                    .toList();
+                if (_typhoonWarning.isT8OrAbove) {
+                  entries.sort((a, b) {
+                    if (a.adv.isDemoted == b.adv.isDemoted) return 0;
+                    return a.adv.isDemoted ? 1 : -1;
+                  });
+                }
+                return [
+                  for (var i = 0; i < entries.length; i++) ...[
+                    _ItineraryCard(
+                      index: i + 1,
+                      itinerary: entries[i].itin,
+                      legEtas: _legEtas,
+                      etaKeyFor: _etaKey,
+                      graph: activeGraph,
+                      departureTime: _departureTime,
+                      isPublicHoliday: _isPublicHoliday,
+                      isDepartNow: departNow,
+                      onShowInfo: _showInfoDialog,
+                      typhoonAdvisory: entries[i].adv,
+                      initiallyExpanded: i == 0,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                ];
+              })(),
             ],
             if (result.fallbackItineraries.isNotEmpty)
               Card(
@@ -953,6 +1134,7 @@ class _ItineraryCard extends StatelessWidget {
     required this.isDepartNow,
     required this.onShowInfo,
     this.graph,
+    this.typhoonAdvisory,
     this.initiallyExpanded = false,
     this.isFallback = false,
   });
@@ -966,6 +1148,7 @@ class _ItineraryCard extends StatelessWidget {
   final bool isDepartNow;
   final VoidCallback onShowInfo;
   final RoutingGraph? graph;
+  final TyphoonItineraryAdvisory? typhoonAdvisory;
   final bool initiallyExpanded;
   final bool isFallback;
 
@@ -1051,6 +1234,18 @@ class _ItineraryCard extends StatelessWidget {
                   fg: Color(0xFF5B21B6),
                 ),
               ),
+            if (typhoonAdvisory != null && typhoonAdvisory!.isShelteredFallback)
+              const _MiniTag(
+                label: 'Sheltered fallback',
+                bg: Color(0xFFDCFCE7),
+                fg: Color(0xFF166534),
+              ),
+            if (typhoonAdvisory != null && typhoonAdvisory!.isDemoted)
+              const _MiniTag(
+                label: 'Demoted: ferry risk',
+                bg: Color(0xFFFEE2E2),
+                fg: Color(0xFF991B1B),
+              ),
           ],
         ),
         subtitle: Padding(
@@ -1058,6 +1253,19 @@ class _ItineraryCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (typhoonAdvisory != null && typhoonAdvisory!.warnings.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text(
+                    typhoonAdvisory!.warnings.join(' · '),
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF991B1B),
+                    ),
+                  ),
+                ),
+              ],
               // Compact route-badge chain (wraps cleanly at 360dp large-text).
               Wrap(
                 spacing: 4,

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../data/app_preferences.dart';
 import '../data/models.dart';
 import '../data/transit_repository.dart';
 import '../eta/eta_coordinator.dart';
@@ -73,13 +74,33 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final detail = _detail;
+    final prefs = AppPreferencesScope.maybeOf(context);
+    final route = detail?.route;
+    final isFav = route != null && (prefs?.isFavouriteRoute(route.routeUid) ?? false);
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          detail != null
-              ? '${detail.route.operatorCode} ${detail.route.routeCode}'
+          route != null
+              ? '${route.operatorCode} ${route.routeCode}'
               : 'Route Details',
         ),
+        actions: [
+          if (prefs != null && route != null)
+            IconButton(
+              key: const Key('route_detail_fav_button'),
+              tooltip: isFav ? 'Remove favourite route' : 'Favourite this route',
+              onPressed: () => prefs.toggleFavouriteRoute(
+                FavouriteRoute(
+                  routeUid: route.routeUid,
+                  operatorCode: route.operatorCode,
+                  routeCode: route.routeCode,
+                  destEn: route.destEn,
+                  destZh: route.destZh,
+                ),
+              ),
+              icon: Icon(isFav ? Icons.star : Icons.star_border),
+            ),
+        ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())

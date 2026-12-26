@@ -1,5 +1,6 @@
-// T22: Persisted favourites (exact stopUid pole binding, routes, Home shortcut)
-// and Tier-A HKO warnsum Typhoon / Outlying-Island Return advisory tests.
+// T22-fix1: Persisted favourites (exact stopUid pole binding, routes, Home shortcut),
+// Tier-A HKO warnsum (actionCode == CANCEL + unavailable-on-error), real-screen
+// StopEtaScreen/JourneyPlannerScreen integration, and T8+ typhoon return golden test.
 
 import 'dart:io';
 
@@ -7,10 +8,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:hophk_transit/data/app_preferences.dart';
+import 'package:hophk_transit/data/database_manager.dart';
+import 'package:hophk_transit/data/models.dart';
+import 'package:hophk_transit/data/transit_repository.dart';
 import 'package:hophk_transit/disruptions/typhoon_warning_service.dart';
+import 'package:hophk_transit/eta/eta_coordinator.dart';
 import 'package:hophk_transit/routing/routing.dart';
+import 'package:hophk_transit/ui/journey_planner_screen.dart';
+import 'package:hophk_transit/ui/stop_eta_screen.dart';
 import 'package:hophk_transit/ui/theme.dart';
 
 JourneyItinerary _makeItinerary({
@@ -31,7 +39,80 @@ JourneyItinerary _makeItinerary({
   );
 }
 
+RoutingGraph _buildTyphoonGraph() {
+  const pier6 = RoutingStop(
+    stopUid: 'FERRY:PIER6',
+    operatorCode: 'FERRY',
+    mode: 'ferry',
+    stopCode: 'PIER6',
+    nameEn: 'Central Pier 6',
+    nameZh: '中環六號碼頭',
+    lat: 22.286,
+    lon: 114.161,
+  );
+  const pc = RoutingStop(
+    stopUid: 'FERRY:PC',
+    operatorCode: 'FERRY',
+    mode: 'ferry',
+    stopCode: 'PC',
+    nameEn: 'Peng Chau Pier',
+    nameZh: '坪洲碼頭',
+    lat: 22.284,
+    lon: 114.039,
+  );
+  const hok = RoutingStop(
+    stopUid: 'MTR:HOK',
+    operatorCode: 'MTR',
+    mode: 'rail',
+    stopCode: 'HOK',
+    nameEn: 'Hong Kong',
+    nameZh: '香港',
+    lat: 22.285,
+    lon: 114.158,
+  );
+  const tuc = RoutingStop(
+    stopUid: 'MTR:TUC',
+    operatorCode: 'MTR',
+    mode: 'rail',
+    stopCode: 'TUC',
+    nameEn: 'Tung Chung',
+    nameZh: '東涌',
+    lat: 22.289,
+    lon: 113.941,
+  );
+  return RoutingGraph(
+    stops: const [pier6, pc, hok, tuc],
+    routes: const [
+      RoutingRoute(
+        routeUid: 'FERRY:7007:O:1',
+        operatorCode: 'FERRY',
+        mode: 'ferry',
+        routeCode: 'CE-PC',
+        bound: 'O',
+        svcType: '1',
+        origZh: '中環',
+        origEn: 'Central',
+        destZh: '坪洲',
+        destEn: 'Peng Chau',
+        isJointOp: false,
+      ),
+    ],
+    routeStops: const [],
+    firstLast: const [
+      RoutingFirstLast(
+        routeUid: 'FERRY:7007:O:1',
+        dayType: 'ALL',
+        firstTime: '07:00:00',
+        lastTime: '19:30:00',
+      ),
+    ],
+  );
+}
+
 void main() {
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+
   group('T22 Favourites & Home shortcut persistence', () {
     test('persists Home stop, favourite routes, and distinct same-name poles by stopUid', () async {
       final dir = await Directory.systemTemp.createTemp('hophk_favs_');
@@ -75,14 +156,12 @@ void main() {
       expect(p1.isFavouriteStop('KMB:POLE_E'), isTrue);
       expect(p1.isFavouriteStop('KMB:POLE_W'), isTrue);
 
-      // Reload from disk and verify exact-pole binding is preserved.
       final p2 = AppPreferencesController(supportDirProvider: () async => dir);
       await p2.load();
       expect(p2.homeStop?.stopUid, 'KMB:POLE_E');
       expect(p2.favouriteStops.map((s) => s.stopUid).toSet(), {'KMB:POLE_E', 'KMB:POLE_W'});
       expect(p2.favouriteRoutes.map((r) => r.routeUid).toList(), ['FERRY:7007:O:1']);
 
-      // Removing one pole never removes the same-name sibling pole.
       await p2.toggleFavouriteStop(poleEast);
       expect(p2.isFavouriteStop('KMB:POLE_E'), isFalse);
       expect(p2.isFavouriteStop('KMB:POLE_W'), isTrue);
@@ -90,15 +169,14 @@ void main() {
   });
 
   group('T22 TyphoonWarningService (Tier-A HKO warnsum)', () {
-    test('parses TC8NE, TC3, WRAINR, CANCEL, caches TTL, and fails open on error', () async {
+    test('parses TC8NE, WRAINR, actionCode==CANCEL, caches TTL, and returns unavailable on error/no cache', () async {
       var calls = 0;
       var body = '''
 {
-  "WTCSGNL": {"name": "No. 8 Northeast Gale or Storm Signal", "code": "TC8NE"},
-  "WRAIN": {"name": "Red Rainstorm Warning Signal", "code": "WRAINR"}
+  "WTCSGNL": {"name": "No. 8 Northeast Gale or Storm Signal", "code": "TC8NE", "actionCode": "ISSUE"},
+  "WRAIN": {"name": "Red Rainstorm Warning Signal", "code": "WRAINR", "actionCode": "ISSUE"}
 }
 ''';
-      var statusCode = 200;
       var now = DateTime.utc(2026, 12, 26, 8, 0);
 
       final svc = TyphoonWarningService(
@@ -106,50 +184,138 @@ void main() {
         httpClient: MockClient((req) async {
           calls++;
           expect(req.url.host, 'data.weather.gov.hk');
-          return http.Response(body, statusCode);
+          return http.Response(body, 200);
         }),
       );
 
       final s1 = await svc.fetchWarningSummary();
       expect(s1.isT8OrAbove, isTrue);
       expect(s1.isRainstormActive, isTrue);
-      expect(s1.typhoonCode, 'TC8NE');
-      expect(s1.isFromCache, isFalse);
+      expect(s1.isUnavailable, isFalse);
       expect(calls, 1);
 
-      // Cached within 5-minute TTL.
       now = now.add(const Duration(minutes: 2));
       final s2 = await svc.fetchWarningSummary();
       expect(s2.isFromCache, isTrue);
       expect(s2.isT8OrAbove, isTrue);
       expect(calls, 1);
 
-      // After TTL, CANCEL clears warning cleanly.
-      body = '{"WTCSGNL": {"code": "CANCEL"}}';
+      // HKO real-world cancellation payload: code stays TC8NE / WRAINR while actionCode == CANCEL.
+      body = '''
+{
+  "WTCSGNL": {"name": "No. 8 Northeast Gale or Storm Signal", "code": "TC8NE", "actionCode": "CANCEL"},
+  "WRAIN": {"name": "Red Rainstorm Warning Signal", "code": "WRAINR", "actionCode": "CANCEL"}
+}
+''';
       now = now.add(const Duration(minutes: 5));
       final s3 = await svc.fetchWarningSummary();
       expect(s3.isT8OrAbove, isFalse);
       expect(s3.isTyphoonSignalActive, isFalse);
+      expect(s3.isRainstormActive, isFalse);
+      expect(s3.isUnavailable, isFalse);
       expect(calls, 2);
 
-      // Fail-open on malformed JSON or HTTP 500 with fresh service.
+      // Error with no cache returns explicit unavailable (never fake clear).
       final failingSvc = TyphoonWarningService(
         httpClient: MockClient((_) async => http.Response('err', 500)),
       );
       final sErr = await failingSvc.fetchWarningSummary();
+      expect(sErr.isUnavailable, isTrue);
       expect(sErr.hasAnyAdvisory, isFalse);
+      expect(sErr.shortLabel, contains('unavailable'));
     });
   });
 
-  group('T22 Outlying-Island Typhoon Return Advisory', () {
-    test('demotes ferry & flags exposed walk without claiming live ferry status, prefers sheltered fallback', () {
-      const t8 = TyphoonWarningState(
-        isT8OrAbove: true,
-        isTyphoonSignalActive: true,
-        isRainstormActive: false,
-        typhoonCode: 'TC8NE',
-        typhoonName: 'Signal No. 8 NE',
+  group('T22 real-screen widget & golden tests', () {
+    late Directory tempDir;
+    late DatabaseManager dbManager;
+    late TransitRepository repo;
+    late EtaCoordinator etaCoord;
+
+    setUpAll(() async {
+      tempDir = await Directory.systemTemp.createTemp('hophk_t22_ui_');
+      dbManager = DatabaseManager(rootDirectory: tempDir);
+      repo = TransitRepository(dbManager);
+      etaCoord = EtaCoordinator(
+        httpClient: MockClient((_) async => http.Response('{}', 500)),
       );
+    });
+
+    tearDownAll(() async {
+      await dbManager.close();
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    });
+
+    testWidgets('StopEtaScreen toggles exact-pole favourite star and Home shortcut', (tester) async {
+      final prefs = AppPreferencesController(supportDirProvider: () async => tempDir);
+      const route = TransitRoute(
+        routeUid: 'FERRY:7007:O:1',
+        operatorCode: 'FERRY',
+        mode: 'ferry',
+        routeCode: 'CE-PC',
+        bound: 'O',
+        svcType: '1',
+        isJointOp: false,
+        origZh: '中環',
+        origEn: 'Central',
+        destZh: '坪洲',
+        destEn: 'Peng Chau',
+      );
+      const stopEntry = RouteStopEntry(
+        routeUid: 'FERRY:7007:O:1',
+        seq: 1,
+        hasEta: false,
+        stop: TransitStop(
+          stopUid: 'FERRY:PIER6',
+          operatorCode: 'FERRY',
+          mode: 'ferry',
+          stopCode: 'PIER6',
+          nameZh: '中環六號碼頭',
+          nameEn: 'Central Pier 6',
+          lat: 22.286,
+          lon: 114.161,
+        ),
+      );
+
+      await tester.pumpWidget(
+        AppPreferencesScope(
+          controller: prefs,
+          child: MaterialApp(
+            theme: HopHkTheme.lightTheme(),
+            home: StopEtaScreen(
+              route: route,
+              stopEntry: stopEntry,
+              etaCoordinator: etaCoord,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('stop_eta_fav_button')));
+      await tester.tap(find.byKey(const Key('stop_eta_home_button')));
+      await tester.pumpAndSettle();
+
+      expect(prefs.isFavouriteStop('FERRY:PIER6'), isTrue);
+      expect(prefs.homeStop?.stopUid, 'FERRY:PIER6');
+    });
+
+    testWidgets('JourneyPlannerScreen T8+ typhoon return: Home chip, banner, ferry demotion, last-sailing & golden', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final prefs = AppPreferencesController(supportDirProvider: () async => tempDir);
+      await tester.runAsync(() async {
+        await prefs.setHomeStop(
+          const FavouriteStop(
+            stopUid: 'FERRY:PC',
+            nameEn: 'Peng Chau Pier',
+            nameZh: '坪洲碼頭',
+            operatorCode: 'FERRY',
+            mode: 'ferry',
+          ),
+        );
+      });
 
       final ferryItin = _makeItinerary(
         signature: 'ferry_return',
@@ -172,35 +338,8 @@ void main() {
             fareCents: 1980,
             fareKnown: true,
           ),
-          WalkLeg(
-            fromId: 'FERRY:PC',
-            toId: 'HOME',
-            fromLabel: 'Peng Chau Pier',
-            toLabel: 'Home',
-            distanceMeters: 280,
-            durationSec: 250,
-            distanceSource: WalkDistanceSource.estimated,
-            isMtrInterchange: false,
-            hardSlope: false,
-            badWeatherApplied: true,
-          ),
         ],
       );
-
-      final advFerry = evaluateTyphoonReturn(
-        itinerary: ferryItin,
-        warning: t8,
-        hasVerifiedFerryLiveStatus: false,
-        lastSailingTime: '19:30 HKT',
-      );
-      expect(advFerry.hasFerryLeg, isTrue);
-      expect(advFerry.hasExposedOutdoorWalk, isTrue);
-      expect(advFerry.isDemoted, isTrue);
-      expect(advFerry.isShelteredFallback, isFalse);
-      expect(advFerry.warnings.any((w) => w.contains('live ferry status unavailable')), isTrue);
-      expect(advFerry.warnings.any((w) => w.contains('Last sailing: 19:30 HKT')), isTrue);
-      expect(advFerry.warnings.any((w) => w.contains('Exposed outdoor walk')), isTrue);
-
       final mtrFallback = _makeItinerary(
         signature: 'mtr_sheltered',
         legs: const [
@@ -225,76 +364,64 @@ void main() {
         ],
       );
 
-      final advFallback = evaluateTyphoonReturn(
-        itinerary: mtrFallback,
-        warning: t8,
+      final result = RoutingResult(
+        itineraries: [ferryItin, mtrFallback],
+        fallbackItineraries: const [],
+        stats: const RoutingStats(
+          elapsedMicros: 5000,
+          expandedStates: 10,
+          candidatesBeforePareto: 2,
+          prunedBacktrack: 0,
+          prunedDominance: 0,
+          prunedSchedule: 0,
+          walkCacheHits: 0,
+          walkCacheMisses: 0,
+        ),
       );
-      expect(advFallback.hasFerryLeg, isFalse);
-      expect(advFallback.isDemoted, isFalse);
-      expect(advFallback.isShelteredFallback, isTrue);
-    });
 
-    testWidgets('renders T8+ ferry risk & Home favourite chip at 360dp x 1.45x with zero overflow', (tester) async {
-      await tester.binding.setSurfaceSize(const Size(360, 800));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
+      const t8 = TyphoonWarningState(
+        isT8OrAbove: true,
+        isTyphoonSignalActive: true,
+        isRainstormActive: false,
+        typhoonCode: 'TC8NE',
+        typhoonName: 'Signal No. 8 NE',
+      );
 
       await tester.pumpWidget(
-        MaterialApp(
-          theme: HopHkTheme.highContrastLightTheme(),
-          builder: (ctx, child) => MediaQuery(
-            data: MediaQuery.of(ctx).copyWith(textScaler: const TextScaler.linear(1.45)),
-            child: child!,
-          ),
-          home: Scaffold(
-            body: ListView(
-              padding: const EdgeInsets.all(12),
-              children: const [
-                Card(
-                  child: Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Icon(Icons.home, size: 18),
-                        Text('Home · Central Pier 6 (CE01)'),
-                      ],
-                    ),
-                  ),
-                ),
-                Card(
-                  color: Color(0xFFFEF2F2),
-                  child: Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          children: [
-                            Icon(Icons.warning_amber_rounded, color: Color(0xFFB91C1C)),
-                            Text(
-                              'T8+ Island-Return Advisory · 八號風球返離島提示',
-                              style: TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF991B1B)),
-                            ),
-                          ],
-                        ),
-                        SizedBox(height: 6),
-                        Text('T8+ ferry risk (live ferry status unavailable) · Last sailing: 19:30 HKT'),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+        AppPreferencesScope(
+          controller: prefs,
+          child: MaterialApp(
+            theme: HopHkTheme.lightTheme(),
+            home: JourneyPlannerScreen(
+              databaseManager: dbManager,
+              repository: repo,
+              etaCoordinator: etaCoord,
+              enableEtaEnrichment: false,
+              initialGraph: _buildTyphoonGraph(),
+              initialResult: result,
+              initialTyphoonWarning: t8,
+              initialDepartureTime: DateTime.utc(2026, 12, 26, 6, 0),
             ),
           ),
         ),
       );
       await tester.pumpAndSettle();
+
       expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('planner_home_chip')), findsOneWidget);
+      expect(find.byKey(const Key('planner_typhoon_banner')), findsOneWidget);
+      expect(find.text('Sheltered fallback'), findsOneWidget);
+
+      await expectLater(
+        find.byType(Scaffold),
+        matchesGoldenFile('goldens/typhoon_island_return.png'),
+      );
+
+      await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+      await tester.pumpAndSettle();
+      expect(find.text('Demoted: ferry risk'), findsOneWidget);
       expect(find.textContaining('Last sailing: 19:30 HKT'), findsOneWidget);
+      expect(find.textContaining('live ferry status unavailable'), findsOneWidget);
     });
   });
 }

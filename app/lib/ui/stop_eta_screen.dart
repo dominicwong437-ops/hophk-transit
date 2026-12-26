@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../data/app_preferences.dart';
 import '../data/models.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
@@ -79,10 +80,36 @@ class _StopEtaScreenState extends State<StopEtaScreen> {
     final route = widget.route;
     final res = _result;
 
+    final prefs = AppPreferencesScope.maybeOf(context);
+    final isFav = prefs?.isFavouriteStop(stop.stopUid) ?? false;
+    final isHome = prefs?.homeStop?.stopUid == stop.stopUid;
+    final favStop = FavouriteStop(
+      stopUid: stop.stopUid,
+      nameEn: stop.nameEn,
+      nameZh: stop.nameZh,
+      operatorCode: stop.operatorCode,
+      mode: stop.mode,
+      stopCode: stop.stopCode,
+    );
+
     return Scaffold(
       appBar: AppBar(
         title: Text('${route.routeCode} · Stop #${widget.stopEntry.seq}'),
         actions: [
+          if (prefs != null) ...[
+            IconButton(
+              key: const Key('stop_eta_fav_button'),
+              tooltip: isFav ? 'Remove favourite stop' : 'Favourite this stop',
+              onPressed: () => prefs.toggleFavouriteStop(favStop),
+              icon: Icon(isFav ? Icons.star : Icons.star_border),
+            ),
+            IconButton(
+              key: const Key('stop_eta_home_button'),
+              tooltip: isHome ? 'Clear Home stop' : 'Set as Home stop',
+              onPressed: () => prefs.setHomeStop(isHome ? null : favStop),
+              icon: Icon(isHome ? Icons.home : Icons.home_outlined),
+            ),
+          ],
           IconButton(
             tooltip: 'Refresh ETA',
             onPressed: _loading ? null : _loadEta,

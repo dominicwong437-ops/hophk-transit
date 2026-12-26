@@ -143,11 +143,14 @@ def load_gtfs_to_sqlite(
         tc_row = routes_tc.get(route_id, {})
         orig_zh, dest_zh = _split_long_name(tc_row.get("route_long_name", ""))
 
+        raw_short = r.get("route_short_name", "").strip()
+        route_code = (raw_short or route_id) if agency_id in ("TRAM", "FERRY") else raw_short
+
         accepted_routes[route_id] = {
             "route_id": route_id,
             "agency_id": agency_id,
             "mode": _mode_for_agency(agency_id),
-            "route_code": r.get("route_short_name", "").strip(),
+            "route_code": route_code,
             "is_joint_op": is_joint,
             "orig_en": orig_en,
             "dest_en": dest_en,

@@ -23,7 +23,8 @@ def test_gtfs_etl_allowlist_joint_and_quarantine() -> None:
     # Every allowlisted agency present with expected count (1 route each in fixture)
     assert set(report["agency_route_counts"].keys()) == ALLOWLIST_AGENCIES
     for agency in ALLOWLIST_AGENCIES:
-        assert report["agency_route_counts"][agency] == 1
+        expected = 3 if agency in ("TRAM", "FERRY") else 1
+        assert report["agency_route_counts"][agency] == expected
 
     # No excluded or unknown agency made it into route table
     operators = {r[0] for r in conn.execute("SELECT DISTINCT operator FROM route").fetchall()}
@@ -101,7 +102,7 @@ def test_gtfs_etl_integrity_pk_fk_and_contiguous_seq() -> None:
 
     # route_stop.seq contiguous (1..N) per route_uid
     route_uids = [r[0] for r in conn.execute("SELECT DISTINCT route_uid FROM route_stop").fetchall()]
-    assert len(route_uids) == 10
+    assert len(route_uids) == 14
     for ruid in route_uids:
         seqs = [
             r[0]

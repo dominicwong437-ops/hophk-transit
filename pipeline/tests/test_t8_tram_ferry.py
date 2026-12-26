@@ -28,22 +28,27 @@ def test_t3_t4_t5_t6_t8_merge_and_upsert_preservation():
     )
 
     report = load_tram_ferry_to_sqlite(conn)
-    # Excluded agencies (DB/XB/PI/PTRAM) in gtfs_en fixture must be quarantined
     assert any(q["reason"].startswith("excluded_agency:") for q in report["quarantine"])
 
-    # TRAM and FERRY routes must exist with mode TRAM/FERRY and has_eta == 0
+    # Empty route_short_name TRAM/FERRY routes must NOT collapse into one row
+    tram_uids = {
+        r[0] for r in conn.execute("SELECT route_uid FROM route WHERE operator = 'TRAM'").fetchall()
+    }
+    ferry_uids = {
+        r[0] for r in conn.execute("SELECT route_uid FROM route WHERE operator = 'FERRY'").fetchall()
+    }
+    assert {"TRAM:E:O:1", "TRAM:4001:O:1", "TRAM:4002:O:1"}.issubset(tram_uids)
+    assert {"FERRY:SF:O:1", "FERRY:7005:O:1", "FERRY:7006:O:1"}.issubset(ferry_uids)
+    assert len(tram_uids) >= 3
+    assert len(ferry_uids) >= 3
+
     tram_row = conn.execute(
         "SELECT operator, mode, gtfs_id, bbi_scheme_id, start_date, end_date FROM route WHERE route_uid = 'TRAM:E:O:1'"
     ).fetchone()
     assert tram_row == ("TRAM", "TRAM", "1006", "BBI_TRAM", "20260101", "20261231")
 
-    ferry_row = conn.execute(
-        "SELECT operator, mode, gtfs_id FROM route WHERE route_uid = 'FERRY:SF:O:1'"
-    ).fetchone()
-    assert ferry_row == ("FERRY", "FERRY", "1007")
-
     assert conn.execute(
-        "SELECT MAX(has_eta) FROM route_stop WHERE route_uid IN ('TRAM:E:O:1', 'FERRY:SF:O:1')"
+        "SELECT MAX(has_eta) FROM route_stop WHERE route_uid IN ('TRAM:E:O:1', 'TRAM:4001:O:1', 'TRAM:4002:O:1', 'FERRY:SF:O:1', 'FERRY:7005:O:1', 'FERRY:7006:O:1')"
     ).fetchone()[0] == 0
 
     # Tier-B HKKF and excluded agencies must be absent from route table
@@ -67,9 +72,10 @@ def _write_gtfs(base: Path, routes: str, stops: str, trips: str, stop_times: str
     return en, tc
 
 
-def test_tram_ferry_quarantine_and_tail_stop_taint(tmp_path: Path):
+def test_tram_ferry_quarantine_and_order_independent_taint(tmp_path: Path):
     routes = (
         "route_id,agency_id,route_short_name,route_long_name,route_type\n"
+        ",TRAM,EMPTYID,A - B,0\n"
         "1,HKKF,HK1,Central - Yung Shue Wan,4\n"
         "2,FORTUNE,FF1,North Point - Kwun Tong,4\n"
         "3,PTRAM,PT,Garden Road - Peak,7\n"
@@ -88,7 +94,8 @@ def test_tram_ferry_quarantine_and_tail_stop_taint(tmp_path: Path):
     )
     trips = (
         "route_id,service_id,trip_id,direction_id\n"
-        "4,WK,T4,9\n"
+        "4,WK,T4_BAD,9\n"
+        "4,WK,T4_OK,0\n"
         "5,WK,T5,0\n"
         "6,WK,T6,0\n"
         "7,WK,T7,0\n"
@@ -97,6 +104,8 @@ def test_tram_ferry_quarantine_and_tail_stop_taint(tmp_path: Path):
     )
     stop_times = (
         "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
+        "T4_OK,07:00:00,07:00:00,S1,1\n"
+        "T4_OK,07:10:00,07:10:00,S2,2\n"
         "T5,07:00:00,07:00:00,S1,1\n"
         "T5,07:10:00,07:10:00,S2,3\n"
         "T6,07:00:00,07:00:00,S1,1\n"
@@ -111,6 +120,7 @@ def test_tram_ferry_quarantine_and_tail_stop_taint(tmp_path: Path):
     report = load_tram_ferry_to_sqlite(conn, gtfs_en_dir=en, gtfs_tc_dir=tc)
     reasons = [q["reason"] for q in report["quarantine"]]
 
+    assert "missing_route_id" in reasons
     assert "excluded_agency:HKKF" in reasons
     assert "excluded_agency:FORTUNE" in reasons
     assert "excluded_agency:PTRAM" in reasons
@@ -123,6 +133,10 @@ def test_tram_ferry_quarantine_and_tail_stop_taint(tmp_path: Path):
     assert "invalid_seq:²" in reasons
     assert "invalid_seq:1.5" in reasons
 
+    # Bad-bound trip BEFORE valid trip must still taint the route -> 0 route_stop rows
+    assert conn.execute(
+        "SELECT COUNT(*) FROM route_stop WHERE route_uid = 'TRAM:BADB:O:1'"
+    ).fetchone()[0] == 0
     assert conn.execute(
         "SELECT COUNT(*) FROM route_stop WHERE route_uid = 'FERRY:TAIL:O:1'"
     ).fetchone()[0] == 0

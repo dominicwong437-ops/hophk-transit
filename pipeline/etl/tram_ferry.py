@@ -159,7 +159,17 @@ def load_tram_ferry_to_sqlite(
     for r in routes_en:
         route_id = r.get("route_id", "").strip()
         agency_id = r.get("agency_id", "").strip().upper()
-        route_code = r.get("route_short_name", "").strip().upper()
+        if not route_id:
+            quarantine.append(
+                {
+                    "entity": "route",
+                    "id": f"{agency_id}:",
+                    "reason": "missing_route_id",
+                }
+            )
+            continue
+        raw_short = r.get("route_short_name", "").strip().upper()
+        route_code = raw_short or route_id
         if agency_id in EXCLUDED_AGENCIES:
             quarantine.append(
                 {
@@ -210,6 +220,7 @@ def load_tram_ferry_to_sqlite(
     trip_to_route_uid: dict[str, tuple[str, str]] = {}  # trip_id -> (route_uid, agency_id)
     route_rows: dict[str, tuple[Any, ...]] = {}
     tainted_routes: set[str] = set()
+    tainted_route_ids: set[str] = set()
     route_uids_by_route_id: dict[str, set[str]] = defaultdict(set)
 
     for t in trips_en:
@@ -227,7 +238,7 @@ def load_tram_ferry_to_sqlite(
                     "reason": f"unknown_bound:{dir_id}",
                 }
             )
-            tainted_routes.update(route_uids_by_route_id.get(route_id, set()))
+            tainted_route_ids.add(route_id)
             continue
 
         bound = VALID_DIRECTION_TO_BOUND[dir_id]
@@ -258,6 +269,9 @@ def load_tram_ferry_to_sqlite(
             None,
             meta["source_id"],
         )
+
+    for rid in tainted_route_ids:
+        tainted_routes.update(route_uids_by_route_id.get(rid, set()))
 
     conn.executemany(
         """

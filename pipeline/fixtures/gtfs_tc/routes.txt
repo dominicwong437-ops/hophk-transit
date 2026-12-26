@@ -14,3 +14,7 @@ route_id,agency_id,route_short_name,route_long_name,route_type
 2003,PI,NR331,馬灣 - 荃灣,3
 2004,PTRAM,PT,花園道 - 山頂,7
 2005,UNK,X99,未知營辦商路線,3
+4001,TRAM,,筲箕灣 - 跑馬地,0
+4002,TRAM,,上環街市 - 銅鑼灣,0
+7005,FERRY,,中環 - 長洲,4
+7006,FERRY,,中環 - 梅窩,4

@@ -14,3 +14,7 @@ route_id,agency_id,route_short_name,route_long_name,route_type
 2003,PI,NR331,Ma Wan - Tsuen Wan,3
 2004,PTRAM,PT,Garden Road - The Peak,7
 2005,UNK,X99,Unknown Agency Route,3
+4001,TRAM,,Shau Kei Wan - Happy Valley,0
+4002,TRAM,,Western Market - Causeway Bay,0
+7005,FERRY,,Central - Cheung Chau,4
+7006,FERRY,,Central - Mui Wo,4

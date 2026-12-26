@@ -30,7 +30,7 @@ import sqlite3
 import tempfile
 import unicodedata
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -115,8 +115,38 @@ LIVE_OPERATOR_STOP_FLOORS: dict[str, int] = {
 EXPECTED_EXCLUDED_AGENCIES: frozenset[str] = frozenset({"DB", "XB", "PI", "PTRAM"})
 EXPECTED_API_ONLY_MODULES: frozenset[str] = frozenset({"kmb_lwb", "ctb"})
 
+# Narrow, expiring allowlist for verified upstream operator defects (never blind silencing).
+# Keyed strictly by (module, entity, id, reason). Expired entries revert to unexpected
+# automatically so the pipeline forces a live recheck after recheck_after.
+EXPECTED_UPSTREAM_DEFECT_EXCLUSIONS: dict[tuple[str, str, str, str], dict[str, str]] = {
+    (
+        "kmb_lwb",
+        "route_stop",
+        "76A:O:1:A5CCD492A487E458",
+        "orphan_stop:A5CCD492A487E458",
+    ): {
+        "evidence": (
+            "Live KMB /v1/transport/kmb/stop/A5CCD492A487E458 returns {\"data\":{}} "
+            "and stop is absent from /stop (6767 stops); GTFS static fallback preserved for KMB:76A:O:1."
+        ),
+        "recheck_after": "2027-01-26",
+    },
+    (
+        "kmb_lwb",
+        "route_stop_set",
+        "KMB:76A:O:1",
+        "gap_seq",
+    ): {
+        "evidence": (
+            "Resulting seq gap on KMB:76A:O:1 after dropping upstream-deleted stop "
+            "A5CCD492A487E458 (seq 5); GTFS static fallback preserved for KMB:76A:O:1."
+        ),
+        "recheck_after": "2027-01-26",
+    },
+}
 
-def is_expected_exclusion(item: dict[str, Any]) -> bool:
+
+def is_expected_exclusion(item: dict[str, Any], *, as_of: date | None = None) -> bool:
     """Return True only for strictly verified structural exclusions (never blind silencing).
 
     Expected classes:
@@ -126,11 +156,16 @@ def is_expected_exclusion(item: dict[str, Any]) -> bool:
     - KMB/CTB API-only special/event/cemetery/chartered/night-pass routes omitted
       from TD biweekly GTFS (`gtfs_lookup_miss`) and stops cascading strictly from
       those excluded routes (`orphan_route_from_gtfs_miss`). Genuine `orphan_route`
-      and `orphan_stop`/`gap_seq` defects remain unexpected.
+      remains unexpected.
+    - Confirmed, time-bounded upstream defects listed verbatim in
+      EXPECTED_UPSTREAM_DEFECT_EXCLUSIONS (currently only KMB `76A:O:1` deleted stop
+      `A5CCD492A487E458` and its resulting `gap_seq`, recheck after 2027-01-26). Any
+      other `orphan_stop` or `gap_seq` remains strictly unexpected.
     """
     reason = str(item.get("reason") or "").strip()
     module = str(item.get("module") or "").strip()
     entity = str(item.get("entity") or "").strip()
+    item_id = str(item.get("id") or "").strip()
     if reason == "excluded_agency":
         return str(item.get("agency_id") or "").strip().upper() in EXPECTED_EXCLUDED_AGENCIES
     if reason.startswith("excluded_agency:"):
@@ -142,6 +177,10 @@ def is_expected_exclusion(item: dict[str, Any]) -> bool:
         return True
     if reason == "orphan_route_from_gtfs_miss" and module in EXPECTED_API_ONLY_MODULES and entity == "route_stop":
         return True
+    defect_meta = EXPECTED_UPSTREAM_DEFECT_EXCLUSIONS.get((module, entity, item_id, reason))
+    if defect_meta is not None:
+        today = as_of if as_of is not None else datetime.now(timezone.utc).date()
+        return today <= date.fromisoformat(defect_meta["recheck_after"])
     return False
 
 
@@ -154,7 +193,11 @@ def _quarantine_reason_key(item: dict[str, Any]) -> str:
     return reason
 
 
-def classify_quarantine(quarantine: list[dict[str, Any]]) -> dict[str, Any]:
+def classify_quarantine(
+    quarantine: list[dict[str, Any]],
+    *,
+    as_of: date | None = None,
+) -> dict[str, Any]:
     """Split quarantine items into expected_excluded vs unexpected with module/reason counts."""
     expected_excluded: list[dict[str, Any]] = []
     unexpected: list[dict[str, Any]] = []
@@ -166,7 +209,7 @@ def classify_quarantine(quarantine: list[dict[str, Any]]) -> dict[str, Any]:
     for item in quarantine:
         mod = str(item.get("module") or "unknown")
         rkey = _quarantine_reason_key(item)
-        if is_expected_exclusion(item):
+        if is_expected_exclusion(item, as_of=as_of):
             expected_excluded.append(item)
             exp_by_mod[mod] += 1
             exp_by_reason[rkey] += 1

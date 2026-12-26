@@ -160,11 +160,13 @@ class _HopHkAppState extends State<HopHkApp> {
             builder: (context, child) {
               if (!large || child == null) return child ?? const SizedBox.shrink();
               final mq = MediaQuery.of(context);
+              final systemScale = mq.textScaler.scale(1.0);
+              final targetScale = systemScale > AppPreferencesController.largeTextScaleFactor
+                  ? systemScale
+                  : AppPreferencesController.largeTextScaleFactor;
               return MediaQuery(
                 data: mq.copyWith(
-                  textScaler: const TextScaler.linear(
-                    AppPreferencesController.largeTextScaleFactor,
-                  ),
+                  textScaler: TextScaler.linear(targetScale),
                 ),
                 child: child,
               );

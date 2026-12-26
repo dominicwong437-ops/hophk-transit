@@ -192,7 +192,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
               ),
               SizedBox(height: 4),
               Text(
-                'Includes known BBI discounts; unverified/expired/gap schemes excluded (NLB internal, MTR↔bus/AEL, kaito, Ferry).',
+                'Includes known operator BBI rules plus wiki cross-op rules (KMB↔TRAM, KMB↔AMS GMB [JoyYou excluded], select MTR↔GMB). Unverified, expired, or gap schemes are excluded (NLB internal, non-AMS GMB, MTR↔bus/AEL, kaito, Ferry).',
               ),
               SizedBox(height: 12),
               Text(

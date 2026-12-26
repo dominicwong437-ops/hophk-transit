@@ -58,6 +58,7 @@ ServiceDotStatus computeServiceDotStatus({
   required List<RoutingFirstLast> firstLastRows,
   required DateTime atUtc,
   required bool isPublicHoliday,
+  bool? prevDayIsPublicHoliday,
   required bool hasDisruption,
 }) {
   if (hasDisruption) return ServiceDotStatus.disrupted;
@@ -81,20 +82,30 @@ ServiceDotStatus computeServiceDotStatus({
       rows: firstLastRows,
       timeSec: timeSec + 86400,
       date: prevDay,
-      isPublicHoliday: false,
+      isPublicHoliday: prevDayIsPublicHoliday ?? false,
     );
     if (prevRem != null) {
       rem = prevRem;
     }
   }
   if (rem == null) {
-    final openNow = isWithinFirstLast(
+    final openToday = isWithinFirstLast(
       rows: firstLastRows,
       timeSec: timeSec,
       date: serviceDate,
       isPublicHoliday: isPublicHoliday,
     );
-    if (!openNow) return ServiceDotStatus.ended;
+    var openPrev = false;
+    if (!openToday && timeSec < 5 * 3600) {
+      final prevDay = serviceDate.subtract(const Duration(days: 1));
+      openPrev = isWithinFirstLast(
+        rows: firstLastRows,
+        timeSec: timeSec + 86400,
+        date: prevDay,
+        isPublicHoliday: prevDayIsPublicHoliday ?? false,
+      );
+    }
+    if (!openToday && !openPrev) return ServiceDotStatus.ended;
     return ServiceDotStatus.inService;
   }
   if (rem <= kNearLastServiceThresholdSec) {

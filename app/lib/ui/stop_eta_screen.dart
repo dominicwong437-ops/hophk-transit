@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/models.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
+import 'theme.dart';
 import 'widgets/eta_status_chip.dart';
 import 'widgets/operator_badge.dart';
 
@@ -242,23 +243,102 @@ class _StopEtaScreenState extends State<StopEtaScreen> {
     final entryStatus = parentStale
         ? EtaStatus.stale
         : (entry.isScheduled ? EtaStatus.scheduled : EtaStatus.live);
+    final large = HopHkTheme.isLargeText(context);
+    final countdownWidget = Text(
+      entry.formattedCountdown,
+      style: const TextStyle(
+        fontSize: 20,
+        fontWeight: FontWeight.w800,
+        color: Color(0xFF0F2D46),
+      ),
+    );
+    final destText = entry.destinationEn.isNotEmpty
+        ? entry.destinationEn
+        : entry.destinationZh;
+    final metaWrap = Wrap(
+      spacing: 10,
+      runSpacing: 4,
+      children: [
+        if (entry.etaTime != null)
+          Text(
+            _formatHktClock(entry.etaTime),
+            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+          ),
+        if (entry.platform != null)
+          Text(
+            'Platform ${entry.platform}',
+            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+          ),
+        if (entry.trainLength != null)
+          Text(
+            '${entry.trainLength}-car',
+            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+          ),
+        if (entry.isDelayed)
+          const Text(
+            'Delayed',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFFB91C1C),
+            ),
+          ),
+      ],
+    );
+    final avatar = CircleAvatar(
+      radius: 15,
+      backgroundColor: const Color(0xFFE2E8F0),
+      child: Text(
+        '$idx',
+        style: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          color: Color(0xFF0F2D46),
+        ),
+      ),
+    );
+    if (large) {
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 10,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  avatar,
+                  countdownWidget,
+                  EtaStatusChip(status: entryStatus),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                destText,
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              metaWrap,
+              if (entry.remarkEn != null && entry.remarkEn!.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text(
+                  entry.remarkEn!,
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Row(
           children: [
-            CircleAvatar(
-              radius: 15,
-              backgroundColor: const Color(0xFFE2E8F0),
-              child: Text(
-                '$idx',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF0F2D46),
-                ),
-              ),
-            ),
+            avatar,
             const SizedBox(width: 14),
             Expanded(
               child: Column(
@@ -268,9 +348,7 @@ class _StopEtaScreenState extends State<StopEtaScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          entry.destinationEn.isNotEmpty
-                              ? entry.destinationEn
-                              : entry.destinationZh,
+                          destText,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -284,45 +362,7 @@ class _StopEtaScreenState extends State<StopEtaScreen> {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 4,
-                    children: [
-                      if (entry.etaTime != null)
-                        Text(
-                          _formatHktClock(entry.etaTime),
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey.shade700,
-                          ),
-                        ),
-                      if (entry.platform != null)
-                        Text(
-                          'Platform ${entry.platform}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey.shade700,
-                          ),
-                        ),
-                      if (entry.trainLength != null)
-                        Text(
-                          '${entry.trainLength}-car',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey.shade700,
-                          ),
-                        ),
-                      if (entry.isDelayed)
-                        const Text(
-                          'Delayed',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFFB91C1C),
-                          ),
-                        ),
-                    ],
-                  ),
+                  metaWrap,
                   if (entry.remarkEn != null && entry.remarkEn!.isNotEmpty) ...[
                     const SizedBox(height: 3),
                     Text(
@@ -337,14 +377,7 @@ class _StopEtaScreenState extends State<StopEtaScreen> {
               ),
             ),
             const SizedBox(width: 12),
-            Text(
-              entry.formattedCountdown,
-              style: const TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w800,
-                color: Color(0xFF0F2D46),
-              ),
-            ),
+            countdownWidget,
           ],
         ),
       ),

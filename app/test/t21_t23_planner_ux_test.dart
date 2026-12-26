@@ -18,6 +18,7 @@ import 'package:hophk_transit/data/transit_repository.dart';
 import 'package:hophk_transit/data/update_manager.dart';
 import 'package:hophk_transit/eta/eta_coordinator.dart';
 import 'package:hophk_transit/eta/eta_models.dart';
+import 'package:hophk_transit/main.dart';
 import 'package:hophk_transit/routing/routing.dart';
 import 'package:hophk_transit/ui/journey_planner_screen.dart';
 import 'package:hophk_transit/ui/route_detail_screen.dart';
@@ -578,7 +579,7 @@ void main() {
       const longStop = RouteStopEntry(
         routeUid: 'KMB:999:O:1',
         seq: 1,
-        hasEta: false,
+        hasEta: true,
         stop: TransitStop(
           stopUid: 'KMB:LONG',
           operatorCode: 'KMB',
@@ -590,6 +591,37 @@ void main() {
           lon: 114.165,
         ),
       );
+      // 3. StopEtaScreen with live ETA entry card (hasEta: true) and long bilingual names
+      const longEtaDest = 'Ap Lei Chau Estate Bus Terminus via Aberdeen Tunnel Express';
+      final futureIso = DateTime.now().toUtc().add(const Duration(minutes: 5)).toIso8601String();
+      final fakeEtaCoord = EtaCoordinator(
+        httpClient: MockClient((req) async {
+          final body = '''
+{
+  "type": "ETA",
+  "version": "1.0",
+  "generated_timestamp": "$futureIso",
+  "data": [
+    {
+      "co": "KMB",
+      "route": "999X",
+      "dir": "O",
+      "service_type": 1,
+      "seq": 1,
+      "dest_en": "$longEtaDest",
+      "dest_tc": "鴨脷洲邨巴士總站（經香港仔隧道特快）",
+      "eta_seq": 1,
+      "eta": "$futureIso",
+      "rmk_en": "Scheduled departure",
+      "rmk_tc": "預定班次",
+      "data_timestamp": "$futureIso"
+    }
+  ]
+}
+''';
+          return http.Response(body, 200, headers: {'content-type': 'application/json; charset=utf-8'});
+        }),
+      );
       await tester.pumpWidget(
         MaterialApp(
           theme: HopHkTheme.highContrastLightTheme(),
@@ -600,7 +632,7 @@ void main() {
           home: StopEtaScreen(
             route: longRoute,
             stopEntry: longStop,
-            etaCoordinator: etaCoord,
+            etaCoordinator: fakeEtaCoord,
           ),
         ),
       );
@@ -610,8 +642,82 @@ void main() {
         'Pacific Place Admiralty Road Westbound Bus Interchange',
         'Ap Lei Chau Estate Bus Terminus via Aberdeen Tunnel',
       ]);
+      await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      _assertNoEllipsisOnTexts(tester, [longEtaDest]);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 15));
+    });
+
+    testWidgets('HopHkApp builder preserves OS text scale >= 1.4x and floors 1.0x to 1.4x', (tester) async {
+      final prefs = AppPreferencesController(
+        initialLargeTextMode: true,
+        supportDirProvider: () async => tempDir,
+      );
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(1.0)),
+          child: HopHkApp(
+            databaseManager: dbManager,
+            updateManager: updateManager,
+            etaCoordinator: etaCoord,
+            preferencesController: prefs,
+          ),
+        ),
+      );
+      await tester.pump();
+      final capturedAt1x = MediaQuery.textScalerOf(tester.element(find.byType(Scaffold).first)).scale(1.0);
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(1.8)),
+          child: HopHkApp(
+            databaseManager: dbManager,
+            updateManager: updateManager,
+            etaCoordinator: etaCoord,
+            preferencesController: prefs,
+          ),
+        ),
+      );
+      await tester.pump();
+      final capturedAt18x = MediaQuery.textScalerOf(tester.element(find.byType(Scaffold).first)).scale(1.0);
+
+      expect(capturedAt1x, closeTo(1.4, 0.001));
+      expect(capturedAt18x, greaterThanOrEqualTo(1.8));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 15));
+    });
+
+    test('computeServiceDotStatus uses Saturday dayType on Sunday 00:40 HKT post-midnight', () {
+      // Saturday-only overnight route running until 25:00:00 (01:00 Sun HKT).
+      // 2026-12-26 is Saturday; 2026-12-27 00:40 HKT = 2026-12-26 16:40 UTC.
+      const rows = [
+        RoutingFirstLast(
+          routeUid: 'CTB:N99:O:1',
+          dayType: 'sat',
+          firstTime: '22:00:00',
+          lastTime: '25:00:00',
+        ),
+      ];
+      final statusNearLast = computeServiceDotStatus(
+        firstLastRows: rows,
+        atUtc: DateTime.utc(2026, 12, 26, 16, 40),
+        isPublicHoliday: false,
+        prevDayIsPublicHoliday: false,
+        hasDisruption: false,
+      );
+      expect(statusNearLast, ServiceDotStatus.nearLastService);
+      // 2026-12-27 00:10 HKT = 2026-12-26 16:10 UTC (50m left on Sat service -> inService).
+      final statusOpen = computeServiceDotStatus(
+        firstLastRows: rows,
+        atUtc: DateTime.utc(2026, 12, 26, 16, 10),
+        isPublicHoliday: false,
+        prevDayIsPublicHoliday: false,
+        hasDisruption: false,
+      );
+      expect(statusOpen, ServiceDotStatus.inService);
     });
   });
 }

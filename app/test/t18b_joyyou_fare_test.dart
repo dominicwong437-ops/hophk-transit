@@ -318,7 +318,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('planner_info_dialog')), findsOneWidget);
       expect(
-        find.textContaining('unverified/expired/gap schemes excluded'),
+        find.textContaining('non-AMS GMB, MTR↔bus/AEL, kaito, Ferry'),
         findsOneWidget,
       );
       await tester.tap(find.text('Close'));

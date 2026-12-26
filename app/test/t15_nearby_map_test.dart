@@ -196,6 +196,173 @@ void main() {
       );
       expect(wrapped, isEmpty);
     });
+
+    test('Dense >600 bounds across >=3 operators represents every operator/area in clusters', () async {
+      final denseDir = Directory.systemTemp.createTempSync('hophk_t15_dense_b_');
+      try {
+        final dbPath = '${denseDir.path}/dense_bounds.db';
+        File('assets/seed/hophk_seed.db').copySync(dbPath);
+        final db = await databaseFactoryFfi.openDatabase(dbPath);
+        final maxRows = await db.rawQuery('SELECT COALESCE(MAX(rowid), 0) AS m FROM stop_rowid_map;');
+        var rowid = ((maxRows.first['m'] as int?) ?? 0) + 1;
+
+        final batch = db.batch();
+        // 300 CTB + 250 KMB + 200 MTR = 750 added poles (>600) spread across 3 distinct areas.
+        final specs = [
+          ('CTB', 'BUS', 300, 22.280, 114.150),
+          ('KMB', 'BUS', 250, 22.310, 114.170),
+          ('MTR', 'MTR', 200, 22.340, 114.190),
+        ];
+        for (final (op, mode, count, baseLat, baseLon) in specs) {
+          for (var i = 0; i < count; i++) {
+            final uid = 'DENSE_$op:${i.toString().padLeft(4, '0')}';
+            final lat = baseLat + (i % 10) * 0.0005;
+            final lon = baseLon + (i ~/ 10) * 0.0005;
+            batch.insert('stop', {
+              'stop_uid': uid,
+              'operator': op,
+              'mode': mode,
+              'stop_code': '$op$i',
+              'name_zh': '站$i',
+              'name_en': 'Stop $uid',
+              'lat': lat,
+              'lon': lon,
+              'active': 1,
+            });
+            batch.insert('stop_rowid_map', {'rowid': rowid, 'stop_uid': uid});
+            batch.rawInsert(
+              'INSERT INTO stop_rtree (id, min_lat, max_lat, min_lon, max_lon) VALUES (?, ?, ?, ?, ?);',
+              [rowid, lat, lat, lon, lon],
+            );
+            rowid++;
+          }
+        }
+        await batch.commit(noResult: true);
+        await db.close();
+
+        final denseBytes = File(dbPath).readAsBytesSync();
+        final mgr = DatabaseManager(
+          dbFactory: databaseFactoryFfi,
+          rootDirectory: Directory('${denseDir.path}/app'),
+          seedBytesLoader: () async => denseBytes,
+        );
+        await mgr.initialize();
+        try {
+          final denseRepo = TransitRepository(mgr);
+          final inBounds = await denseRepo.findStopsInBounds(
+            minLat: 22.27,
+            maxLat: 22.36,
+            minLon: 114.14,
+            maxLon: 114.21,
+          );
+          final denseOnly = inBounds.where((s) => s.stopUid.startsWith('DENSE_')).toList();
+          expect(denseOnly.length, equals(750));
+          expect(
+            denseOnly.map((s) => s.operatorCode).toSet(),
+            equals({'CTB', 'KMB', 'MTR'}),
+          );
+
+          final clusters = StopClusterer.cluster(inBounds, zoom: 13.0);
+          final representedOps = <String>{};
+          var totalDenseClustered = 0;
+          for (final c in clusters) {
+            for (final s in c.stops) {
+              if (s.stopUid.startsWith('DENSE_')) {
+                totalDenseClustered++;
+                representedOps.add(s.operatorCode);
+              }
+            }
+          }
+          expect(totalDenseClustered, equals(750));
+          expect(representedOps, equals({'CTB', 'KMB', 'MTR'}));
+        } finally {
+          await mgr.close();
+        }
+      } finally {
+        if (denseDir.existsSync()) denseDir.deleteSync(recursive: true);
+      }
+    });
+
+    test('Dense >400 nearby candidates never drop nearest late-sorting stop_uid', () async {
+      final denseDir = Directory.systemTemp.createTempSync('hophk_t15_dense_n_');
+      try {
+        final dbPath = '${denseDir.path}/dense_nearby.db';
+        File('assets/seed/hophk_seed.db').copySync(dbPath);
+        final db = await databaseFactoryFfi.openDatabase(dbPath);
+        final maxRows = await db.rawQuery('SELECT COALESCE(MAX(rowid), 0) AS m FROM stop_rowid_map;');
+        var rowid = ((maxRows.first['m'] as int?) ?? 0) + 1;
+
+        const centerLat = 22.5000;
+        const centerLon = 114.0000;
+        final batch = db.batch();
+        // 500 early-sorting CTB stops farther away (400m - 900m).
+        for (var i = 0; i < 500; i++) {
+          final uid = 'CTB:${i.toString().padLeft(4, '0')}';
+          final lat = centerLat + 0.0040 + (i % 50) * 0.00008;
+          final lon = centerLon + (i ~/ 50) * 0.0002;
+          batch.insert('stop', {
+            'stop_uid': uid,
+            'operator': 'CTB',
+            'mode': 'BUS',
+            'stop_code': 'C$i',
+            'name_zh': '遠',
+            'name_en': 'Far $i',
+            'lat': lat,
+            'lon': lon,
+            'active': 1,
+          });
+          batch.insert('stop_rowid_map', {'rowid': rowid, 'stop_uid': uid});
+          batch.rawInsert(
+            'INSERT INTO stop_rtree (id, min_lat, max_lat, min_lon, max_lon) VALUES (?, ?, ?, ?, ?);',
+            [rowid, lat, lat, lon, lon],
+          );
+          rowid++;
+        }
+        // Single late-sorting TRAM pole right at the query center (~11m away).
+        batch.insert('stop', {
+          'stop_uid': 'Z_TRAM:NEAREST',
+          'operator': 'TRAM',
+          'mode': 'TRAM',
+          'stop_code': 'ZN',
+          'name_zh': '最近電車站',
+          'name_en': 'Nearest Tram',
+          'lat': centerLat + 0.0001,
+          'lon': centerLon,
+          'active': 1,
+        });
+        batch.insert('stop_rowid_map', {'rowid': rowid, 'stop_uid': 'Z_TRAM:NEAREST'});
+        batch.rawInsert(
+          'INSERT INTO stop_rtree (id, min_lat, max_lat, min_lon, max_lon) VALUES (?, ?, ?, ?, ?);',
+          [rowid, centerLat + 0.0001, centerLat + 0.0001, centerLon, centerLon],
+        );
+        await batch.commit(noResult: true);
+        await db.close();
+
+        final denseBytes = File(dbPath).readAsBytesSync();
+        final mgr = DatabaseManager(
+          dbFactory: databaseFactoryFfi,
+          rootDirectory: Directory('${denseDir.path}/app'),
+          seedBytesLoader: () async => denseBytes,
+        );
+        await mgr.initialize();
+        try {
+          final denseRepo = TransitRepository(mgr);
+          final nearby = await denseRepo.findNearbyStops(
+            lat: centerLat,
+            lon: centerLon,
+            radiusMeters: 1200,
+            limit: 5,
+          );
+          expect(nearby.length, equals(5));
+          expect(nearby.first.stop.stopUid, equals('Z_TRAM:NEAREST'));
+          expect(nearby.first.distanceMeters, lessThan(25.0));
+        } finally {
+          await mgr.close();
+        }
+      } finally {
+        if (denseDir.existsSync()) denseDir.deleteSync(recursive: true);
+      }
+    });
   });
 
   group('StopClusterer (pure Dart)', () {

@@ -489,18 +489,24 @@ class TransitRepository {
     return v;
   }
 
+  /// Safety cap covering the full live HK dataset (~25k active poles) so dense
+  /// urban queries never truncate alphabetically before clustering or sorting.
+  static const int kMaxSpatialCandidateLimit = 30000;
+
   /// Queries active physical stops (exact poles never merged) intersecting the
   /// geographic bounding box via `stop_rtree` + `stop_rowid_map` + `stop`.
   ///
   /// Antimeridian-safe: if [minLon] > [maxLon], splits across ±180°.
   /// Invalid coordinates (`NaN`/`Infinity`/out of range) return an empty list safely.
+  /// Defaults to [kMaxSpatialCandidateLimit] (30,000) so clustering covers all
+  /// modes/areas in view without alphabetical `stop_uid` truncation.
   Future<List<TransitStop>> findStopsInBounds({
     required double minLat,
     required double maxLat,
     required double minLon,
     required double maxLon,
     String? modeFilter,
-    int limit = 500,
+    int limit = kMaxSpatialCandidateLimit,
   }) async {
     if (limit <= 0) return const [];
     if (!minLat.isFinite ||
@@ -538,6 +544,10 @@ class TransitRepository {
       double hiLon,
       int rowLimit,
     ) {
+      final centerLat = (latLo + latHi) * 0.5;
+      final centerLon = (loLon + hiLon) * 0.5;
+      final cosLat = math.cos(centerLat * math.pi / 180.0);
+      final cosLatSq = cosLat * cosLat;
       return _db.rawQuery(
         '''
         SELECT s.stop_uid, s.operator, s.mode, s.stop_code,
@@ -551,7 +561,8 @@ class TransitRepository {
           AND r.max_lon >= ?
           AND r.min_lon <= ?
           $modeClause
-        ORDER BY s.stop_uid
+        ORDER BY ((s.lat - ?) * (s.lat - ?) + (s.lon - ?) * (s.lon - ?) * ?) ASC,
+                 s.stop_uid ASC
         LIMIT ?;
         ''',
         [
@@ -560,6 +571,11 @@ class TransitRepository {
           loLon,
           hiLon,
           if (normMode != null) ...[normMode, normMode],
+          centerLat,
+          centerLat,
+          centerLon,
+          centerLon,
+          cosLatSq,
           rowLimit,
         ],
       );
@@ -593,7 +609,8 @@ class TransitRepository {
   }
 
   /// Queries nearby active physical stops around ([lat], [lon]) within [radiusMeters]
-  /// using `stop_rtree` + exact Haversine filtering and deterministic distance sorting.
+  /// using `stop_rtree` + full-candidate exact Haversine filtering and deterministic
+  /// distance sorting before applying [limit].
   ///
   /// Enriches returned poles with `stop_group`/`physical_stop_group` metadata and
   /// active serving routes when [includeRoutes] is true.
@@ -626,14 +643,15 @@ class TransitRepository {
       maxLon = _wrapLon(lon + dLon);
     }
 
-    final candidateCap = math.max(limit * 4, 400);
+    // Fetch all candidates in the radius box up to the full-dataset safety cap
+    // so nearest late-sorting stop_uids (e.g. TRAM:/MTR:/Z_) are never truncated.
     final candidates = await findStopsInBounds(
       minLat: minLat,
       maxLat: maxLat,
       minLon: minLon,
       maxLon: maxLon,
       modeFilter: modeFilter,
-      limit: candidateCap,
+      limit: kMaxSpatialCandidateLimit,
     );
     if (candidates.isEmpty) return const [];
 

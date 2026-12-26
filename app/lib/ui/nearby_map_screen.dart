@@ -10,6 +10,7 @@
 // - Bottom sheet grouped by mode/operator with serving routes + ETA & Planner origin/dest actions
 
 import 'dart:async';
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:flutter_map/flutter_map.dart';
@@ -25,6 +26,13 @@ import '../map/stop_clusterer.dart';
 import 'stop_eta_screen.dart';
 import 'theme.dart';
 import 'widgets/operator_badge.dart';
+
+const int _kIsolateClusterThreshold = 2000;
+
+List<StopCluster> _clusterStopsInIsolate((List<TransitStop>, double) args) {
+  final (stops, zoom) = args;
+  return StopClusterer.cluster(stops, zoom: zoom);
+}
 
 class _ModeChipSpec {
   const _ModeChipSpec(this.code, this.label, this.icon);
@@ -229,6 +237,16 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
     );
   }
 
+  Future<List<StopCluster>> _computeClusters(
+    List<TransitStop> stops,
+    double zoom,
+  ) async {
+    if (stops.length > _kIsolateClusterThreshold) {
+      return Isolate.run(() => _clusterStopsInIsolate((stops, zoom)));
+    }
+    return StopClusterer.cluster(stops, zoom: zoom);
+  }
+
   Future<void> _refreshStops({LatLngBounds? visibleBounds}) async {
     final seq = ++_querySeq;
     final bounds = visibleBounds ?? _fallbackBounds(_center, _zoom);
@@ -242,7 +260,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
           minLon: bounds.west,
           maxLon: bounds.east,
           modeFilter: modeArg,
-          limit: 600,
+          limit: TransitRepository.kMaxSpatialCandidateLimit,
         ),
         widget.repository.findNearbyStops(
           lat: _center.latitude,
@@ -256,9 +274,11 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
       if (!mounted || seq != _querySeq) return;
       final inBounds = results[0] as List<TransitStop>;
       final nearby = results[1] as List<NearbyStopInfo>;
+      final clusters = await _computeClusters(inBounds, _zoom);
+      if (!mounted || seq != _querySeq) return;
       setState(() {
         _boundsStops = inBounds;
-        _clusters = StopClusterer.cluster(inBounds, zoom: _zoom);
+        _clusters = clusters;
         _nearbyStops = nearby;
         _loading = false;
       });
@@ -333,6 +353,19 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
     }
   }
 
+  Future<void> _reclusterTo(LatLng target, double nextZoom) async {
+    final seq = ++_querySeq;
+    final snapshot = _boundsStops;
+    setState(() {
+      _center = target;
+      _zoom = nextZoom;
+    });
+    _moveMapSafely(target, nextZoom);
+    final clusters = await _computeClusters(snapshot, nextZoom);
+    if (!mounted || seq != _querySeq) return;
+    setState(() => _clusters = clusters);
+  }
+
   void _onClusterTap(StopCluster cluster) {
     if (cluster.isCluster) {
       if (_zoom >= kExactPoleZoomThreshold - 0.1) {
@@ -342,13 +375,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
           18.0,
           math.max(_zoom + 2.0, cluster.count <= 4 ? kExactPoleZoomThreshold : _zoom + 2.0),
         );
-        final target = LatLng(cluster.lat, cluster.lon);
-        setState(() {
-          _center = target;
-          _zoom = nextZoom;
-          _clusters = StopClusterer.cluster(_boundsStops, zoom: nextZoom);
-        });
-        _moveMapSafely(target, nextZoom);
+        _reclusterTo(LatLng(cluster.lat, cluster.lon), nextZoom);
       }
     } else {
       _showPolesSheet([cluster.representative]);
@@ -591,14 +618,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                         icon: Icons.add,
                         onPressed: () {
                           final next = math.min(19.0, _zoom + 1.0);
-                          setState(() {
-                            _zoom = next;
-                            _clusters = StopClusterer.cluster(
-                              _boundsStops,
-                              zoom: next,
-                            );
-                          });
-                          _moveMapSafely(_center, next);
+                          _reclusterTo(_center, next);
                         },
                       ),
                       const SizedBox(height: 6),
@@ -607,14 +627,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                         icon: Icons.remove,
                         onPressed: () {
                           final next = math.max(9.0, _zoom - 1.0);
-                          setState(() {
-                            _zoom = next;
-                            _clusters = StopClusterer.cluster(
-                              _boundsStops,
-                              zoom: next,
-                            );
-                          });
-                          _moveMapSafely(_center, next);
+                          _reclusterTo(_center, next);
                         },
                       ),
                     ],

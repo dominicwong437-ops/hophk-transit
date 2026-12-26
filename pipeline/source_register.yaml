@@ -375,11 +375,11 @@
 - source_id: landsd_igeocom
   operator: LANDSD
   data_type: static
-  url: https://data.gov.hk/en-data/dataset/hk-landsd-openmap-igeocom
+  url: https://data.gov.hk/en-data/dataset/hk-landsd-openmap-development-hkms-digital-geocom
   method: GET
   licence_tier: A
   licence_url: https://data.gov.hk/en/terms-and-conditions
-  checked_at: "2026-12-26T06:38:47Z"
+  checked_at: "2026-12-26T07:02:38Z"
   http_status: 200
   notes: "LandsD iGeoCom GeoJSON/CSV railway-access points (LRT stop coordinates). Attribution: Government of the HKSAR / Lands Department."
 

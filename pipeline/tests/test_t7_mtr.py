@@ -69,14 +69,16 @@ def test_t3_t4_t5_t6_t8_t7_merge_and_upsert_preservation():
         "SELECT COUNT(*) FROM stop WHERE stop_uid IN ('MTR:HOK', 'AEL:HOK')"
     ).fetchone()[0] == 2
 
-    # Separate fare_matrix rows for MTR:HOK->MTR:KOW vs AEL:HOK->AEL:KOW (no PK collision)
-    fare_ops = {
-        r[0]
-        for r in conn.execute(
-            "SELECT from_stop_uid FROM fare_matrix WHERE from_stop_uid IN ('MTR:HOK', 'AEL:HOK') AND to_stop_uid IN ('MTR:KOW', 'AEL:KOW') AND fare_type = 'oct_adult'"
-        ).fetchall()
-    }
-    assert fare_ops == {"MTR:HOK", "AEL:HOK"}
+    # Domestic shared pair HOK->KOW without OPERATOR must emit MTR only (never AEL $5.50)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fare_matrix WHERE from_stop_uid = 'AEL:HOK' AND to_stop_uid = 'AEL:KOW'"
+    ).fetchone()[0] == 0
+    assert conn.execute(
+        "SELECT cents, operator FROM fare_matrix WHERE from_stop_uid = 'MTR:HOK' AND to_stop_uid = 'MTR:KOW' AND fare_type = 'oct_adult'"
+    ).fetchone() == (550, "MTR")
+    assert conn.execute(
+        "SELECT cents, operator FROM fare_matrix WHERE from_stop_uid = 'AEL:HOK' AND to_stop_uid = 'AEL:AIR' AND fare_type = 'oct_adult'"
+    ).fetchone() == (11500, "AEL")
 
     # All fare_matrix rows written by T7 have route_uid IS NULL
     assert conn.execute(

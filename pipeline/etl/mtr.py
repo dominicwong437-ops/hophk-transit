@@ -766,7 +766,11 @@ def load_mtr_x4_to_sqlite(
                 continue
             shared_ops = [explicit_op] if explicit_op in src_ops and explicit_op in dst_ops else []
         else:
-            shared_ops = sorted(set(src_ops.keys()) & set(dst_ops.keys()))
+            common = set(src_ops.keys()) & set(dst_ops.keys())
+            if "MTR" in common and "AEL" in common:
+                shared_ops = ["MTR"]
+            else:
+                shared_ops = sorted(common)
 
         if not shared_ops:
             quarantine.append(

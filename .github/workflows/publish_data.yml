@@ -221,6 +221,15 @@ jobs:
             hophk-t10-raw-${{ steps.meta.outputs.cache_date }}-
             hophk-t10-raw-
 
+      - name: Restore decoupled long-TTL GMB stop cache
+        id: cache_gmb_stops
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: /tmp/t10_gmb_stops_cache
+          key: hophk-t10-gmb-stops-v1-${{ hashFiles('pipeline/data/gmb_stops_seed.meta.json') }}
+          restore-keys: |
+            hophk-t10-gmb-stops-v1-
+
       - name: Fetch live Tier-A sources into snapshot layout
         env:
           INPUT_IGEOCOM_URL: ${{ inputs.igeocom_url }}
@@ -228,8 +237,8 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf /tmp/t10_build
-          mkdir -p /tmp/t10_raw /tmp/t10_build
-          ARGS=(--out /tmp/t10_raw)
+          mkdir -p /tmp/t10_raw /tmp/t10_gmb_stops_cache /tmp/t10_build
+          ARGS=(--out /tmp/t10_raw --gmb-stop-cache-dir /tmp/t10_gmb_stops_cache --gmb-refresh-limit 100)
           if [ -n "${INPUT_IGEOCOM_URL}" ]; then
             ARGS+=(--igeocom-url "${INPUT_IGEOCOM_URL}")
           fi
@@ -241,6 +250,13 @@ jobs:
         with:
           path: /tmp/t10_raw
           key: hophk-t10-raw-${{ steps.meta.outputs.cache_date }}-${{ hashFiles('pipeline/source_register.yaml', 'pipeline/fetch_live.py') }}-${{ github.run_id }}
+
+      - name: Save decoupled long-TTL GMB stop cache (always)
+        if: always()
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: /tmp/t10_gmb_stops_cache
+          key: hophk-t10-gmb-stops-v1-${{ hashFiles('pipeline/data/gmb_stops_seed.meta.json') }}-${{ github.run_id }}
 
       - name: Build strict production SQLite DB (no --allow-quarantine)
         env:

@@ -1,6 +1,6 @@
 # HopHK Transit — Project State
 
-- **last_seq:** 9 (room `66YxwAI1DENA`; prior room `8KuLXDDOrzyh` closed at seq 40)
+- **last_seq:** 15 (room `66YxwAI1DENA`; prior room `8KuLXDDOrzyh` closed at seq 40)
 - **updated_at:** 2026-12-26
 
 ## Locked Decisions
@@ -12,6 +12,7 @@
   - TD GTFS (`td_gtfs_en` / `td_gtfs_tc`): `KMB`, `LWB`, `CTB`, `GMB`, `NLB`, `TRAM`, `FERRY`, `LRTFeeder`, plus joint-op `KMB+CTB` and `LWB+CTB` (`is_joint_op=1`, no double-count). All 58 Tier-A TD GTFS `FERRY` routes accepted static-only (`has_eta=0`); NO HKKF/Fortune API or ETA adapters.
   - Non-GTFS static/ETA: `MTR/AEL`, `LRT`, `MTR_BUS`, `KMB/LWB`, `CTB`, `NLB`, `GMB` (all 7 direct Tier-A ETA adapters implemented in `app/lib/eta/` with timeout, per-operator fault isolation, and explicit Live/Scheduled/Stale/Static Only/Error labels).
   - **MTR/AEL/LRT coords (T10b-fix5):** Curated OSM Overpass snapshot (`pipeline/data/osm_rail_stations.json`, `source_id: osm_rail_stations`, ODbL 1.0, `coord_source=osm_odbl`, 97 MTR/AEL + 68 LRT = 100% matched) replaces CSDI MST (no geometry) and LandsD iGeoCom (503). Gate: >=95% each (`osm_rail_coord_coverage`). NO live Overpass call in `publish_data.yml`.
+  - **GMB stops incremental seed (T10b-fix7):** Compact Tier-A seed `pipeline/data/gmb_stops_seed.json.gz` (4,796 stops, 0 quarantined, 195,714 bytes gz) + provenance/SHA-256 sidecar `pipeline/data/gmb_stops_seed.meta.json`. `fetch_live.py` fails closed on corrupt seed (no silent full refetch hammering), fetches ONLY missing/new `stop_id`s (fail-closed) + rotating oldest refresh `<=100/run` (30d TTL; stale-but-present usable with stale count logged), backed by a decoupled long-TTL GHA cache (`/tmp/t10_gmb_stops_cache`).
   - **Canonical `route_uid` notes:** `GMB svc_type := route_id` (`= GTFS route_id`), so `route_uid = "GMB:{route_code}:{bound}:{route_id}"` with `route.route_code = "{region}-{route_code}"` in `gmb.py`. `TRAM/FERRY route_code := route_short_name or route_id` in both `td_gtfs.py` and `tram_ferry.py`.
 - **Exclusions:** `DB`, `XB`, `PI`, `PTRAM` (excluded GTFS agencies), `Fortune` ferry ETA, `HKKF` ETA (Tier B deferred), `TRAM` ETA (no open API).
 - **Phases & Gates:** P1a = T0–T12 (direct ETA + basic search UI; place search & traffic/MTR disruption feeds deferred to P2). Pause after each major phase for fresh handoff + Doll sign-off. Pre-build/pre-deploy gate required before T9/T10/T11/deploys (design check, Muse review PASS, CI green, artifact smoke test, delta sanity, rollback path).
@@ -31,6 +32,6 @@
 | T8 | Tram/Ferry ETL (`tram_ferry.py`, static-only via TD GTFS) | PASS (`638c3f9`) |
 | T9 | SQLite packaging + quality gates (DDL v2, offline dry-run manifest, quarantine classification) | PASS (`148ebf4`) |
 | T10a | Offline sign/verify, delta gate, rollback, live fetcher, dry-run publish workflow | PASS (`e2e8932`) |
-| T10b | Live key pinning (`k1`+`k2`), `--prod` build mode, live adapters & publish workflow wiring | CODE PASS (`01baa8b`; pending live `workflow_dispatch`) |
-| T11 | Flutter seed (`assets/seed/hophk_seed.db` fixture-built + live Pages URL config) + fail-closed Ed25519 atomic updater & LKG rollback | IN REVIEW (combined T11+T12) |
-| T12 | Flutter direct Tier-A ETA adapters (7 live ops + static-only TRAM/FERRY/LRTFeeder) + FTS5/alias route search, detail & stop ETA UI (P1a exit candidate) | IN REVIEW (combined T11+T12; pending Muse+Gemini dual PASS -> Doll sign-off) |
+| T10b | Live key pinning (`k1`+`k2`), `--prod` build mode, live adapters & publish workflow wiring (fix7: incremental GMB stop seed + 30d decoupled cache) | IN REVIEW (fix7; pending Muse+Gemini dual PASS -> Doll retriggers live `workflow_dispatch`) |
+| T11 | Flutter seed (`assets/seed/hophk_seed.db` fixture-built + live Pages URL config) + fail-closed Ed25519 atomic updater & LKG rollback | PASS (`6013ca1`) |
+| T12 | Flutter direct Tier-A ETA adapters (7 live ops + static-only TRAM/FERRY/LRTFeeder) + FTS5/alias route search, detail & stop ETA UI (P1a exit) | PASS (`6013ca1`) |

@@ -21,6 +21,7 @@ import gzip
 import hashlib
 import io
 import json
+import math
 import os
 import random
 import stat
@@ -40,11 +41,14 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_REGISTER_PATH = REPO_ROOT / "pipeline" / "source_register.yaml"
+DEFAULT_GMB_SEED_PATH = REPO_ROOT / "pipeline" / "data" / "gmb_stops_seed.json.gz"
+DEFAULT_GMB_SEED_META_PATH = REPO_ROOT / "pipeline" / "data" / "gmb_stops_seed.meta.json"
 
 RETRYABLE_HTTP_STATUS = frozenset({403, 429, 500, 502, 503, 504})
 MAX_GTFS_FILES = 100
 MAX_GTFS_UNCOMPRESSED_BYTES = 250 * 1024 * 1024
 MAX_DECOMPRESSED_BYTES = 250 * 1024 * 1024
+MAX_GMB_SEED_RAW_BYTES = 50 * 1024 * 1024
 DEFAULT_MIN_INTERVAL_SEC = 0.2
 DEFAULT_HOST_MIN_INTERVALS: dict[str, float] = {
     "data.etabus.gov.hk": 1.0,
@@ -55,6 +59,10 @@ COOLDOWN_SCHEDULE_403_429: tuple[float, ...] = (5.0, 15.0, 30.0, 60.0, 60.0)
 COOLDOWN_CAP_SEC = 60.0
 DEFAULT_MAX_RETRIES = 5
 CACHE_TTL_SEC = 86400.0
+GMB_STOP_TTL_SEC = 30.0 * 86400.0
+DEFAULT_GMB_REFRESH_LIMIT = 100
+GMB_HK_LAT_MIN, GMB_HK_LAT_MAX = 22.1, 22.6
+GMB_HK_LON_MIN, GMB_HK_LON_MAX = 113.8, 114.5
 DEFAULT_MAX_WORKERS = 8
 MAX_WORKERS = 8
 PROGRESS_EVERY_FETCHES = 100
@@ -632,6 +640,195 @@ def _parse_positive_int(value: Any) -> int | None:
     return None
 
 
+def _parse_utc_iso(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _validate_gmb_stop_entry(stop_id: str, entry: Any) -> tuple[dict[str, Any] | None, str | None]:
+    sid = str(stop_id).strip()
+    if not sid or not sid.isascii() or not sid.isdigit() or int(sid) <= 0:
+        return None, "invalid_stop_id"
+    if not isinstance(entry, dict):
+        return None, "entry_not_object"
+    lat_raw = entry.get("lat")
+    lon_raw = entry.get("lon")
+    if isinstance(lat_raw, bool) or isinstance(lon_raw, bool):
+        return None, "coords_bool"
+    try:
+        lat = float(lat_raw)
+        lon = float(lon_raw)
+    except (TypeError, ValueError):
+        return None, "coords_parse_error"
+    if not (math.isfinite(lat) and math.isfinite(lon)):
+        return None, "coords_nonfinite"
+    if not (GMB_HK_LAT_MIN <= lat <= GMB_HK_LAT_MAX and GMB_HK_LON_MIN <= lon <= GMB_HK_LON_MAX):
+        return None, "coords_out_of_hk_bounds"
+    name_tc = str(entry.get("name_tc") or "").strip()
+    name_en = str(entry.get("name_en") or "").strip()
+    fetched_at = str(entry.get("fetched_at") or "").strip()
+    if not fetched_at:
+        return None, "missing_fetched_at"
+    return {
+        "name_tc": name_tc,
+        "name_en": name_en,
+        "lat": lat,
+        "lon": lon,
+        "fetched_at": fetched_at,
+    }, None
+
+
+def resolve_gmb_seed_meta_path(seed_path: Path, meta_path: Path | None = None) -> Path:
+    if meta_path is not None:
+        return Path(meta_path)
+    sp = Path(seed_path)
+    if sp.name.endswith(".json.gz"):
+        return sp.with_name(sp.name[:-len(".json.gz")] + ".meta.json")
+    return sp.with_suffix(".meta.json")
+
+
+def load_gmb_stops_seed(
+    seed_path: Path = DEFAULT_GMB_SEED_PATH,
+    meta_path: Path | None = None,
+    *,
+    max_raw_bytes: int = MAX_GMB_SEED_RAW_BYTES,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Load and verify compact GMB stops seed fail-closed (no silent fallback on corruption)."""
+    sp = Path(seed_path)
+    mp = resolve_gmb_seed_meta_path(sp, meta_path)
+    if not sp.exists():
+        raise FetchError(f"GMB stops seed missing: {sp}")
+    if not mp.exists():
+        raise FetchError(f"GMB stops seed metadata sidecar missing: {mp}")
+
+    try:
+        meta = json.loads(mp.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise FetchError(f"Corrupt GMB stops seed metadata '{mp}': {exc}") from exc
+    if not isinstance(meta, dict):
+        raise FetchError(f"Corrupt GMB stops seed metadata '{mp}': expected JSON object")
+
+    expected_gz_sha = meta.get("gz_sha256")
+    expected_raw_sha = meta.get("raw_sha256")
+    expected_count = meta.get("stop_count")
+    if not isinstance(expected_gz_sha, str) or len(expected_gz_sha) != 64:
+        raise FetchError(f"Corrupt GMB stops seed metadata '{mp}': missing/invalid gz_sha256")
+    if not isinstance(expected_raw_sha, str) or len(expected_raw_sha) != 64:
+        raise FetchError(f"Corrupt GMB stops seed metadata '{mp}': missing/invalid raw_sha256")
+    if not isinstance(expected_count, int) or isinstance(expected_count, bool) or expected_count <= 0:
+        raise FetchError(f"Corrupt GMB stops seed metadata '{mp}': invalid stop_count")
+
+    try:
+        gz_bytes = sp.read_bytes()
+    except OSError as exc:
+        raise FetchError(f"Failed reading GMB stops seed '{sp}': {exc}") from exc
+
+    actual_gz_sha = _sha256_bytes(gz_bytes)
+    if actual_gz_sha != expected_gz_sha:
+        raise FetchError(
+            f"Corrupt GMB stops seed '{sp}': gz_sha256 mismatch ({actual_gz_sha} != {expected_gz_sha})"
+        )
+
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(gz_bytes), mode="rb") as gf:
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = gf.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_raw_bytes:
+                    raise FetchError(
+                        f"Corrupt GMB stops seed '{sp}': decompressed size exceeds cap ({total} > {max_raw_bytes})"
+                    )
+                chunks.append(chunk)
+            raw_bytes = b"".join(chunks)
+    except FetchError:
+        raise
+    except (OSError, EOFError) as exc:
+        raise FetchError(f"Corrupt GMB stops seed '{sp}': invalid gzip payload ({exc})") from exc
+
+    actual_raw_sha = _sha256_bytes(raw_bytes)
+    if actual_raw_sha != expected_raw_sha:
+        raise FetchError(
+            f"Corrupt GMB stops seed '{sp}': raw_sha256 mismatch ({actual_raw_sha} != {expected_raw_sha})"
+        )
+
+    try:
+        payload = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise FetchError(f"Corrupt GMB stops seed '{sp}': invalid UTF-8 JSON ({exc})") from exc
+    if not isinstance(payload, dict) or payload.get("schema_version") != 1:
+        raise FetchError(f"Corrupt GMB stops seed '{sp}': expected schema_version=1 JSON object")
+
+    raw_stops = payload.get("stops")
+    if not isinstance(raw_stops, dict) or not raw_stops:
+        raise FetchError(f"Corrupt GMB stops seed '{sp}': missing/empty stops map")
+    if len(raw_stops) != expected_count:
+        raise FetchError(
+            f"Corrupt GMB stops seed '{sp}': stop_count mismatch ({len(raw_stops)} != {expected_count})"
+        )
+
+    validated: dict[str, dict[str, Any]] = {}
+    for sid, entry in raw_stops.items():
+        clean, err = _validate_gmb_stop_entry(str(sid), entry)
+        if err is not None or clean is None:
+            raise FetchError(f"Corrupt GMB stops seed '{sp}': stop_id={sid!r} invalid ({err})")
+        validated[str(sid).strip()] = clean
+
+    return validated, meta
+
+
+def load_gmb_stop_cache(cache_dir: Path) -> dict[str, dict[str, Any]]:
+    """Load decoupled long-TTL GMB stop cache (returns {} if absent or unreadable)."""
+    cache_path = Path(cache_dir) / "gmb_stops_cache.json"
+    if not cache_path.exists():
+        return {}
+    try:
+        payload = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    if not isinstance(payload, dict) or payload.get("schema_version") != 1:
+        return {}
+    raw_stops = payload.get("stops")
+    if not isinstance(raw_stops, dict):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for sid, entry in raw_stops.items():
+        clean, err = _validate_gmb_stop_entry(str(sid), entry)
+        if err is None and clean is not None:
+            out[str(sid).strip()] = clean
+    return out
+
+
+def save_gmb_stop_cache(
+    cache_dir: Path,
+    stops: dict[str, dict[str, Any]],
+    *,
+    ttl_sec: float = GMB_STOP_TTL_SEC,
+) -> Path:
+    cache_dir = Path(cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_path = cache_dir / "gmb_stops_cache.json"
+    payload = {
+        "schema_version": 1,
+        "ttl_sec": int(ttl_sec),
+        "updated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "stop_count": len(stops),
+        "stops": dict(sorted(stops.items())),
+    }
+    _write_json_atomic(cache_path, payload)
+    return cache_path
+
+
 def _read_json_rel(fetcher: LiveFetcher, rel_path: str, content_type: str = "") -> Any:
     path = fetcher._safe_resolve_path(rel_path)
     raw = path.read_bytes()
@@ -724,13 +921,18 @@ def fetch_all_tier_a_snapshots(
     log_fn: Callable[[str], None] | None = None,
     progress_every: int = PROGRESS_EVERY_FETCHES,
     progress_interval_sec: float = PROGRESS_INTERVAL_SEC,
+    gmb_seed_path: Path | None = DEFAULT_GMB_SEED_PATH,
+    gmb_seed_meta_path: Path | None = None,
+    gmb_stop_cache_dir: Path | None = None,
+    gmb_refresh_limit: int = DEFAULT_GMB_REFRESH_LIMIT,
+    gmb_stop_ttl_sec: float = GMB_STOP_TTL_SEC,
 ) -> dict[str, Any]:
     """Fetch all Tier-A sources and materialize exact snapshot layout for all 7 ETL loaders.
 
     Runs the 6 operator stages across a bounded thread pool (<= 8 workers) with strict
     per-host pacing locks, fail-fast cancellation on the first error, deterministic
     record/manifest ordering, and flushed progress logging.
-    Fails closed on any fetch/parse/zip error without writing raw_manifest.json.
+    Fails closed on any fetch/parse/zip/seed error without writing raw_manifest.json.
     """
     snap_dir = fetcher.out_dir / "snapshots"
     workers = max(1, min(int(max_workers), MAX_WORKERS))
@@ -741,13 +943,27 @@ def fetch_all_tier_a_snapshots(
         every_n=progress_every,
         every_sec=progress_interval_sec,
     )
+
+    # Verify compact GMB stops seed BEFORE launching any network traffic (fail-closed; no silent refetch hammering).
+    gmb_seed_stops: dict[str, dict[str, Any]] = {}
+    gmb_seed_meta: dict[str, Any] | None = None
+    if gmb_seed_path is not None:
+        gmb_seed_stops, gmb_seed_meta = load_gmb_stops_seed(gmb_seed_path, gmb_seed_meta_path)
+
+    eff_gmb_cache_dir = Path(gmb_stop_cache_dir) if gmb_stop_cache_dir is not None else (fetcher.out_dir / "gmb_stop_cache")
+    eff_gmb_refresh_limit = max(0, int(gmb_refresh_limit))
+    eff_gmb_ttl_sec = max(0.0, float(gmb_stop_ttl_sec))
+
     progress._log_fn(
         f"[fetch_live] resume_state_entries={fetcher.resume_state_count()} "
-        f"cache_ttl_sec={int(fetcher.cache_ttl_sec)} max_workers={workers} max_retries={fetcher.max_retries}"
+        f"cache_ttl_sec={int(fetcher.cache_ttl_sec)} gmb_seed_stops={len(gmb_seed_stops)} "
+        f"gmb_stop_ttl_sec={int(eff_gmb_ttl_sec)} gmb_refresh_limit={eff_gmb_refresh_limit} "
+        f"max_workers={workers} max_retries={fetcher.max_retries}"
     )
 
     kmb_fallback_meta: dict[str, Any] = {}
     gmb_quarantined: list[dict[str, Any]] = []
+    gmb_stop_sync_meta: dict[str, Any] = {}
     meta_lock = threading.Lock()
 
     def _stage_gtfs() -> list[dict[str, Any]]:
@@ -917,7 +1133,7 @@ def fetch_all_tier_a_snapshots(
         return recs
 
     def _stage_gmb() -> list[dict[str, Any]]:
-        nonlocal gmb_quarantined
+        nonlocal gmb_quarantined, gmb_stop_sync_meta
         progress.stage_start("gmb")
         recs: list[dict[str, Any]] = []
         gmb_route_rec = fetcher.fetch_one("gmb_route", "raw/gmb_routes.json", use_cache=use_cache, abort_event=abort_event)
@@ -935,7 +1151,15 @@ def fetch_all_tier_a_snapshots(
         gmb_details: list[dict[str, Any]] = []
         gmb_route_stops: list[dict[str, Any]] = []
         gmb_stop_ids: set[str] = set()
+        gmb_rs_names: dict[str, tuple[str, str]] = {}
         local_quarantined: list[dict[str, Any]] = []
+
+        def _record_rs_stop_name(rs_row: dict[str, Any], sid_str: str) -> None:
+            ntc = str(rs_row.get("name_tc") or "").strip()
+            nen = str(rs_row.get("name_en") or "").strip()
+            if (ntc or nen) and sid_str not in gmb_rs_names:
+                gmb_rs_names[sid_str] = (ntc, nen)
+
         for idx, r_item in enumerate(gmb_routes_norm, 1):
             reg, code = r_item["region"], r_item["route_code"]
             d_rec = fetcher.fetch_one(
@@ -998,7 +1222,10 @@ def fetch_all_tier_a_snapshots(
                                 "stop_id": rs.get("stop_id"),
                             })
                             if rs.get("stop_id") is not None:
-                                gmb_stop_ids.add(str(rs["stop_id"]))
+                                sid_s = str(rs["stop_id"]).strip()
+                                if sid_s:
+                                    gmb_stop_ids.add(sid_s)
+                                    _record_rs_stop_name(rs, sid_s)
                 else:
                     raw_rseq = d.get("route_seq")
                     rseq_int = _parse_positive_int(raw_rseq)
@@ -1035,37 +1262,161 @@ def fetch_all_tier_a_snapshots(
                             "stop_id": rs.get("stop_id"),
                         })
                         if rs.get("stop_id") is not None:
-                            gmb_stop_ids.add(str(rs["stop_id"]))
-        gmb_stops: list[dict[str, Any]] = []
-        sorted_gmb_stops = sorted(gmb_stop_ids)
-        for idx, sid_val in enumerate(sorted_gmb_stops, 1):
+                            sid_s = str(rs["stop_id"]).strip()
+                            if sid_s:
+                                gmb_stop_ids.add(sid_s)
+                                _record_rs_stop_name(rs, sid_s)
+
+        # Incremental GMB stop resolution: verified seed + decoupled long-TTL cache
+        # + missing-only fail-closed fetch + bounded oldest-first rotating refresh.
+        cache_stops = load_gmb_stop_cache(eff_gmb_cache_dir) if use_cache else {}
+        known_stops: dict[str, dict[str, Any]] = {sid: dict(val) for sid, val in gmb_seed_stops.items()}
+        for sid, c_entry in cache_stops.items():
+            existing = known_stops.get(sid)
+            if existing is None:
+                known_stops[sid] = dict(c_entry)
+            else:
+                c_ts = _parse_utc_iso(c_entry.get("fetched_at"))
+                e_ts = _parse_utc_iso(existing.get("fetched_at"))
+                if c_ts is not None and (e_ts is None or c_ts > e_ts):
+                    known_stops[sid] = dict(c_entry)
+
+        now_utc = fetcher.wall_clock()
+        epoch_utc = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+        def _entry_is_stale(entry: dict[str, Any]) -> bool:
+            ts = _parse_utc_iso(entry.get("fetched_at"))
+            if ts is None:
+                return True
+            return (now_utc - ts).total_seconds() > eff_gmb_ttl_sec
+
+        def _fetch_live_gmb_stop(sid_val: str, existing: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
             gs_rec = fetcher.fetch_one(
                 "gmb_stop",
                 f"raw/gmb_stop/{urllib.parse.quote(sid_val, safe='')}.json",
                 url_override=f"https://data.etagmb.gov.hk/stop/{urllib.parse.quote(sid_val, safe='')}",
                 cache_key=f"gmb_stop:{sid_val}",
-                use_cache=use_cache,
+                use_cache=False,
                 abort_event=abort_event,
             )
-            recs.append(gs_rec)
-            progress.tick("gmb_stop", "data.etagmb.gov.hk", idx, len(sorted_gmb_stops))
             gs_data = _read_json_rel(fetcher, gs_rec["file"]).get("data", {})
             coords = (gs_data.get("coordinates") or {}).get("wgs84") or {}
             lat = gs_data.get("lat", coords.get("latitude"))
             lon = gs_data.get("lon", gs_data.get("long", coords.get("longitude")))
-            gmb_stops.append({
-                "stop_id": int(sid_val) if sid_val.isdigit() else sid_val,
-                "name_tc": gs_data.get("name_tc", ""),
-                "name_en": gs_data.get("name_en", ""),
+            rs_tc, rs_en = gmb_rs_names.get(sid_val, ("", ""))
+            ex_tc = (existing or {}).get("name_tc", "")
+            ex_en = (existing or {}).get("name_en", "")
+            name_tc = str(gs_data.get("name_tc") or "").strip() or rs_tc or ex_tc
+            name_en = str(gs_data.get("name_en") or "").strip() or rs_en or ex_en
+            entry = {
+                "name_tc": name_tc,
+                "name_en": name_en,
                 "lat": lat,
                 "lon": lon,
+                "fetched_at": gs_rec["fetched_at"],
+            }
+            return gs_rec, entry
+
+        sorted_gmb_stops = sorted(gmb_stop_ids)
+        missing_ids = [sid for sid in sorted_gmb_stops if sid not in known_stops]
+        present_ids = [sid for sid in sorted_gmb_stops if sid in known_stops]
+
+        # 1. Fetch ALL missing/new stops (FAIL-CLOSED).
+        missing_fetched = 0
+        cache_dirty = False
+        for idx, sid_val in enumerate(missing_ids, 1):
+            gs_rec, entry = _fetch_live_gmb_stop(sid_val)
+            recs.append(gs_rec)
+            missing_fetched += 1
+            progress.tick("gmb_stop_missing", "data.etagmb.gov.hk", idx, len(missing_ids))
+            known_stops[sid_val] = entry
+            clean_entry, clean_err = _validate_gmb_stop_entry(sid_val, entry)
+            if clean_err is None and clean_entry is not None:
+                cache_stops[sid_val] = clean_entry
+                cache_dirty = True
+
+        # 2. Rotating refresh of oldest present stops (expired >30d prioritized first, capped at <= gmb_refresh_limit).
+        def _refresh_sort_key(sid_val: str) -> tuple[int, datetime, str]:
+            entry = known_stops[sid_val]
+            stale_flag = 0 if _entry_is_stale(entry) else 1
+            ts = _parse_utc_iso(entry.get("fetched_at")) or epoch_utc
+            return (stale_flag, ts, sid_val)
+
+        refresh_candidates = sorted(present_ids, key=_refresh_sort_key)
+        refresh_ids = refresh_candidates[:eff_gmb_refresh_limit] if eff_gmb_refresh_limit > 0 else []
+
+        refresh_attempted = 0
+        refresh_succeeded = 0
+        refresh_failed = 0
+        for idx, sid_val in enumerate(refresh_ids, 1):
+            if abort_event.is_set():
+                raise FetchError("Aborted during gmb_stop rotating refresh")
+            refresh_attempted += 1
+            existing = known_stops[sid_val]
+            try:
+                gs_rec, entry = _fetch_live_gmb_stop(sid_val, existing=existing)
+                clean_entry, clean_err = _validate_gmb_stop_entry(sid_val, entry)
+                if clean_err is not None or clean_entry is None:
+                    raise FetchError(f"Invalid refreshed gmb_stop {sid_val}: {clean_err}")
+                recs.append(gs_rec)
+                known_stops[sid_val] = clean_entry
+                cache_stops[sid_val] = clean_entry
+                cache_dirty = True
+                refresh_succeeded += 1
+                progress.tick("gmb_stop_refresh", "data.etagmb.gov.hk", idx, len(refresh_ids))
+            except FetchError as exc:
+                if abort_event.is_set():
+                    raise
+                refresh_failed += 1
+                progress._log_fn(
+                    f"[fetch_live] gmb_stop refresh_failed stop_id={sid_val} keeping_existing=true err={exc}"
+                )
+
+        if cache_dirty:
+            save_gmb_stop_cache(eff_gmb_cache_dir, cache_stops, ttl_sec=eff_gmb_ttl_sec)
+
+        stale_used_count = 0
+        gmb_stops: list[dict[str, Any]] = []
+        for sid_val in sorted_gmb_stops:
+            entry = known_stops[sid_val]
+            if _entry_is_stale(entry):
+                stale_used_count += 1
+            gmb_stops.append({
+                "stop_id": int(sid_val) if sid_val.isdigit() else sid_val,
+                "name_tc": entry.get("name_tc", ""),
+                "name_en": entry.get("name_en", ""),
+                "lat": entry.get("lat"),
+                "lon": entry.get("lon"),
             })
+
+        sync_summary = {
+            "seed_enabled": gmb_seed_path is not None,
+            "seed_stop_count": len(gmb_seed_stops),
+            "seed_gz_sha256": (gmb_seed_meta or {}).get("gz_sha256"),
+            "cache_loaded_count": len(cache_stops),
+            "route_stop_unique_count": len(sorted_gmb_stops),
+            "present_hit_count": len(present_ids),
+            "missing_fetched_count": missing_fetched,
+            "refresh_limit": eff_gmb_refresh_limit,
+            "refresh_attempted_count": refresh_attempted,
+            "refresh_succeeded_count": refresh_succeeded,
+            "refresh_failed_count": refresh_failed,
+            "stale_used_count": stale_used_count,
+            "stop_ttl_sec": int(eff_gmb_ttl_sec),
+        }
+        progress._log_fn(
+            f"[fetch_live] gmb_stop sync total={len(sorted_gmb_stops)} present_hits={len(present_ids)} "
+            f"missing_fetched={missing_fetched} refresh_ok={refresh_succeeded}/{refresh_attempted} "
+            f"refresh_failed={refresh_failed} stale_used={stale_used_count}"
+        )
+
         _write_json_atomic(snap_dir / "gmb" / "routes.json", {"type": "GMBRouteList", "data": gmb_routes_norm})
         _write_json_atomic(snap_dir / "gmb" / "route_details.json", {"type": "GMBRouteDetail", "data": gmb_details})
         _write_json_atomic(snap_dir / "gmb" / "route_stops.json", {"type": "GMBRouteStop", "data": gmb_route_stops})
         _write_json_atomic(snap_dir / "gmb" / "stops.json", {"type": "GMBStop", "data": gmb_stops})
         with meta_lock:
             gmb_quarantined = local_quarantined
+            gmb_stop_sync_meta = sync_summary
         progress.stage_done("gmb", len(recs))
         return recs
 
@@ -1120,6 +1471,8 @@ def fetch_all_tier_a_snapshots(
         records.extend(stage_records[name])
 
     extra: dict[str, Any] = dict(kmb_fallback_meta)
+    if gmb_stop_sync_meta:
+        extra["gmb_stop_sync"] = gmb_stop_sync_meta
     if gmb_quarantined:
         _write_json_atomic(fetcher.out_dir / "raw" / "gmb_quarantined.json", gmb_quarantined)
         extra["gmb_quarantined_count"] = len(gmb_quarantined)
@@ -1137,6 +1490,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-retries", type=int, default=DEFAULT_MAX_RETRIES, help="Max retries per request.")
     parser.add_argument("--igeocom-url", default=None, help="Optional direct LandsD iGeoCom GeoJSON URL (same host).")
     parser.add_argument("--no-cache", action="store_true", help="Disable resume cache.")
+    parser.add_argument("--gmb-seed", type=Path, default=DEFAULT_GMB_SEED_PATH, help="Compact GMB stops seed (.json.gz).")
+    parser.add_argument("--gmb-seed-meta", type=Path, default=None, help="Optional GMB stops seed metadata sidecar (.meta.json).")
+    parser.add_argument("--gmb-stop-cache-dir", type=Path, default=None, help="Decoupled long-TTL GMB stop cache directory.")
+    parser.add_argument("--gmb-refresh-limit", type=int, default=DEFAULT_GMB_REFRESH_LIMIT, help="Max oldest GMB stops to refresh per run.")
+    parser.add_argument("--gmb-stop-ttl-days", type=float, default=30.0, help="GMB stop entry staleness TTL in days (default 30).")
     args = parser.parse_args(argv)
 
     fetcher = LiveFetcher(
@@ -1149,10 +1507,16 @@ def main(argv: list[str] | None = None) -> int:
         igeocom_url=args.igeocom_url,
         use_cache=not args.no_cache,
         max_workers=args.max_workers,
+        gmb_seed_path=args.gmb_seed,
+        gmb_seed_meta_path=args.gmb_seed_meta,
+        gmb_stop_cache_dir=args.gmb_stop_cache_dir,
+        gmb_refresh_limit=args.gmb_refresh_limit,
+        gmb_stop_ttl_sec=args.gmb_stop_ttl_days * 86400.0,
     )
     print(json.dumps({
         "file_count": manifest["file_count"],
         "stats": manifest["stats"],
+        "gmb_stop_sync": manifest.get("gmb_stop_sync"),
         "snapshots_dir": str(args.out / "snapshots"),
     }, ensure_ascii=False, indent=2), flush=True)
     return 0

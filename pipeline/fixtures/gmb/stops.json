@@ -1,0 +1,9 @@
+{
+  "type": "GMBStop",
+  "data": [
+    { "stop_id": 20000001, "name_tc": "香港站公共運輸交匯處", "name_en": "Hong Kong Station PTI", "lat": 22.2849, "lon": 114.1583 },
+    { "stop_id": 20000002, "name_tc": "山頂廣場", "name_en": "Peak Galleria", "lat": 22.2712, "lon": 114.1499 },
+    { "stop_id": 20000003, "name_tc": "西貢碼頭", "name_en": "Sai Kung Pier", "lat": 22.3812, "lon": 114.2734 },
+    { "stop_id": 20000004, "name_tc": "德福花園", "name_en": "Telford Gardens", "lat": 22.3232, "lon": 114.2138 }
+  ]
+}

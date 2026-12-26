@@ -1,0 +1,25 @@
+{
+  "type": "GMBRouteDetail",
+  "data": [
+    {
+      "route_id": 200001,
+      "region": "HKI",
+      "route_code": "1",
+      "route_seq": 1,
+      "orig_tc": "中環 (香港站)",
+      "orig_en": "Central (Hong Kong Station)",
+      "dest_tc": "山頂",
+      "dest_en": "The Peak"
+    },
+    {
+      "route_id": 200002,
+      "region": "NT",
+      "route_code": "1",
+      "route_seq": 1,
+      "orig_tc": "西貢",
+      "orig_en": "Sai Kung",
+      "dest_tc": "德福花園",
+      "dest_en": "Telford Gardens"
+    }
+  ]
+}

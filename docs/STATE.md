@@ -1,6 +1,6 @@
 # HopHK Transit — Project State
 
-- **last_seq:** 12
+- **last_seq:** 16
 - **updated_at:** 2026-12-26
 
 ## Locked Decisions
@@ -23,8 +23,8 @@
 | T2 | Register fixes, NLB fixtures, canonical DDL v1 (FTS5 + R-Tree), offline schema tests | PASS |
 | T3 | `docs/STATE.md`, TD GTFS parser (`td_gtfs.py`), trimmed EN/TC fixtures, offline tests, fare_stage summary | PASS (`00fcbc9`) |
 | T4 | KMB/LWB ETL (`kmb_lwb.py`), trimmed fixtures, offline tests | PASS (`b2838c0`) |
-| T5 | CTB/NLB ETL (`ctb.py`, `nlb.py`), BBI schema hooks, trimmed fixtures, offline tests | IN PROGRESS |
-| T6 | GMB ETL | PENDING |
+| T5 | CTB/NLB ETL (`ctb.py`, `nlb.py`), BBI schema hooks, trimmed fixtures, offline tests | PASS (`c49e323`) |
+| T6 | GMB ETL (`gmb.py`), trimmed fixtures, offline tests | IN PROGRESS |
 | T7 | MTRx4 ETL (heavy rail, AEL, LRT, MTR Bus) | PENDING |
 | T8 | Tram/Ferry ETL (static-only via TD GTFS) | PENDING |
 | T9 | SQLite packaging + quality gates | PENDING |

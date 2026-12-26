@@ -1,0 +1,7 @@
+{
+  "type": "GMBRouteList",
+  "data": [
+    { "region": "HKI", "route_code": "1" },
+    { "region": "NT", "route_code": "1" }
+  ]
+}

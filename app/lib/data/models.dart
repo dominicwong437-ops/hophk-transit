@@ -177,3 +177,78 @@ class DatabaseVersionInfo {
   final String? previousDataVersion;
   final String? activatedAt;
 }
+
+class StopGroupInfo {
+  const StopGroupInfo({
+    required this.groupId,
+    required this.groupType,
+    required this.nameZh,
+    required this.nameEn,
+    this.disambiguatorZh,
+    this.disambiguatorEn,
+    this.method,
+  });
+
+  final String groupId;
+  final String groupType;
+  final String nameZh;
+  final String nameEn;
+  final String? disambiguatorZh;
+  final String? disambiguatorEn;
+  final String? method;
+
+  factory StopGroupInfo.fromRow(Map<String, Object?> row) {
+    return StopGroupInfo(
+      groupId: (row['group_id'] as String?) ?? '',
+      groupType: (row['group_type'] as String?) ?? '',
+      nameZh: (row['name_zh'] as String?) ?? '',
+      nameEn: (row['name_en'] as String?) ?? '',
+      disambiguatorZh: row['disambiguator_zh'] as String?,
+      disambiguatorEn: row['disambiguator_en'] as String?,
+      method: row['method'] as String?,
+    );
+  }
+}
+
+class NearbyStopInfo {
+  const NearbyStopInfo({
+    required this.stop,
+    required this.distanceMeters,
+    this.group,
+    this.servingRoutes = const [],
+  });
+
+  final TransitStop stop;
+  final double distanceMeters;
+  final StopGroupInfo? group;
+  final List<TransitRoute> servingRoutes;
+
+  /// Non-color-only disambiguator suffix to distinguish same-name physical poles.
+  String get disambiguatorLabel {
+    final parts = <String>[];
+    final groupDis = (group?.disambiguatorEn ?? '').trim();
+    if (groupDis.isNotEmpty) {
+      parts.add(groupDis);
+    } else if ((group?.disambiguatorZh ?? '').trim().isNotEmpty) {
+      parts.add(group!.disambiguatorZh!.trim());
+    }
+    if (stop.stopCode.isNotEmpty) {
+      parts.add('#${stop.stopCode}');
+    }
+    if (servingRoutes.isNotEmpty) {
+      final first = servingRoutes.first;
+      final dest = first.destEn.isNotEmpty ? first.destEn : first.destZh;
+      if (dest.isNotEmpty) {
+        parts.add('to $dest');
+      }
+    }
+    return parts.join(' · ');
+  }
+
+  String get formattedDistance {
+    if (distanceMeters < 1000) {
+      return '${distanceMeters.round()} m';
+    }
+    return '${(distanceMeters / 1000).toStringAsFixed(2)} km';
+  }
+}

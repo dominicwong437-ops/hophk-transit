@@ -26,6 +26,21 @@ class AppConfig {
   static const Duration etaHttpTimeout = Duration(seconds: 8);
   static const Duration etaStaleThreshold = Duration(minutes: 5);
 
+  /// Swappable raster tile configuration (T15).
+  /// NOTE: Public OSM tiles are development/preview only — NOT production tile hosting.
+  /// Offline vector/raster pack decision is deferred to a later phase.
+  static const String mapTileUrlTemplate =
+      'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  static const String mapTileUserAgentPackageName = 'app.hophk.hophk_transit';
+  static const String mapTileAttributionLabel = '© OpenStreetMap contributors';
+  static const String mapTileAttributionUrl =
+      'https://www.openstreetmap.org/copyright';
+  static const int mapTileMaxMemoryCacheEntries = 96;
+  static const int mapTileMaxMemoryCacheBytes = 12 * 1024 * 1024; // 12 MiB
+  static const double mapDefaultCenterLat = 22.3027;
+  static const double mapDefaultCenterLon = 114.1772;
+  static const double mapDefaultZoom = 13.0;
+
   /// Exact pinned Ed25519 public key registry from `pipeline/keys/public_keys.json`.
   static const Map<String, Object> pinnedPublicKeysJson = {
     'version': 1,

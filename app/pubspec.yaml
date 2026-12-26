@@ -18,6 +18,9 @@ dependencies:
   crypto: ^3.0.6
   cryptography: ^2.7.0
   synchronized: ^3.3.0
+  flutter_map: ^8.4.0
+  latlong2: ^0.10.1
+  geolocator: ^14.2.0
 
 dev_dependencies:
   flutter_test:

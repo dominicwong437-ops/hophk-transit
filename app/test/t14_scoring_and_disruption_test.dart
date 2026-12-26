@@ -287,4 +287,116 @@ void main() {
     final busExpired = expiredRes.itineraries.firstWhere((it) => it.transitLegs.single.routeCode == '2');
     expect(busActive.rankingScoreSec - busExpired.rankingScoreSec, equals(420));
   });
+
+  test('Low-freq xfer risk (headway >= 1200s) penalizes transfer leg only', () {
+    final graph = RoutingGraph(
+      stops: const [
+        RoutingStop(stopUid: 'KMB:L1', operatorCode: 'KMB', mode: 'bus', stopCode: 'L1', nameZh: '甲', nameEn: 'L1', lat: 22.3000, lon: 114.1700),
+        RoutingStop(stopUid: 'KMB:L2', operatorCode: 'KMB', mode: 'bus', stopCode: 'L2', nameZh: '乙', nameEn: 'L2', lat: 22.3100, lon: 114.1700),
+        RoutingStop(stopUid: 'KMB:L3', operatorCode: 'KMB', mode: 'bus', stopCode: 'L3', nameZh: '丙', nameEn: 'L3', lat: 22.3200, lon: 114.1700),
+      ],
+      routes: const [
+        RoutingRoute(routeUid: 'KMB:F1:O:1', operatorCode: 'KMB', mode: 'bus', routeCode: 'F1', bound: 'O', svcType: '1'),
+        RoutingRoute(routeUid: 'KMB:SLOW:O:1', operatorCode: 'KMB', mode: 'bus', routeCode: 'SLOW', bound: 'O', svcType: '1'),
+        RoutingRoute(routeUid: 'KMB:FAST:O:1', operatorCode: 'KMB', mode: 'bus', routeCode: 'FAST', bound: 'O', svcType: '1'),
+      ],
+      routeStops: const [
+        RoutingRouteStop(routeUid: 'KMB:F1:O:1', seq: 1, stopUid: 'KMB:L1'),
+        RoutingRouteStop(routeUid: 'KMB:F1:O:1', seq: 2, stopUid: 'KMB:L2'),
+        RoutingRouteStop(routeUid: 'KMB:SLOW:O:1', seq: 1, stopUid: 'KMB:L2'),
+        RoutingRouteStop(routeUid: 'KMB:SLOW:O:1', seq: 2, stopUid: 'KMB:L3'),
+        RoutingRouteStop(routeUid: 'KMB:FAST:O:1', seq: 1, stopUid: 'KMB:L2'),
+        RoutingRouteStop(routeUid: 'KMB:FAST:O:1', seq: 2, stopUid: 'KMB:L3'),
+      ],
+      fareStages: const [
+        RoutingFareStage(routeUid: 'KMB:F1:O:1', fromSeq: 1, toSeq: 2, dayType: 'ALL', fareFullCents: 600),
+        RoutingFareStage(routeUid: 'KMB:SLOW:O:1', fromSeq: 1, toSeq: 2, dayType: 'ALL', fareFullCents: 400),
+        RoutingFareStage(routeUid: 'KMB:FAST:O:1', fromSeq: 1, toSeq: 2, dayType: 'ALL', fareFullCents: 600),
+      ],
+      frequencies: const [
+        RoutingFrequency(routeUid: 'KMB:F1:O:1', serviceId: 'ALL', startTime: '06:00:00', endTime: '23:00:00', headwaySec: 1200),
+        RoutingFrequency(routeUid: 'KMB:SLOW:O:1', serviceId: 'ALL', startTime: '06:00:00', endTime: '23:00:00', headwaySec: 1200),
+        RoutingFrequency(routeUid: 'KMB:FAST:O:1', serviceId: 'ALL', startTime: '06:00:00', endTime: '23:00:00', headwaySec: 900),
+      ],
+    );
+    final res = JourneyRouter(graph).plan(
+      RoutingQuery(
+        origin: _pt('o', 'L1', 22.3000, 114.1700),
+        destination: _pt('d', 'L3', 22.3200, 114.1700),
+        departureTime: DateTime(2026, 12, 28, 14, 0),
+      ),
+    );
+    final slowIt = res.itineraries.firstWhere((it) => it.transitLegs.last.routeCode == 'SLOW');
+    final fastIt = res.itineraries.firstWhere((it) => it.transitLegs.last.routeCode == 'FAST');
+
+    // First leg (even at headway 1200s) is NOT penalized as a transfer miss-risk.
+    expect(slowIt.transitLegs.first.cautionBadges, isNot(contains('Low-freq xfer risk')));
+    expect(fastIt.transitLegs.first.cautionBadges, isNot(contains('Low-freq xfer risk')));
+
+    // Transfer leg at headway >= 1200s receives badge + +240s penalty; 900s does not.
+    expect(slowIt.transitLegs.last.cautionBadges, contains('Low-freq xfer risk'));
+    expect(slowIt.cautionBadges, contains('Low-freq xfer risk'));
+    expect(fastIt.transitLegs.last.cautionBadges, isNot(contains('Low-freq xfer risk')));
+
+    final waitDiff = slowIt.totalTimeSec - fastIt.totalTimeSec; // 600 - 450 = 150s
+    expect(slowIt.rankingScoreSec - fastIt.rankingScoreSec, equals(waitDiff + 240));
+  });
+
+  test('Duplicate disruption notice message text is not double-counted in scoring', () {
+    final graph = RoutingGraph(
+      stops: const [
+        RoutingStop(stopUid: 'KMB:X1', operatorCode: 'KMB', mode: 'bus', stopCode: 'X1', nameZh: '甲', nameEn: 'X1', lat: 22.3000, lon: 114.1700),
+        RoutingStop(stopUid: 'KMB:X2', operatorCode: 'KMB', mode: 'bus', stopCode: 'X2', nameZh: '乙', nameEn: 'X2', lat: 22.3200, lon: 114.1700),
+      ],
+      routes: const [
+        RoutingRoute(routeUid: 'KMB:9:O:1', operatorCode: 'KMB', mode: 'bus', routeCode: '9', bound: 'O', svcType: '1'),
+      ],
+      routeStops: const [
+        RoutingRouteStop(routeUid: 'KMB:9:O:1', seq: 1, stopUid: 'KMB:X1'),
+        RoutingRouteStop(routeUid: 'KMB:9:O:1', seq: 2, stopUid: 'KMB:X2'),
+      ],
+      fareStages: const [
+        RoutingFareStage(routeUid: 'KMB:9:O:1', fromSeq: 1, toSeq: 2, dayType: 'ALL', fareFullCents: 500),
+      ],
+    );
+    final observed = DateTime.utc(2026, 12, 28, 6, 0);
+    final overlay = DisruptionOverlay(
+      notices: [
+        DisruptionNotice.roadIncident(
+          id: 'dup1',
+          message: 'Slow traffic',
+          observedAt: observed,
+          routeCode: '9',
+          delayPenaltySec: 180,
+        ),
+        DisruptionNotice.roadIncident(
+          id: 'dup2',
+          message: 'Slow traffic',
+          observedAt: observed,
+          routeCode: '9',
+          delayPenaltySec: 120,
+        ),
+      ],
+    );
+    final base = JourneyRouter(graph).plan(
+      RoutingQuery(
+        origin: _pt('o', 'X1', 22.3000, 114.1700),
+        destination: _pt('d', 'X2', 22.3200, 114.1700),
+        departureTime: DateTime(2026, 12, 28, 14, 0),
+      ),
+    ).itineraries.single;
+    final disrupted = JourneyRouter(graph).plan(
+      RoutingQuery(
+        origin: _pt('o', 'X1', 22.3000, 114.1700),
+        destination: _pt('d', 'X2', 22.3200, 114.1700),
+        departureTime: DateTime(2026, 12, 28, 14, 0),
+        disruptionOverlay: overlay,
+        disruptionNow: observed.add(const Duration(minutes: 5)),
+      ),
+    ).itineraries.single;
+
+    // Exact sum 180 + 120 = 300s (NOT 600s from message-string rematching!).
+    expect(disrupted.transitLegs.single.disruptionDelaySec, equals(300));
+    expect(disrupted.rankingScoreSec - base.rankingScoreSec, equals(300));
+  });
 }

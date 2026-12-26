@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:sqflite/sqflite.dart';
 
+import '../routing/walk_model.dart';
 import 'database_manager.dart';
 import 'models.dart';
 
@@ -457,6 +460,359 @@ class TransitRepository {
       maxFareCents: maxFare,
       firstLast: firstLast,
     );
+  }
+
+  static bool _isValidLatLon(double lat, double lon) {
+    return lat.isFinite &&
+        lon.isFinite &&
+        lat >= -90.0 &&
+        lat <= 90.0 &&
+        lon >= -180.0 &&
+        lon <= 180.0;
+  }
+
+  static String? _normalizeModeFilter(String? modeFilter) {
+    if (modeFilter == null) return null;
+    final norm = modeFilter.trim().toUpperCase();
+    if (norm.isEmpty || norm == 'ALL') return null;
+    return norm;
+  }
+
+  static double _wrapLon(double lon) {
+    var v = lon;
+    while (v < -180.0) {
+      v += 360.0;
+    }
+    while (v > 180.0) {
+      v -= 360.0;
+    }
+    return v;
+  }
+
+  /// Queries active physical stops (exact poles never merged) intersecting the
+  /// geographic bounding box via `stop_rtree` + `stop_rowid_map` + `stop`.
+  ///
+  /// Antimeridian-safe: if [minLon] > [maxLon], splits across ±180°.
+  /// Invalid coordinates (`NaN`/`Infinity`/out of range) return an empty list safely.
+  Future<List<TransitStop>> findStopsInBounds({
+    required double minLat,
+    required double maxLat,
+    required double minLon,
+    required double maxLon,
+    String? modeFilter,
+    int limit = 500,
+  }) async {
+    if (limit <= 0) return const [];
+    if (!minLat.isFinite ||
+        !maxLat.isFinite ||
+        !minLon.isFinite ||
+        !maxLon.isFinite) {
+      return const [];
+    }
+    final latLo = math.max(-90.0, minLat);
+    final latHi = math.min(90.0, maxLat);
+    if (latLo > latHi) return const [];
+
+    final normMode = _normalizeModeFilter(modeFilter);
+    final modeClause = normMode != null
+        ? '''
+          AND (
+            UPPER(s.mode) = ?
+            OR (
+              UPPER(s.mode) = 'MULTI'
+              AND EXISTS (
+                SELECT 1
+                FROM route_stop rs
+                JOIN route rt ON rt.route_uid = rs.route_uid
+                WHERE rs.stop_uid = s.stop_uid
+                  AND rt.active = 1
+                  AND UPPER(rt.mode) = ?
+              )
+            )
+          )
+        '''
+        : '';
+
+    Future<List<Map<String, Object?>>> queryLonSpan(
+      double loLon,
+      double hiLon,
+      int rowLimit,
+    ) {
+      return _db.rawQuery(
+        '''
+        SELECT s.stop_uid, s.operator, s.mode, s.stop_code,
+               s.name_zh, s.name_en, s.lat, s.lon, s.coord_source
+        FROM stop_rtree r
+        JOIN stop_rowid_map m ON m.rowid = r.id
+        JOIN stop s ON s.stop_uid = m.stop_uid
+        WHERE s.active = 1
+          AND r.max_lat >= ?
+          AND r.min_lat <= ?
+          AND r.max_lon >= ?
+          AND r.min_lon <= ?
+          $modeClause
+        ORDER BY s.stop_uid
+        LIMIT ?;
+        ''',
+        [
+          latLo,
+          latHi,
+          loLon,
+          hiLon,
+          if (normMode != null) ...[normMode, normMode],
+          rowLimit,
+        ],
+      );
+    }
+
+    final List<Map<String, Object?>> rows;
+    if (minLon <= maxLon) {
+      rows = await queryLonSpan(
+        math.max(-180.0, minLon),
+        math.min(180.0, maxLon),
+        limit,
+      );
+    } else {
+      // Wraps across the antimeridian (±180°).
+      final wrappedLo = _wrapLon(minLon);
+      final wrappedHi = _wrapLon(maxLon);
+      final eastRows = await queryLonSpan(wrappedLo, 180.0, limit);
+      final westRows = await queryLonSpan(-180.0, wrappedHi, limit);
+      rows = [...eastRows, ...westRows];
+    }
+
+    final byUid = <String, TransitStop>{};
+    for (final row in rows) {
+      final stop = TransitStop.fromRow(row);
+      if (stop.stopUid.isEmpty || !_isValidLatLon(stop.lat, stop.lon)) continue;
+      byUid[stop.stopUid] = stop;
+    }
+    final sorted = byUid.values.toList()
+      ..sort((a, b) => a.stopUid.compareTo(b.stopUid));
+    return sorted.take(limit).toList(growable: false);
+  }
+
+  /// Queries nearby active physical stops around ([lat], [lon]) within [radiusMeters]
+  /// using `stop_rtree` + exact Haversine filtering and deterministic distance sorting.
+  ///
+  /// Enriches returned poles with `stop_group`/`physical_stop_group` metadata and
+  /// active serving routes when [includeRoutes] is true.
+  Future<List<NearbyStopInfo>> findNearbyStops({
+    required double lat,
+    required double lon,
+    double radiusMeters = 800.0,
+    String? modeFilter,
+    int limit = 80,
+    bool includeRoutes = true,
+  }) async {
+    if (limit <= 0 || !radiusMeters.isFinite || radiusMeters <= 0) {
+      return const [];
+    }
+    if (!_isValidLatLon(lat, lon)) return const [];
+
+    final dLat = radiusMeters / 111320.0;
+    final cosLat = math.cos(lat * math.pi / 180.0).abs().clamp(1e-6, 1.0);
+    final dLon = radiusMeters / (111320.0 * cosLat);
+
+    final minLat = math.max(-90.0, lat - dLat);
+    final maxLat = math.min(90.0, lat + dLat);
+    final double minLon;
+    final double maxLon;
+    if (dLon >= 180.0) {
+      minLon = -180.0;
+      maxLon = 180.0;
+    } else {
+      minLon = _wrapLon(lon - dLon);
+      maxLon = _wrapLon(lon + dLon);
+    }
+
+    final candidateCap = math.max(limit * 4, 400);
+    final candidates = await findStopsInBounds(
+      minLat: minLat,
+      maxLat: maxLat,
+      minLon: minLon,
+      maxLon: maxLon,
+      modeFilter: modeFilter,
+      limit: candidateCap,
+    );
+    if (candidates.isEmpty) return const [];
+
+    final within = <(TransitStop, double)>[];
+    for (final s in candidates) {
+      final d = haversineMeters(lat, lon, s.lat, s.lon);
+      if (d <= radiusMeters) {
+        within.add((s, d));
+      }
+    }
+    within.sort((a, b) {
+      final cmp = a.$2.compareTo(b.$2);
+      if (cmp != 0) return cmp;
+      return a.$1.stopUid.compareTo(b.$1.stopUid);
+    });
+    final selected = within.take(limit).toList(growable: false);
+    if (selected.isEmpty) return const [];
+
+    final stopUids = selected.map((e) => e.$1.stopUid).toList(growable: false);
+    final groups = await getStopGroupsForStops(stopUids);
+    final routesByStop = includeRoutes
+        ? await getServingRoutesForStops(stopUids)
+        : const <String, List<TransitRoute>>{};
+
+    return selected
+        .map(
+          (e) => NearbyStopInfo(
+            stop: e.$1,
+            distanceMeters: e.$2,
+            group: groups[e.$1.stopUid],
+            servingRoutes: routesByStop[e.$1.stopUid] ?? const [],
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  /// Looks up `stop_group` metadata for each `stop_uid` via `physical_stop_group`.
+  Future<Map<String, StopGroupInfo>> getStopGroupsForStops(
+    List<String> stopUids,
+  ) async {
+    final result = <String, StopGroupInfo>{};
+    if (stopUids.isEmpty) return result;
+    const chunkSize = 200;
+    for (var i = 0; i < stopUids.length; i += chunkSize) {
+      final chunk = stopUids.sublist(
+        i,
+        math.min(i + chunkSize, stopUids.length),
+      );
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final rows = await _db.rawQuery(
+        '''
+        SELECT p.stop_uid, g.group_id, g.group_type, g.name_zh, g.name_en,
+               g.disambiguator_zh, g.disambiguator_en, g.method
+        FROM physical_stop_group p
+        JOIN stop_group g ON g.group_id = p.group_id
+        WHERE p.stop_uid IN ($placeholders)
+        ORDER BY p.stop_uid, g.group_id;
+        ''',
+        chunk,
+      );
+      for (final row in rows) {
+        final uid = row['stop_uid'] as String?;
+        if (uid != null && !result.containsKey(uid)) {
+          result[uid] = StopGroupInfo.fromRow(row);
+        }
+      }
+    }
+    return result;
+  }
+
+  /// Looks up active serving routes for each exact physical `stop_uid`.
+  Future<Map<String, List<TransitRoute>>> getServingRoutesForStops(
+    List<String> stopUids,
+  ) async {
+    final result = <String, List<TransitRoute>>{};
+    if (stopUids.isEmpty) return result;
+    const chunkSize = 200;
+    for (var i = 0; i < stopUids.length; i += chunkSize) {
+      final chunk = stopUids.sublist(
+        i,
+        math.min(i + chunkSize, stopUids.length),
+      );
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final rows = await _db.rawQuery(
+        '''
+        SELECT rs.stop_uid,
+               r.route_uid, r.operator, r.mode, r.route_code, r.bound,
+               r.svc_type, r.is_joint_op, r.orig_zh, r.orig_en,
+               r.dest_zh, r.dest_en, r.gtfs_id, r.active, r.source_id
+        FROM route_stop rs
+        JOIN route r ON r.route_uid = rs.route_uid
+        WHERE rs.stop_uid IN ($placeholders)
+          AND r.active = 1
+        ORDER BY rs.stop_uid, r.mode, r.operator, r.route_code, r.bound, r.svc_type;
+        ''',
+        chunk,
+      );
+      final seenByStop = <String, Set<String>>{};
+      for (final row in rows) {
+        final uid = row['stop_uid'] as String?;
+        if (uid == null) continue;
+        final route = TransitRoute.fromRow(row);
+        final seen = seenByStop.putIfAbsent(uid, () => <String>{});
+        if (seen.add(route.routeUid)) {
+          result.putIfAbsent(uid, () => []).add(route);
+        }
+      }
+    }
+    return result;
+  }
+
+  /// Loads `stop_group` + serving routes for a single physical pole.
+  Future<NearbyStopInfo> getNearbyStopDetail(
+    TransitStop stop, {
+    double? refLat,
+    double? refLon,
+  }) async {
+    final groups = await getStopGroupsForStops([stop.stopUid]);
+    final routes = await getServingRoutesForStops([stop.stopUid]);
+    final dist = (refLat != null &&
+            refLon != null &&
+            _isValidLatLon(refLat, refLon) &&
+            _isValidLatLon(stop.lat, stop.lon))
+        ? haversineMeters(refLat, refLon, stop.lat, stop.lon)
+        : 0.0;
+    return NearbyStopInfo(
+      stop: stop,
+      distanceMeters: dist,
+      group: groups[stop.stopUid],
+      servingRoutes: routes[stop.stopUid] ?? const [],
+    );
+  }
+
+  /// Loads the [RouteStopEntry] and optional [FirstLastInfo] rows for opening
+  /// `StopEtaScreen` directly from a nearby pole's serving-route list.
+  Future<(RouteStopEntry, List<FirstLastInfo>)?> getRouteStopEtaContext(
+    String routeUid,
+    String stopUid,
+  ) async {
+    final rows = await _db.rawQuery(
+      '''
+      SELECT rs.route_uid, rs.seq, rs.has_eta,
+             s.stop_uid, s.operator AS stop_operator, s.mode AS stop_mode,
+             s.stop_code, s.name_zh, s.name_en, s.lat, s.lon, s.coord_source
+      FROM route_stop rs
+      JOIN stop s ON s.stop_uid = rs.stop_uid
+      WHERE rs.route_uid = ? AND rs.stop_uid = ?
+      ORDER BY rs.seq ASC
+      LIMIT 1;
+      ''',
+      [routeUid, stopUid],
+    );
+    if (rows.isEmpty) return null;
+    final row = rows.first;
+    final entry = RouteStopEntry(
+      routeUid: routeUid,
+      seq: (row['seq'] as int?) ?? 0,
+      hasEta: (row['has_eta'] as int? ?? 0) == 1,
+      stop: TransitStop.fromRow(row),
+    );
+    final flRows = await _db.rawQuery(
+      '''
+      SELECT day_type, first_time, last_time
+      FROM first_last
+      WHERE route_uid = ?
+      ORDER BY day_type;
+      ''',
+      [routeUid],
+    );
+    final firstLast = flRows
+        .map(
+          (r) => FirstLastInfo(
+            dayType: (r['day_type'] as String?) ?? '',
+            firstTime: (r['first_time'] as String?) ?? '',
+            lastTime: (r['last_time'] as String?) ?? '',
+          ),
+        )
+        .toList(growable: false);
+    return (entry, firstLast);
   }
 
   /// Returns basic DB statistics for display in settings/status UI.

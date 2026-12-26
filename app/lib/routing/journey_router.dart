@@ -11,7 +11,6 @@
 
 import 'dart:math' as math;
 
-import 'disruption_overlay.dart';
 import 'routing_graph.dart';
 import 'routing_models.dart';
 import 'schedule_and_fare.dart';
@@ -720,6 +719,7 @@ class JourneyRouter {
                 peakCongestionSec: peakCongestion,
                 cautionBadges: badges,
                 disruptionWarnings: disEval.warnings,
+                disruptionDelaySec: disEval.delayPenaltySec,
                 isSuspended: disEval.isSuspended,
               );
 
@@ -831,7 +831,6 @@ class JourneyRouter {
       query.departureTime,
       isPublicHoliday: query.isPublicHoliday,
     );
-    final disruptionNow = query.disruptionNow ?? query.departureTime;
     final directWalkDominatesShort = bestDirectWalk != null &&
         bestDirectWalk.effectiveMeters <= cfg.shortWalkDominanceMeters &&
         !cfg.badWeather &&
@@ -889,16 +888,8 @@ class JourneyRouter {
           score += cfg.nearLastServicePenaltySec;
         }
 
-        // Active disruption delay penalties (expired/cleared notices are absent from warnings).
-        if (leg.disruptionWarnings.isNotEmpty) {
-          for (final n in query.disruptionOverlay.notices) {
-            if (n.isActiveAt(disruptionNow) &&
-                n.severity == DisruptionSeverity.delayed &&
-                leg.disruptionWarnings.contains(n.message)) {
-              score += n.delayPenaltySec;
-            }
-          }
-        }
+        // Pre-evaluated active disruption delay penalty (avoids message-string rematching/double-count).
+        score += leg.disruptionDelaySec;
       }
 
       final directWalkDur = bestDirectWalk?.durationSec;

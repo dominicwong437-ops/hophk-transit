@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'data/database_manager.dart';
+import 'data/models.dart';
 import 'data/transit_repository.dart';
 import 'data/update_manager.dart';
 import 'eta/eta_coordinator.dart';
 import 'ui/journey_planner_screen.dart';
+import 'ui/nearby_map_screen.dart';
 import 'ui/route_search_screen.dart';
 import 'ui/theme.dart';
 
@@ -38,6 +40,9 @@ class _HopHkAppState extends State<HopHkApp> {
   bool _ready = false;
   String? _bootError;
   int _selectedTab = 0;
+  TransitStop? _plannerExternalOrigin;
+  TransitStop? _plannerExternalDestination;
+  int _plannerExternalSeq = 0;
 
   @override
   void initState() {
@@ -61,6 +66,24 @@ class _HopHkAppState extends State<HopHkApp> {
       if (!mounted) return;
       setState(() => _bootError = 'Failed to initialize transit database: $e');
     }
+  }
+
+  void _setPlannerOrigin(TransitStop stop) {
+    setState(() {
+      _plannerExternalOrigin = stop;
+      _plannerExternalDestination = null;
+      _plannerExternalSeq++;
+      _selectedTab = 1;
+    });
+  }
+
+  void _setPlannerDestination(TransitStop stop) {
+    setState(() {
+      _plannerExternalOrigin = null;
+      _plannerExternalDestination = stop;
+      _plannerExternalSeq++;
+      _selectedTab = 1;
+    });
   }
 
   @override
@@ -113,6 +136,15 @@ class _HopHkAppState extends State<HopHkApp> {
                     databaseManager: _dbManager,
                     repository: _repository,
                     etaCoordinator: _etaCoordinator,
+                    externalOrigin: _plannerExternalOrigin,
+                    externalDestination: _plannerExternalDestination,
+                    externalEndpointSeq: _plannerExternalSeq,
+                  ),
+                  NearbyMapScreen(
+                    repository: _repository,
+                    etaCoordinator: _etaCoordinator,
+                    onSetPlannerOrigin: _setPlannerOrigin,
+                    onSetPlannerDestination: _setPlannerDestination,
                   ),
                 ],
               ),
@@ -129,6 +161,11 @@ class _HopHkAppState extends State<HopHkApp> {
                     icon: Icon(Icons.alt_route_outlined),
                     selectedIcon: Icon(Icons.alt_route),
                     label: 'Planner',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.map_outlined),
+                    selectedIcon: Icon(Icons.map),
+                    label: 'Nearby',
                   ),
                 ],
               ),

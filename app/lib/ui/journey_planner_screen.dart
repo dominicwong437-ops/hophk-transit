@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:isolate';
 
 import 'package:material_ui/material_ui.dart';
@@ -47,6 +48,9 @@ class JourneyPlannerScreen extends StatefulWidget {
     this.initialResult,
     this.disruptionOverlay = const DisruptionOverlay.empty(),
     this.enableEtaEnrichment = true,
+    this.externalOrigin,
+    this.externalDestination,
+    this.externalEndpointSeq = 0,
   });
 
   final DatabaseManager databaseManager;
@@ -61,6 +65,12 @@ class JourneyPlannerScreen extends StatefulWidget {
   final RoutingResult? initialResult;
   final DisruptionOverlay disruptionOverlay;
   final bool enableEtaEnrichment;
+
+  /// Optional external stop override from the Nearby/Map tab.
+  /// Increment [externalEndpointSeq] whenever a new stop is pushed.
+  final TransitStop? externalOrigin;
+  final TransitStop? externalDestination;
+  final int externalEndpointSeq;
 
   @override
   State<JourneyPlannerScreen> createState() => _JourneyPlannerScreenState();
@@ -82,18 +92,38 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
 
   final Map<String, EtaResult> _legEtas = {};
   bool _enrichingEta = false;
+  int _planGen = 0;
 
   @override
   void initState() {
     super.initState();
-    _origin = widget.initialOrigin;
-    _destination = widget.initialDestination;
+    _origin = widget.externalOrigin ?? widget.initialOrigin;
+    _destination = widget.externalDestination ?? widget.initialDestination;
     _departureTime = widget.initialDepartureTime ?? DateTime.now();
     _cachedGraph = widget.initialGraph;
     _result = widget.initialResult;
     if (_result != null && widget.enableEtaEnrichment) {
+      final gen = _planGen;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _enrichTopItineraries(_result!.itineraries);
+        if (mounted && gen == _planGen) {
+          _enrichTopItineraries(_result!.itineraries, gen);
+        }
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant JourneyPlannerScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.externalEndpointSeq != oldWidget.externalEndpointSeq) {
+      setState(() {
+        if (widget.externalOrigin != null) {
+          _origin = widget.externalOrigin;
+        }
+        if (widget.externalDestination != null) {
+          _destination = widget.externalDestination;
+        }
+        _error = null;
       });
     }
   }
@@ -179,14 +209,17 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
       return;
     }
 
+    final gen = ++_planGen;
     setState(() {
       _planning = true;
       _error = null;
       _legEtas.clear();
+      _enrichingEta = false;
     });
 
     try {
       final graph = await _getGraph();
+      if (!mounted || gen != _planGen) return;
       final query = RoutingQuery(
         origin: _toAnchor(orig, 'orig'),
         destination: _toAnchor(dest, 'dest'),
@@ -207,7 +240,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
         res = JourneyRouter(graph).plan(query);
       }
 
-      if (!mounted) return;
+      if (!mounted || gen != _planGen) return;
       setState(() {
         _result = res;
         _planning = false;
@@ -215,10 +248,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
 
       // Live ETA enrichment runs asynchronously after offline results render (never blocks!).
       if (widget.enableEtaEnrichment && res.itineraries.isNotEmpty) {
-        _enrichTopItineraries(res.itineraries);
+        _enrichTopItineraries(res.itineraries, gen);
       }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _planGen) return;
       setState(() {
         _planning = false;
         _error = 'Journey planning failed: $e';
@@ -228,7 +261,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
 
   String _etaKey(TransitLeg leg) => '${leg.routeUid}@${leg.fromStopUid}';
 
-  Future<void> _enrichTopItineraries(List<JourneyItinerary> itineraries) async {
+  Future<void> _enrichTopItineraries(
+    List<JourneyItinerary> itineraries,
+    int gen,
+  ) async {
     final graph = _cachedGraph;
     final queryByKey = <String, EtaQuery>{};
     for (final it in itineraries) {
@@ -257,13 +293,13 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
       }
     }
     if (queryByKey.isEmpty) return;
-    if (mounted) setState(() => _enrichingEta = true);
+    if (mounted && gen == _planGen) setState(() => _enrichingEta = true);
 
     final keys = queryByKey.keys.toList(growable: false);
     final queries = keys.map((k) => queryByKey[k]!).toList(growable: false);
     try {
       final results = await widget.etaCoordinator.fetchBatch(queries);
-      if (!mounted) return;
+      if (!mounted || gen != _planGen) return;
       setState(() {
         for (var i = 0; i < keys.length; i++) {
           _legEtas[keys[i]] = results[i];
@@ -272,7 +308,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
       });
     } catch (_) {
       // Fault-isolated: offline journey results stay completely usable.
-      if (mounted) setState(() => _enrichingEta = false);
+      if (mounted && gen == _planGen) setState(() => _enrichingEta = false);
     }
   }
 
@@ -821,19 +857,29 @@ class _StopPickerSheet extends StatefulWidget {
 
 class _StopPickerSheetState extends State<_StopPickerSheet> {
   final TextEditingController _controller = TextEditingController();
+  Timer? _debounce;
+  int _searchSeq = 0;
   List<TransitStop> _stops = const [];
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
-    _search('');
+    _runSearch('');
   }
 
-  Future<void> _search(String q) async {
+  void _onSearchChanged(String q) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 150), () {
+      _runSearch(q);
+    });
+  }
+
+  Future<void> _runSearch(String q) async {
+    final seq = ++_searchSeq;
     setState(() => _loading = true);
     final rows = await widget.repository.searchStops(query: q, limit: 40);
-    if (!mounted) return;
+    if (!mounted || seq != _searchSeq) return;
     setState(() {
       _stops = rows;
       _loading = false;
@@ -842,6 +888,7 @@ class _StopPickerSheetState extends State<_StopPickerSheet> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _controller.dispose();
     super.dispose();
   }
@@ -881,7 +928,7 @@ class _StopPickerSheetState extends State<_StopPickerSheet> {
                   hintText: 'Search stop (EN or 2-char 中文 e.g. 中環)',
                   prefixIcon: Icon(Icons.search),
                 ),
-                onChanged: _search,
+                onChanged: _onSearchChanged,
               ),
             ),
             const SizedBox(height: 8),

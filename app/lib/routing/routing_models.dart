@@ -598,6 +598,7 @@ class TransitLeg extends JourneyLeg {
     this.peakCongestionSec = 0,
     this.cautionBadges = const [],
     this.disruptionWarnings = const [],
+    this.disruptionDelaySec = 0,
     this.isSuspended = false,
     this.timeLabel = TimeLabel.estimated,
   });
@@ -627,6 +628,7 @@ class TransitLeg extends JourneyLeg {
   final int peakCongestionSec;
   final List<String> cautionBadges;
   final List<String> disruptionWarnings;
+  final int disruptionDelaySec;
   final bool isSuspended;
   final TimeLabel timeLabel;
 

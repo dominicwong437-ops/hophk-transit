@@ -1,6 +1,6 @@
 # HopHK Transit — Project State
 
-- **last_seq:** 5
+- **last_seq:** 9
 - **updated_at:** 2026-12-26
 
 ## Locked Decisions

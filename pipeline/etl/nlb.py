@@ -80,16 +80,26 @@ def _parse_strict_seq(raw_seq: Any) -> int | None:
     return None
 
 
-def _parse_cents(raw_fare: Any) -> int | None:
+def _parse_cents(raw_fare: Any) -> tuple[int | None, bool]:
+    """Return (cents, ok).
+
+    Missing/blank fares return (None, True).
+    Invalid fares (bool, NaN, Infinity, negative, sub-cent) return (None, False).
+    """
     if raw_fare is None or raw_fare == "":
-        return None
+        return None, True
+    if isinstance(raw_fare, bool):
+        return None, False
     try:
         val = Decimal(str(raw_fare).strip())
     except (InvalidOperation, ValueError):
-        return None
-    if val < 0:
-        return None
-    return int((val * 100).to_integral_value())
+        return None, False
+    if not val.is_finite() or val < 0:
+        return None, False
+    scaled = val * 100
+    if scaled != scaled.to_integral_value():
+        return None, False
+    return int(scaled), True
 
 
 def _split_route_name(name: str) -> tuple[str, str]:
@@ -155,7 +165,8 @@ def load_nlb_to_sqlite(
     for r in routes_data:
         nlb_route_id = str(r.get("routeId", "")).strip()
         code = str(r.get("routeNo", "")).strip().upper()
-        bound = str(r.get("bound", "O")).strip().upper()
+        bound_raw = r.get("bound")
+        bound = str(bound_raw if bound_raw is not None else "").strip().upper()
 
         if bound not in VALID_BOUNDS:
             quarantine.append(
@@ -189,7 +200,7 @@ def load_nlb_to_sqlite(
             orig_en,
             dest_zh,
             dest_en,
-            nlb_route_id or None,
+            None,
             1,
             None,
             None,
@@ -198,10 +209,24 @@ def load_nlb_to_sqlite(
 
     conn.executemany(
         """
-        INSERT OR REPLACE INTO route (
+        INSERT INTO route (
             route_uid, operator, mode, route_code, bound, svc_type, is_joint_op,
             orig_zh, orig_en, dest_zh, dest_en, gtfs_id, active, start_date, end_date, source_id
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(route_uid) DO UPDATE SET
+            operator = excluded.operator,
+            mode = excluded.mode,
+            route_code = excluded.route_code,
+            bound = excluded.bound,
+            svc_type = excluded.svc_type,
+            is_joint_op = excluded.is_joint_op,
+            orig_zh = excluded.orig_zh,
+            orig_en = excluded.orig_en,
+            dest_zh = excluded.dest_zh,
+            dest_en = excluded.dest_en,
+            gtfs_id = COALESCE(route.gtfs_id, excluded.gtfs_id),
+            active = excluded.active,
+            source_id = excluded.source_id
         """,
         list(route_rows.values()),
     )
@@ -209,6 +234,7 @@ def load_nlb_to_sqlite(
     stop_rows: dict[str, tuple[Any, ...]] = {}
     valid_stop_uids: set[str] = set()
     grouped_rs: dict[str, list[tuple[Any, str, dict[str, Any]]]] = defaultdict(list)
+    tainted_routes: set[str] = set()
 
     for nlb_route_id, stops_list in stops_by_route.items():
         route_uid = route_uid_by_id.get(nlb_route_id)
@@ -233,6 +259,7 @@ def load_nlb_to_sqlite(
                         "reason": "invalid_or_out_of_hk_coords",
                     }
                 )
+                tainted_routes.add(route_uid)
                 continue
             lat, lon = coords
             stop_uid = f"NLB:{stop_id}"
@@ -254,9 +281,20 @@ def load_nlb_to_sqlite(
 
     conn.executemany(
         """
-        INSERT OR REPLACE INTO stop (
+        INSERT INTO stop (
             stop_uid, operator, mode, stop_code, name_zh, name_en, lat, lon, active, source_id, coord_source
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(stop_uid) DO UPDATE SET
+            operator = excluded.operator,
+            mode = excluded.mode,
+            stop_code = excluded.stop_code,
+            name_zh = excluded.name_zh,
+            name_en = excluded.name_en,
+            lat = excluded.lat,
+            lon = excluded.lon,
+            active = excluded.active,
+            source_id = excluded.source_id,
+            coord_source = excluded.coord_source
         """,
         list(stop_rows.values()),
     )
@@ -264,6 +302,16 @@ def load_nlb_to_sqlite(
     rs_rows: list[tuple[str, int, str, int]] = []
     fare_rows: list[tuple[Any, ...]] = []
     for route_uid, items in grouped_rs.items():
+        if route_uid in tainted_routes:
+            quarantine.append(
+                {
+                    "entity": "route_stop_set",
+                    "id": route_uid,
+                    "reason": "tainted_by_quarantined_stop",
+                }
+            )
+            continue
+
         parsed_seqs: list[tuple[int, str, dict[str, Any]]] = []
         invalid = False
         for raw_seq, stop_uid, s in items:
@@ -306,15 +354,32 @@ def load_nlb_to_sqlite(
 
         last_seq = sorted_items[-1][0]
         conn.execute("DELETE FROM route_stop WHERE route_uid = ?", (route_uid,))
+        conn.execute("DELETE FROM fare_stage WHERE route_uid = ?", (route_uid,))
         for seq_int, stop_uid, s in sorted_items:
             rs_rows.append((route_uid, seq_int, stop_uid, 1))
-            fare_cents = _parse_cents(s.get("fare"))
-            if fare_cents is not None:
+            fare_cents, ok_wd = _parse_cents(s.get("fare"))
+            if not ok_wd:
+                quarantine.append(
+                    {
+                        "entity": "fare_stage",
+                        "id": f"{route_uid}:{seq_int}:weekday",
+                        "reason": f"invalid_fare:{s.get('fare')}",
+                    }
+                )
+            elif fare_cents is not None:
                 fare_rows.append(
                     (route_uid, seq_int, last_seq, "weekday", fare_cents, None, "nlb_stop", None, None)
                 )
-            fare_hol_cents = _parse_cents(s.get("fareHoliday"))
-            if fare_hol_cents is not None:
+            fare_hol_cents, ok_hol = _parse_cents(s.get("fareHoliday"))
+            if not ok_hol:
+                quarantine.append(
+                    {
+                        "entity": "fare_stage",
+                        "id": f"{route_uid}:{seq_int}:holiday",
+                        "reason": f"invalid_fare:{s.get('fareHoliday')}",
+                    }
+                )
+            elif fare_hol_cents is not None:
                 fare_rows.append(
                     (route_uid, seq_int, last_seq, "holiday", fare_hol_cents, None, "nlb_stop", None, None)
                 )

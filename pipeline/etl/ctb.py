@@ -173,7 +173,7 @@ def load_ctb_to_sqlite(
 
     for r in routes_data:
         code = str(r.get("route", "")).strip().upper()
-        bound = _normalize_bound(r.get("bound", "O"))
+        bound = _normalize_bound(r.get("bound"))
 
         if bound not in VALID_BOUNDS:
             quarantine.append(
@@ -195,11 +195,17 @@ def load_ctb_to_sqlite(
             )
             continue
 
-        if code in gtfs_lookup:
-            agency_id, gtfs_id = gtfs_lookup[code]
-        else:
-            agency_id, gtfs_id = "CTB", None
+        if code not in gtfs_lookup:
+            quarantine.append(
+                {
+                    "entity": "route",
+                    "id": f"{code}:{bound}",
+                    "reason": "gtfs_lookup_miss",
+                }
+            )
+            continue
 
+        agency_id, gtfs_id = gtfs_lookup[code]
         is_joint = 1 if agency_id in JOINT_AGENCIES else 0
         route_uid = f"{agency_id}:{code}:{bound}:1"
         route_uid_by_key[(code, bound)] = route_uid
@@ -228,10 +234,24 @@ def load_ctb_to_sqlite(
 
     conn.executemany(
         """
-        INSERT OR REPLACE INTO route (
+        INSERT INTO route (
             route_uid, operator, mode, route_code, bound, svc_type, is_joint_op,
             orig_zh, orig_en, dest_zh, dest_en, gtfs_id, active, start_date, end_date, source_id
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(route_uid) DO UPDATE SET
+            operator = excluded.operator,
+            mode = excluded.mode,
+            route_code = excluded.route_code,
+            bound = excluded.bound,
+            svc_type = excluded.svc_type,
+            is_joint_op = excluded.is_joint_op,
+            orig_zh = excluded.orig_zh,
+            orig_en = excluded.orig_en,
+            dest_zh = excluded.dest_zh,
+            dest_en = excluded.dest_en,
+            gtfs_id = COALESCE(route.gtfs_id, excluded.gtfs_id),
+            active = excluded.active,
+            source_id = excluded.source_id
         """,
         list(route_rows.values()),
     )
@@ -270,17 +290,29 @@ def load_ctb_to_sqlite(
         )
     conn.executemany(
         """
-        INSERT OR REPLACE INTO stop (
+        INSERT INTO stop (
             stop_uid, operator, mode, stop_code, name_zh, name_en, lat, lon, active, source_id, coord_source
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(stop_uid) DO UPDATE SET
+            operator = excluded.operator,
+            mode = excluded.mode,
+            stop_code = excluded.stop_code,
+            name_zh = excluded.name_zh,
+            name_en = excluded.name_en,
+            lat = excluded.lat,
+            lon = excluded.lon,
+            active = excluded.active,
+            source_id = excluded.source_id,
+            coord_source = excluded.coord_source
         """,
         stop_rows,
     )
 
     grouped_rs: dict[str, list[tuple[Any, str]]] = defaultdict(list)
+    tainted_routes: set[str] = set()
     for rs in route_stops_data:
         code = str(rs.get("route", "")).strip().upper()
-        bound = _normalize_bound(rs.get("dir", rs.get("bound", "")))
+        bound = _normalize_bound(rs.get("dir", rs.get("bound")))
         stop_code = str(rs.get("stop", "")).strip()
 
         if bound not in VALID_BOUNDS:
@@ -313,12 +345,22 @@ def load_ctb_to_sqlite(
                     "reason": f"orphan_stop:{stop_code}",
                 }
             )
+            tainted_routes.add(route_uid)
             continue
 
         grouped_rs[route_uid].append((rs.get("seq"), stop_uid))
 
     rs_rows: list[tuple[str, int, str, int]] = []
     for route_uid, items in grouped_rs.items():
+        if route_uid in tainted_routes:
+            quarantine.append(
+                {
+                    "entity": "route_stop_set",
+                    "id": route_uid,
+                    "reason": "tainted_by_quarantined_stop",
+                }
+            )
+            continue
         parsed_seqs: list[tuple[int, str]] = []
         invalid = False
         for raw_seq, stop_uid in items:

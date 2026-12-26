@@ -1,0 +1,1142 @@
+"""Isolated BBI / interchange-discount ETL for DDL v3 (T19a).
+
+Policy boundary (Doll Option 2 exception, seq 41/45):
+- Core tables (route, stop, route_stop, fare_stage, fare_matrix, schedules) stay
+  strict Tier-A only.
+- Only sources registered with `licence_tier == "B_bbi_exception"` may write to
+  the isolated `bbi_rule` table:
+    * operator_web (primary): kmb_bbi_f1, kmb_bbi_b1, ctb_bbi_en, ctb_bbi_tc
+    * community_wiki (secondary gap-filler): hkbus_fandom_bbi (CC BY-SA)
+- Precedence: operator_web ALWAYS overrides community_wiki.
+- Quarantine: unparseable/ambiguous rows are dropped & logged — NEVER guessed.
+- Non-blocking degrade: BBI fetch/parse errors must NOT abort core Tier-A publish.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import hashlib
+import json
+from pathlib import Path
+import re
+import sqlite3
+from typing import Any
+
+import yaml
+
+BBI_EXCEPTION_TIER = "B_bbi_exception"
+DEFAULT_OPERATOR_RECHECK_DAYS = 30
+DEFAULT_WIKI_RECHECK_DAYS = 90
+MAX_SUCCESSIVE_CAP = 3
+
+VALID_DISCOUNT_TYPES = frozenset({
+    "free",
+    "fixed_off",
+    "second_cap",
+    "combined_cap",
+    "pay_difference",
+    "rebate",
+})
+
+KMB_VALIDITY_TO_MIN: dict[str, int] = {
+    "^": 30,
+    "#": 60,
+    "*": 90,
+    "@": 120,
+    "": 150,
+}
+
+CTB_PROVIDER_MAP: dict[str, str] = {
+    "CTB": "CTB",
+    "NWFB": "CTB",
+    "KMB": "KMB",
+    "LWB": "LWB",
+    "NLB": "NLB",
+    "GMB": "GMB",
+    "MTR": "MTR",
+}
+
+CTB_BOUND_MAP: dict[str, str] = {
+    "F": "O",
+    "B": "I",
+    "O": "O",
+    "I": "I",
+}
+
+WIKI_OP_TEMPLATE_MAP: dict[str, str] = {
+    "CTB": "CTB",
+    "NWFB": "CTB",
+    "KMB": "KMB",
+    "LWB": "LWB",
+    "NLB": "NLB",
+    "GMB": "GMB",
+    "CHT": "KMB+CTB",
+    "EHT": "KMB+CTB",
+    "WHC": "KMB+CTB",
+    "MTR": "MTR",
+    "TRAM": "TRAM",
+}
+
+CONFIDENCE_RANK: dict[str, int] = {
+    "community_wiki": 1,
+    "operator_web": 2,
+}
+
+
+@dataclass(frozen=True)
+class BbiRule:
+    rule_id: str
+    scheme_id: str | None
+    from_op: str
+    from_route: str
+    from_bound: str | None
+    to_op: str
+    to_route: str
+    to_bound: str | None
+    interchange_stop_uid: str | None
+    interchange_group_id: str | None
+    interchange_name: str | None
+    match_method: str
+    window_min: int
+    discount_type: str
+    amount_cents: int | None
+    discount_order: str
+    adult_octopus_only: int
+    max_successive: int
+    source_id: str
+    confidence: str
+    source_url: str | None
+    rev_id: str | None
+    raw_discount_text: str
+    fetched_at: str
+    effective_from: str | None
+    effective_to: str | None
+    recheck_after: str
+
+
+def _parse_cents(raw: Any) -> int | None:
+    if raw is None:
+        return None
+    s = str(raw).strip().lstrip("$").replace(",", "")
+    if not s:
+        return None
+    try:
+        dec = Decimal(s)
+    except InvalidOperation:
+        return None
+    if dec < 0:
+        return None
+    return int((dec * Decimal(100)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def _iso_date_plus_days(iso_ts: str, days: int) -> str:
+    try:
+        dt = datetime.fromisoformat(iso_ts.replace("Z", "+00:00"))
+    except ValueError:
+        dt = datetime.now(timezone.utc)
+    return (dt.date() + timedelta(days=days)).isoformat()
+
+
+def _make_rule_id(
+    *,
+    source_id: str,
+    scheme_id: str | None,
+    from_op: str,
+    from_route: str,
+    from_bound: str | None,
+    to_op: str,
+    to_route: str,
+    to_bound: str | None,
+    interchange_name: str | None,
+    discount_type: str,
+    amount_cents: int | None,
+    window_min: int,
+) -> str:
+    parts = [
+        source_id,
+        scheme_id or "",
+        from_op,
+        from_route,
+        from_bound or "",
+        to_op,
+        to_route,
+        to_bound or "",
+        (interchange_name or "").strip(),
+        discount_type,
+        "" if amount_cents is None else str(amount_cents),
+        str(window_min),
+    ]
+    digest = hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:20]
+    return f"bbi:{digest}"
+
+
+def _dedupe_key(r: BbiRule) -> tuple[str, str, str, str, str, str, str]:
+    ic_key = (
+        r.interchange_stop_uid
+        or r.interchange_group_id
+        or re.sub(r"\s+", "", (r.interchange_name or "").upper())
+    )
+    return (
+        r.from_op.upper(),
+        r.from_route.upper(),
+        r.from_bound or "",
+        r.to_op.upper(),
+        r.to_route.upper(),
+        r.to_bound or "",
+        ic_key,
+    )
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def load_bbi_exception_sources(register_path: Path) -> dict[str, dict[str, Any]]:
+    entries = yaml.safe_load(register_path.read_text(encoding="utf-8"))
+    if not isinstance(entries, list):
+        raise ValueError("source_register.yaml must be a list")
+    return {
+        str(e["source_id"]): e
+        for e in entries
+        if e.get("licence_tier") == BBI_EXCEPTION_TIER
+    }
+
+
+def is_bbi_rule_expired(rule: BbiRule, today_utc: date | None = None) -> bool:
+    """Fail-closed expiry check against recheck_after and effective_from/to."""
+    today = today_utc or datetime.now(timezone.utc).date()
+    try:
+        recheck = date.fromisoformat(rule.recheck_after)
+    except ValueError:
+        return True
+    if today > recheck:
+        return True
+    if rule.effective_from:
+        try:
+            if today < date.fromisoformat(rule.effective_from):
+                return True
+        except ValueError:
+            return True
+    if rule.effective_to:
+        try:
+            if today > date.fromisoformat(rule.effective_to):
+                return True
+        except ValueError:
+            return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# 1. KMB BBI parser (BBI_routeF1.js / BBI_routeB1.js)
+# ---------------------------------------------------------------------------
+
+def parse_kmb_discount(raw_text: str) -> tuple[str, int | None] | None:
+    s = (raw_text or "").strip()
+    if not s:
+        return None
+    if s == "免費" or "次程免費" in s:
+        return ("free", None)
+    m = re.fullmatch(r"減\s*\$([0-9]+(?:\.[0-9]+)?)", s)
+    if m:
+        cents = _parse_cents(m.group(1))
+        return ("fixed_off", cents) if cents is not None else None
+    m = re.fullmatch(r"兩程合共\s*\$([0-9]+(?:\.[0-9]+)?)", s)
+    if m:
+        cents = _parse_cents(m.group(1))
+        return ("combined_cap", cents) if cents is not None else None
+    m = re.fullmatch(r"付\s*\$([0-9]+(?:\.[0-9]+)?)", s)
+    if m:
+        cents = _parse_cents(m.group(1))
+        return ("second_cap", cents) if cents is not None else None
+    m = re.fullmatch(r"回贈\s*\$([0-9]+(?:\.[0-9]+)?)", s)
+    if m:
+        cents = _parse_cents(m.group(1))
+        return ("rebate", cents) if cents is not None else None
+    return None
+
+
+def parse_kmb_validity(raw_val: str | None) -> int | None:
+    key = "" if raw_val is None else str(raw_val).strip()
+    return KMB_VALIDITY_TO_MIN.get(key)
+
+
+def _infer_kmb_operator(route_code: str) -> str:
+    code = route_code.strip().upper()
+    if re.match(r"^(A|E|NA|R|S)\d", code) and not code.startswith("S1"):
+        return "LWB"
+    return "KMB"
+
+
+def parse_kmb_bbi(
+    data: dict[str, Any],
+    *,
+    bound: str,
+    source_id: str,
+    source_url: str,
+    fetched_at: str,
+    rev_id: str | None = None,
+) -> tuple[list[BbiRule], list[dict[str, Any]]]:
+    """Parse KMB BBI_routeF1.js (bound='O') or BBI_routeB1.js (bound='I')."""
+    rules: list[BbiRule] = []
+    quarantine: list[dict[str, Any]] = []
+    recheck_after = _iso_date_plus_days(fetched_at, DEFAULT_OPERATOR_RECHECK_DAYS)
+
+    if not isinstance(data, dict):
+        return [], [{"source_id": source_id, "reason": "invalid_root_type"}]
+
+    for raw_from_route, obj in data.items():
+        from_route = str(raw_from_route).strip().upper()
+        if not from_route or not isinstance(obj, dict):
+            quarantine.append({"source_id": source_id, "reason": "invalid_route_entry", "route": from_route})
+            continue
+        records = obj.get("Records")
+        if not isinstance(records, list):
+            continue
+        from_op = _infer_kmb_operator(from_route)
+        for rec in records:
+            if not isinstance(rec, dict):
+                quarantine.append({"source_id": source_id, "reason": "invalid_record", "from_route": from_route})
+                continue
+            to_route = str(rec.get("sec_routeno") or "").strip().upper()
+            if not to_route:
+                quarantine.append({"source_id": source_id, "reason": "missing_to_route", "from_route": from_route})
+                continue
+            raw_disc = str(rec.get("discount_max") or "").strip()
+            parsed_disc = parse_kmb_discount(raw_disc)
+            if parsed_disc is None:
+                quarantine.append({
+                    "source_id": source_id,
+                    "reason": "unparseable_discount",
+                    "from_route": from_route,
+                    "to_route": to_route,
+                    "raw": raw_disc,
+                })
+                continue
+            window_min = parse_kmb_validity(rec.get("validity"))
+            if window_min is None:
+                quarantine.append({
+                    "source_id": source_id,
+                    "reason": "unparseable_validity",
+                    "from_route": from_route,
+                    "to_route": to_route,
+                    "raw": str(rec.get("validity")),
+                })
+                continue
+            raw_succ = str(rec.get("success_cnt") or "1").strip()
+            try:
+                max_succ = max(1, min(MAX_SUCCESSIVE_CAP, int(raw_succ)))
+            except ValueError:
+                max_succ = 1
+
+            xchange = str(rec.get("xchange") or "").strip()
+            if "任何能接駁" in xchange:
+                match_method = "any_stop"
+                ic_stop_code = None
+            else:
+                m_code = re.search(r"\(([A-Z]{2}\d{3})\)", xchange.upper())
+                if m_code:
+                    match_method = "exact_stop_code"
+                    ic_stop_code = m_code.group(1)
+                else:
+                    match_method = "unresolved_name"
+                    ic_stop_code = None
+
+            d_type, amount_cents = parsed_disc
+            to_op = _infer_kmb_operator(to_route)
+            rid = _make_rule_id(
+                source_id=source_id,
+                scheme_id=f"KMB:{from_route}:{bound}",
+                from_op=from_op,
+                from_route=from_route,
+                from_bound=bound,
+                to_op=to_op,
+                to_route=to_route,
+                to_bound=None,
+                interchange_name=xchange,
+                discount_type=d_type,
+                amount_cents=amount_cents,
+                window_min=window_min,
+            )
+            rules.append(
+                BbiRule(
+                    rule_id=rid,
+                    scheme_id=f"KMB:{from_route}:{bound}",
+                    from_op=from_op,
+                    from_route=from_route,
+                    from_bound=bound,
+                    to_op=to_op,
+                    to_route=to_route,
+                    to_bound=None,
+                    interchange_stop_uid=f"CODE:{ic_stop_code}" if ic_stop_code else None,
+                    interchange_group_id=None,
+                    interchange_name=xchange or None,
+                    match_method=match_method,
+                    window_min=window_min,
+                    discount_type=d_type,
+                    amount_cents=amount_cents,
+                    discount_order="before_concession",
+                    adult_octopus_only=1,
+                    max_successive=max_succ,
+                    source_id=source_id,
+                    confidence="operator_web",
+                    source_url=source_url,
+                    rev_id=rev_id,
+                    raw_discount_text=raw_disc,
+                    fetched_at=fetched_at,
+                    effective_from=None,
+                    effective_to=None,
+                    recheck_after=recheck_after,
+                )
+            )
+    return rules, quarantine
+
+
+# ---------------------------------------------------------------------------
+# 2. CTB BBI parser (concessionApi/public/bbi/api/v1/scheme/{en,tc}/{id})
+# ---------------------------------------------------------------------------
+
+def parse_ctb_bbi(
+    entries: list[dict[str, Any]],
+    *,
+    scheme_id: str,
+    source_id: str,
+    source_url: str,
+    fetched_at: str,
+    rev_id: str | None = None,
+) -> tuple[list[BbiRule], list[dict[str, Any]]]:
+    """Parse CTB BBI JSON array for a single scheme ID."""
+    rules: list[BbiRule] = []
+    quarantine: list[dict[str, Any]] = []
+    recheck_after = _iso_date_plus_days(fetched_at, DEFAULT_OPERATOR_RECHECK_DAYS)
+
+    if not isinstance(entries, list):
+        return [], [{"source_id": source_id, "reason": "invalid_root_type", "scheme_id": scheme_id}]
+
+    for rec in entries:
+        if not isinstance(rec, dict):
+            quarantine.append({"source_id": source_id, "reason": "invalid_record", "scheme_id": scheme_id})
+            continue
+        from_route = str(rec.get("firstRoute") or "").strip().upper()
+        to_route = str(rec.get("secondRoute") or "").strip().upper()
+        if not from_route or not to_route:
+            quarantine.append({
+                "source_id": source_id,
+                "reason": "missing_route",
+                "scheme_id": scheme_id,
+                "from_route": from_route,
+                "to_route": to_route,
+            })
+            continue
+
+        raw_fp = str(rec.get("firstProvider") or "CTB").strip().upper()
+        raw_tp = str(rec.get("secondProvider") or "CTB").strip().upper()
+        from_op = CTB_PROVIDER_MAP.get(raw_fp, raw_fp)
+        to_op = CTB_PROVIDER_MAP.get(raw_tp, raw_tp)
+
+        from_bound = CTB_BOUND_MAP.get(str(rec.get("firstBound") or "").strip().upper())
+        to_bound = CTB_BOUND_MAP.get(str(rec.get("secondBound") or "").strip().upper())
+
+        raw_tl = str(rec.get("timeLimit") or "").strip()
+        try:
+            window_min = int(raw_tl)
+        except ValueError:
+            quarantine.append({
+                "source_id": source_id,
+                "reason": "unparseable_time_limit",
+                "scheme_id": scheme_id,
+                "from_route": from_route,
+                "to_route": to_route,
+                "raw": raw_tl,
+            })
+            continue
+        if window_min <= 0:
+            quarantine.append({
+                "source_id": source_id,
+                "reason": "non_positive_time_limit",
+                "scheme_id": scheme_id,
+                "raw": raw_tl,
+            })
+            continue
+
+        code = str(rec.get("discount") or "").strip().upper()
+        disc_obj = rec.get("discountAmount") if isinstance(rec.get("discountAmount"), dict) else {}
+        tot_obj = rec.get("totalFare") if isinstance(rec.get("totalFare"), dict) else {}
+
+        if code in ("FF", "L2"):
+            d_type = "free"
+            amount_cents = None
+            raw_text = code
+        elif code == "L1":
+            d_type = "pay_difference"
+            amount_cents = None
+            raw_text = code
+        elif code == "FR":
+            amount_cents = _parse_cents(disc_obj.get("adult"))
+            if amount_cents is None:
+                quarantine.append({
+                    "source_id": source_id,
+                    "reason": "missing_discount_amount",
+                    "scheme_id": scheme_id,
+                    "code": code,
+                    "from_route": from_route,
+                    "to_route": to_route,
+                })
+                continue
+            d_type = "fixed_off"
+            raw_text = f"FR:{disc_obj.get('adult')}"
+        elif code == "TF":
+            amount_cents = _parse_cents(tot_obj.get("adult"))
+            if amount_cents is None:
+                quarantine.append({
+                    "source_id": source_id,
+                    "reason": "missing_total_fare",
+                    "scheme_id": scheme_id,
+                    "code": code,
+                    "from_route": from_route,
+                    "to_route": to_route,
+                })
+                continue
+            d_type = "combined_cap"
+            raw_text = f"TF:{tot_obj.get('adult')}"
+        else:
+            quarantine.append({
+                "source_id": source_id,
+                "reason": "unknown_ctb_discount_code",
+                "scheme_id": scheme_id,
+                "code": code,
+                "from_route": from_route,
+                "to_route": to_route,
+            })
+            continue
+
+        stop_name = str(rec.get("stopName") or "").strip() or None
+        rid = _make_rule_id(
+            source_id=source_id,
+            scheme_id=scheme_id,
+            from_op=from_op,
+            from_route=from_route,
+            from_bound=from_bound,
+            to_op=to_op,
+            to_route=to_route,
+            to_bound=to_bound,
+            interchange_name=stop_name,
+            discount_type=d_type,
+            amount_cents=amount_cents,
+            window_min=window_min,
+        )
+        rules.append(
+            BbiRule(
+                rule_id=rid,
+                scheme_id=scheme_id,
+                from_op=from_op,
+                from_route=from_route,
+                from_bound=from_bound,
+                to_op=to_op,
+                to_route=to_route,
+                to_bound=to_bound,
+                interchange_stop_uid=None,
+                interchange_group_id=None,
+                interchange_name=stop_name,
+                match_method="unresolved_name" if stop_name else "any_stop",
+                window_min=window_min,
+                discount_type=d_type,
+                amount_cents=amount_cents,
+                discount_order="before_concession",
+                adult_octopus_only=1,
+                max_successive=1,
+                source_id=source_id,
+                confidence="operator_web",
+                source_url=source_url,
+                rev_id=rev_id,
+                raw_discount_text=raw_text,
+                fetched_at=fetched_at,
+                effective_from=None,
+                effective_to=None,
+                recheck_after=recheck_after,
+            )
+        )
+    return rules, quarantine
+
+
+# ---------------------------------------------------------------------------
+# 3. Fandom MediaWiki gap parser (CC BY-SA, community_wiki)
+# ---------------------------------------------------------------------------
+
+def _extract_single_route(cell: str) -> tuple[str, str] | None:
+    """Extract a single (operator, route_code) from simple wiki cells like `{{CTB|1}}`."""
+    # Strip trailing direction notes in fullwidth parentheses.
+    main = re.sub(r"（.*?）|\(.*?\)", "", cell).strip()
+    matches = re.findall(r"\{\{\s*([A-Za-z]+)\s*\|\s*([A-Za-z0-9]+)\s*\}\}", main)
+    if len(matches) != 1:
+        return None
+    tmpl, rcode = matches[0]
+    op = WIKI_OP_TEMPLATE_MAP.get(tmpl.upper())
+    if op is None:
+        return None
+    return (op, rcode.upper())
+
+
+def _clean_wiki_text(cell: str) -> str:
+    txt = re.sub(r"\[\[([^|\]]+\|)?([^\]]+)\]\]", r"\2", cell)
+    txt = re.sub(r"\{\{\s*[Bb][Tt]\s*\|\s*([^}]+)\}\}", r"\1", txt)
+    txt = re.sub(r"<[^>]+>", " ", txt)
+    return re.sub(r"\s+", " ", txt).strip()
+
+
+def _parse_wiki_window(cell: str) -> int | None:
+    m = re.search(r"(\d+)\s*分鐘", cell)
+    if not m:
+        return None
+    val = int(m.group(1))
+    return val if val > 0 else None
+
+
+def parse_fandom_bbi_wikitext(
+    wikitext: str,
+    *,
+    page_title: str,
+    rev_id: str,
+    source_id: str = "hkbus_fandom_bbi",
+    source_url: str,
+    fetched_at: str,
+) -> tuple[list[BbiRule], list[dict[str, Any]]]:
+    """Conservatively parse simple 7-col HK Bus Wiki BBI tables.
+
+    Handles `rowspan` carry-forward. Any multi-route, unknown template, or
+    unparseable discount/window cell is quarantined fail-closed (never guessed).
+    """
+    rules: list[BbiRule] = []
+    quarantine: list[dict[str, Any]] = []
+    recheck_after = _iso_date_plus_days(fetched_at, DEFAULT_WIKI_RECHECK_DAYS)
+
+    # Active rowspan slots indexed by column position: col -> (remaining_rows, cell_text)
+    rowspans: dict[int, tuple[int, str]] = {}
+    in_table = False
+
+    for line in wikitext.splitlines():
+        s = line.strip()
+        if s.startswith("{|") and "wikitable" in s:
+            in_table = True
+            rowspans.clear()
+            continue
+        if not in_table:
+            continue
+        if s.startswith("|}"):
+            in_table = False
+            rowspans.clear()
+            continue
+        if s.startswith("|-") or s.startswith("!") or not s.startswith("|"):
+            continue
+        # Handle single-row pipe-delimited or multi-line cell block lazily;
+        # we only accumulate rows written as `||`-separated single lines OR
+        # simple 7-column `|` lines buffered until `|-`.
+    # Full block parser by splitting tables & rows cleanly.
+    rules.clear()
+    quarantine.clear()
+    for tbl_m in re.finditer(r"\{\|[^\n]*wikitable[^\n]*\n(.*?)\n\|\}", wikitext, re.S):
+        tbl_body = tbl_m.group(1)
+        rows = re.split(r"\n\|-[^\n]*\n", tbl_body)
+        rowspans = {}
+        for row_text in rows:
+            lines = [ln.strip() for ln in row_text.splitlines() if ln.strip()]
+            if not lines or all(ln.startswith("!") for ln in lines):
+                continue
+            raw_cells: list[str] = []
+            for ln in lines:
+                if ln.startswith("!"):
+                    continue
+                if ln.startswith("|"):
+                    raw_cells.append(ln[1:].strip())
+            if not raw_cells:
+                continue
+
+            # Expand rowspans into 7-col grid.
+            cols: list[str] = []
+            rc_idx = 0
+            for col_i in range(7):
+                if col_i in rowspans:
+                    rem, val = rowspans[col_i]
+                    cols.append(val)
+                    if rem <= 1:
+                        del rowspans[col_i]
+                    else:
+                        rowspans[col_i] = (rem - 1, val)
+                    continue
+                if rc_idx >= len(raw_cells):
+                    break
+                cell_raw = raw_cells[rc_idx]
+                rc_idx += 1
+                span = 1
+                if "|" in cell_raw and not cell_raw.startswith(("[[", "{{")):
+                    attr, content = cell_raw.split("|", 1)
+                    m_rs = re.search(r"rowspan\s*=\s*['\"]?(\d+)", attr, re.I)
+                    if m_rs:
+                        span = int(m_rs.group(1))
+                    cell_text = content.strip()
+                else:
+                    cell_text = cell_raw
+                cols.append(cell_text)
+                if span > 1:
+                    rowspans[col_i] = (span - 1, cell_text)
+
+            if len(cols) < 6:
+                quarantine.append({
+                    "source_id": source_id,
+                    "reason": "short_wiki_row",
+                    "page": page_title,
+                    "raw": " | ".join(cols)[:120],
+                })
+                continue
+
+            # Expected 7 cols: [target, first_route, interchange, second_route, discount, window, note]
+            first_pair = _extract_single_route(cols[1])
+            second_pair = _extract_single_route(cols[3])
+            if first_pair is None or second_pair is None:
+                quarantine.append({
+                    "source_id": source_id,
+                    "reason": "unparseable_wiki_route",
+                    "page": page_title,
+                    "from_raw": cols[1][:60],
+                    "to_raw": cols[3][:60],
+                })
+                continue
+
+            raw_disc = _clean_wiki_text(cols[4])
+            parsed_disc = parse_kmb_discount(raw_disc)
+            if parsed_disc is None:
+                quarantine.append({
+                    "source_id": source_id,
+                    "reason": "unparseable_discount",
+                    "page": page_title,
+                    "raw": raw_disc[:80],
+                })
+                continue
+
+            window_min = _parse_wiki_window(cols[5])
+            if window_min is None:
+                quarantine.append({
+                    "source_id": source_id,
+                    "reason": "unparseable_window",
+                    "page": page_title,
+                    "raw": cols[5][:40],
+                })
+                continue
+
+            from_op, from_route = first_pair
+            to_op, to_route = second_pair
+            ic_name = _clean_wiki_text(cols[2]) or None
+            d_type, amount_cents = parsed_disc
+            disc_order = (
+                "after_concession"
+                if (from_op == "MTR" or to_op == "MTR")
+                else "before_concession"
+            )
+            rid = _make_rule_id(
+                source_id=source_id,
+                scheme_id=f"WIKI:{page_title}",
+                from_op=from_op,
+                from_route=from_route,
+                from_bound=None,
+                to_op=to_op,
+                to_route=to_route,
+                to_bound=None,
+                interchange_name=ic_name,
+                discount_type=d_type,
+                amount_cents=amount_cents,
+                window_min=window_min,
+            )
+            rules.append(
+                BbiRule(
+                    rule_id=rid,
+                    scheme_id=f"WIKI:{page_title}",
+                    from_op=from_op,
+                    from_route=from_route,
+                    from_bound=None,
+                    to_op=to_op,
+                    to_route=to_route,
+                    to_bound=None,
+                    interchange_stop_uid=None,
+                    interchange_group_id=None,
+                    interchange_name=ic_name,
+                    match_method="unresolved_name" if ic_name else "any_stop",
+                    window_min=window_min,
+                    discount_type=d_type,
+                    amount_cents=amount_cents,
+                    discount_order=disc_order,
+                    adult_octopus_only=1,
+                    max_successive=1,
+                    source_id=source_id,
+                    confidence="community_wiki",
+                    source_url=source_url,
+                    rev_id=rev_id,
+                    raw_discount_text=raw_disc,
+                    fetched_at=fetched_at,
+                    effective_from=None,
+                    effective_to=None,
+                    recheck_after=recheck_after,
+                )
+            )
+    return rules, quarantine
+
+
+# ---------------------------------------------------------------------------
+# 4. Precedence, dedupe, resolution & SQLite loader
+# ---------------------------------------------------------------------------
+
+def merge_and_dedupe_bbi_rules(rules: list[BbiRule]) -> tuple[list[BbiRule], int, int]:
+    """Dedupe rules with `operator_web` ALWAYS overriding `community_wiki`."""
+    best: dict[tuple[str, str, str, str, str, str, str], BbiRule] = {}
+    deduped = 0
+    overrides = 0
+    for r in rules:
+        key = _dedupe_key(r)
+        prev = best.get(key)
+        if prev is None:
+            best[key] = r
+            continue
+        prev_rank = CONFIDENCE_RANK.get(prev.confidence, 0)
+        curr_rank = CONFIDENCE_RANK.get(r.confidence, 0)
+        if curr_rank > prev_rank:
+            best[key] = r
+            overrides += 1
+            deduped += 1
+        elif curr_rank < prev_rank:
+            overrides += 1
+            deduped += 1
+        else:
+            # Same confidence tie: deterministic rule_id ordering
+            if r.rule_id < prev.rule_id:
+                best[key] = r
+            deduped += 1
+    out = sorted(best.values(), key=lambda x: x.rule_id)
+    return out, deduped, overrides
+
+
+def _norm_name(s: str | None) -> str:
+    if not s:
+        return ""
+    return re.sub(r"[\s,、\-()（）]", "", s.strip().upper())
+
+
+def resolve_bbi_rules_against_db(
+    conn: sqlite3.Connection,
+    rules: list[BbiRule],
+) -> tuple[list[BbiRule], dict[str, int]]:
+    """Resolve interchange_stop_uid / group_id and measure route/stop resolution rates."""
+    route_codes: set[tuple[str, str]] = set()
+    for op, rcode in conn.execute("SELECT operator, route_code FROM route"):
+        route_codes.add((str(op or "").upper(), str(rcode or "").upper()))
+
+    stops_by_code: dict[str, str] = {}
+    stops_by_name_zh: dict[str, str] = {}
+    stops_by_name_en: dict[str, str] = {}
+    for stop_uid, stop_code, name_zh, name_en in conn.execute(
+        "SELECT stop_uid, stop_code, name_zh, name_en FROM stop"
+    ):
+        su = str(stop_uid)
+        sc = str(stop_code or "").strip().upper()
+        if sc:
+            stops_by_code[sc] = su
+        nzh = _norm_name(name_zh)
+        if nzh and nzh not in stops_by_name_zh:
+            stops_by_name_zh[nzh] = su
+        nen = _norm_name(name_en)
+        if nen and nen not in stops_by_name_en:
+            stops_by_name_en[nen] = su
+
+    groups_by_name: dict[str, str] = {}
+    for gid, gzh, gen in conn.execute("SELECT group_id, name_zh, name_en FROM stop_group"):
+        if gzh:
+            groups_by_name[_norm_name(gzh)] = str(gid)
+        if gen:
+            groups_by_name[_norm_name(gen)] = str(gid)
+
+    resolved: list[BbiRule] = []
+    route_ok = 0
+    stop_ok = 0
+    for r in rules:
+        if (r.from_op.upper(), r.from_route.upper()) in route_codes and (
+            r.to_op.upper(),
+            r.to_route.upper(),
+        ) in route_codes:
+            route_ok += 1
+
+        stop_uid = r.interchange_stop_uid
+        group_id = r.interchange_group_id
+        method = r.match_method
+
+        if method == "exact_stop_code" and stop_uid and stop_uid.startswith("CODE:"):
+            raw_code = stop_uid[5:]
+            mapped = stops_by_code.get(raw_code)
+            if mapped:
+                stop_uid = mapped
+                stop_ok += 1
+            else:
+                stop_uid = None
+                method = "unresolved_name"
+        elif method == "any_stop":
+            stop_ok += 1
+        elif method == "unresolved_name" and r.interchange_name:
+            norm = _norm_name(r.interchange_name)
+            if norm in stops_by_name_zh:
+                stop_uid = stops_by_name_zh[norm]
+                method = "name_match"
+                stop_ok += 1
+            elif norm in stops_by_name_en:
+                stop_uid = stops_by_name_en[norm]
+                method = "name_match"
+                stop_ok += 1
+            elif norm in groups_by_name:
+                group_id = groups_by_name[norm]
+                method = "stop_group"
+                stop_ok += 1
+        elif stop_uid or group_id:
+            stop_ok += 1
+
+        resolved.append(
+            BbiRule(
+                **{
+                    **r.__dict__,
+                    "interchange_stop_uid": stop_uid,
+                    "interchange_group_id": group_id,
+                    "match_method": method,
+                }
+            )
+        )
+
+    return resolved, {
+        "route_resolved_count": route_ok,
+        "stop_resolved_count": stop_ok,
+    }
+
+
+def _record_bbi_provenance(
+    conn: sqlite3.Connection,
+    meta: dict[str, Any],
+    *,
+    fetched_at: str,
+    raw_sha256: str,
+) -> None:
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO source_provenance
+            (source_id, operator, licence_tier, licence_url, checked_at, fetched_at, raw_sha256)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            str(meta["source_id"]),
+            str(meta.get("operator") or ""),
+            BBI_EXCEPTION_TIER,
+            meta.get("licence_url"),
+            meta.get("checked_at"),
+            fetched_at,
+            raw_sha256,
+        ),
+    )
+
+
+def load_bbi_to_sqlite(
+    conn: sqlite3.Connection,
+    *,
+    bbi_dir: Path,
+    register_path: Path,
+    fetched_at: str | None = None,
+) -> dict[str, Any]:
+    """Load BBI rules from fixture/snapshot directory into isolated `bbi_rule` table.
+
+    Non-blocking: errors on individual sources mark `degraded=True` and NEVER raise
+    so core Tier-A publishing cannot be blocked by BBI endpoint changes/outages.
+    """
+    ts = fetched_at or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    exc_sources = load_bbi_exception_sources(register_path)
+
+    all_rules: list[BbiRule] = []
+    all_quarantine: list[dict[str, Any]] = []
+    by_source: dict[str, dict[str, Any]] = {}
+    degraded = False
+
+    def _safe_load_json(path: Path) -> Any:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+
+    # KMB F1 / B1
+    for fname, sid, bound in (
+        ("kmb_bbi_f1_sample.json", "kmb_bbi_f1", "O"),
+        ("kmb_bbi_f1.json", "kmb_bbi_f1", "O"),
+        ("kmb_bbi_b1_sample.json", "kmb_bbi_b1", "I"),
+        ("kmb_bbi_b1.json", "kmb_bbi_b1", "I"),
+    ):
+        fp = bbi_dir / fname
+        if not fp.exists() or sid in by_source:
+            continue
+        meta = exc_sources.get(sid)
+        if not meta:
+            degraded = True
+            by_source[sid] = {"error": "not_registered_bbi_exception", "parsed": 0, "quarantined": 0}
+            continue
+        try:
+            raw = _safe_load_json(fp)
+            rs, qs = parse_kmb_bbi(
+                raw,
+                bound=bound,
+                source_id=sid,
+                source_url=str(meta["url"]),
+                fetched_at=ts,
+            )
+            all_rules.extend(rs)
+            all_quarantine.extend(qs)
+            _record_bbi_provenance(conn, meta, fetched_at=ts, raw_sha256=_sha256_file(fp))
+            denom = len(rs) + len(qs)
+            by_source[sid] = {
+                "parsed": len(rs),
+                "quarantined": len(qs),
+                "parse_rate": round(len(rs) / denom, 4) if denom else 0.0,
+            }
+        except Exception as exc:
+            degraded = True
+            by_source[sid] = {"error": str(exc)[:200], "parsed": 0, "quarantined": 0}
+
+    # CTB EN sample / snapshot (expects {"scheme_id": "...", "entries": [...]})
+    for fname in ("ctb_bbi_en_sample.json", "ctb_bbi_en.json"):
+        fp = bbi_dir / fname
+        sid = "ctb_bbi_en"
+        if not fp.exists() or sid in by_source:
+            continue
+        meta = exc_sources.get(sid)
+        if not meta:
+            degraded = True
+            by_source[sid] = {"error": "not_registered_bbi_exception", "parsed": 0, "quarantined": 0}
+            continue
+        try:
+            raw = _safe_load_json(fp)
+            schemes = raw if isinstance(raw, list) else [raw]
+            src_rules: list[BbiRule] = []
+            src_q: list[dict[str, Any]] = []
+            for sch in schemes:
+                if not isinstance(sch, dict):
+                    continue
+                sc_id = str(sch.get("scheme_id") or "CTB:unknown")
+                ents = sch.get("entries") or []
+                rs, qs = parse_ctb_bbi(
+                    ents,
+                    scheme_id=sc_id,
+                    source_id=sid,
+                    source_url=str(meta["url"]).replace("{scheme_id}", sc_id.split(":")[-1]),
+                    fetched_at=ts,
+                )
+                src_rules.extend(rs)
+                src_q.extend(qs)
+            all_rules.extend(src_rules)
+            all_quarantine.extend(src_q)
+            _record_bbi_provenance(conn, meta, fetched_at=ts, raw_sha256=_sha256_file(fp))
+            denom = len(src_rules) + len(src_q)
+            by_source[sid] = {
+                "parsed": len(src_rules),
+                "quarantined": len(src_q),
+                "parse_rate": round(len(src_rules) / denom, 4) if denom else 0.0,
+            }
+        except Exception as exc:
+            degraded = True
+            by_source[sid] = {"error": str(exc)[:200], "parsed": 0, "quarantined": 0}
+
+    # Fandom MediaWiki JSON sample / snapshot
+    for fname in ("fandom_bbi_sample.json", "fandom_bbi.json"):
+        fp = bbi_dir / fname
+        sid = "hkbus_fandom_bbi"
+        if not fp.exists() or sid in by_source:
+            continue
+        meta = exc_sources.get(sid)
+        if not meta:
+            degraded = True
+            by_source[sid] = {"error": "not_registered_bbi_exception", "parsed": 0, "quarantined": 0}
+            continue
+        try:
+            raw = _safe_load_json(fp)
+            pages = raw.get("pages") if isinstance(raw, dict) else []
+            src_rules = []
+            src_q = []
+            for pg in pages or []:
+                if not isinstance(pg, dict):
+                    continue
+                title = str(pg.get("title") or "")
+                rev_id = str(pg.get("revid") or "")
+                wikitext = str(pg.get("wikitext") or "")
+                rs, qs = parse_fandom_bbi_wikitext(
+                    wikitext,
+                    page_title=title,
+                    rev_id=rev_id,
+                    source_id=sid,
+                    source_url=str(pg.get("url") or meta["url"]),
+                    fetched_at=ts,
+                )
+                src_rules.extend(rs)
+                src_q.extend(qs)
+            all_rules.extend(src_rules)
+            all_quarantine.extend(src_q)
+            _record_bbi_provenance(conn, meta, fetched_at=ts, raw_sha256=_sha256_file(fp))
+            denom = len(src_rules) + len(src_q)
+            by_source[sid] = {
+                "parsed": len(src_rules),
+                "quarantined": len(src_q),
+                "parse_rate": round(len(src_rules) / denom, 4) if denom else 0.0,
+            }
+        except Exception as exc:
+            degraded = True
+            by_source[sid] = {"error": str(exc)[:200], "parsed": 0, "quarantined": 0}
+
+    deduped_rules, deduped_count, overrides = merge_and_dedupe_bbi_rules(all_rules)
+    resolved_rules, res_stats = resolve_bbi_rules_against_db(conn, deduped_rules)
+
+    conn.execute("DELETE FROM bbi_rule")
+    conn.executemany(
+        """
+        INSERT INTO bbi_rule (
+            rule_id, scheme_id, from_op, from_route, from_bound, to_op, to_route, to_bound,
+            interchange_stop_uid, interchange_group_id, interchange_name, match_method,
+            window_min, discount_type, amount_cents, discount_order, adult_octopus_only,
+            max_successive, source_id, confidence, source_url, rev_id, raw_discount_text,
+            fetched_at, effective_from, effective_to, recheck_after
+        ) VALUES (
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        )
+        """,
+        [
+            (
+                r.rule_id, r.scheme_id, r.from_op, r.from_route, r.from_bound,
+                r.to_op, r.to_route, r.to_bound, r.interchange_stop_uid,
+                r.interchange_group_id, r.interchange_name, r.match_method,
+                r.window_min, r.discount_type, r.amount_cents, r.discount_order,
+                r.adult_octopus_only, r.max_successive, r.source_id, r.confidence,
+                r.source_url, r.rev_id, r.raw_discount_text, r.fetched_at,
+                r.effective_from, r.effective_to, r.recheck_after,
+            )
+            for r in resolved_rules
+        ],
+    )
+
+    total_raw = len(all_rules) + len(all_quarantine)
+    total_final = len(resolved_rules)
+    q_reasons = Counter(str(q.get("reason") or "unknown") for q in all_quarantine)
+
+    return {
+        "degraded": degraded,
+        "row_count": total_final,
+        "parsed_count": len(all_rules),
+        "quarantine_count": len(all_quarantine),
+        "quarantine_by_reason": dict(sorted(q_reasons.items())),
+        "quarantine_sample": all_quarantine[:20],
+        "parse_rate": round(len(all_rules) / total_raw, 4) if total_raw else 0.0,
+        "route_resolved_count": res_stats["route_resolved_count"],
+        "stop_resolved_count": res_stats["stop_resolved_count"],
+        "route_resolution_rate": round(res_stats["route_resolved_count"] / total_final, 4) if total_final else 0.0,
+        "stop_resolution_rate": round(res_stats["stop_resolved_count"] / total_final, 4) if total_final else 0.0,
+        "deduped_count": deduped_count,
+        "precedence_overrides": overrides,
+        "by_source": by_source,
+    }

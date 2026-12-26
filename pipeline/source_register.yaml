@@ -438,3 +438,57 @@
   http_status: 200
   notes: "Traditional Chinese counterpart URL of TD Special Traffic News (2nd Generation, hk-td-tis_19-special-traffic-news-v2). Contains same bilingual EN/CN XML fields. Attribution: Transport Department (DATA.GOV.HK)."
 
+- source_id: kmb_bbi_f1
+  operator: KMB/LWB
+  data_type: bbi
+  url: https://www.kmb.hk/storage/BBI_routeF1.js
+  method: GET
+  licence_tier: B_bbi_exception
+  licence_url: https://www.kmb.hk/disclaimer.html
+  checked_at: "2026-12-26T15:44:24Z"
+  http_status: 200
+  notes: "Doll-approved Option 2 BBI policy exception (seq 41/45) — non-Tier-A operator_web primary source ONLY for isolated bbi_rule table (core Tier-A untouched). Pure JSON (14.28 MB, 762 routes, forward/outbound bound=1, 47,642 records verified 2026-12-26, Last-Modified Fri 25 Dec 2026 19:00:05 GMT). Discount patterns: 減 $N (fixed_off), 免費 (free), 兩程合共 $N (combined_cap), 付 $N (second_cap). Validity: ^=30m, #=60m, *=90m, @=120m, ''=150m. NO Puppeteer, NO m4.kmb.hk app keys."
+
+- source_id: kmb_bbi_b1
+  operator: KMB/LWB
+  data_type: bbi
+  url: https://www.kmb.hk/storage/BBI_routeB1.js
+  method: GET
+  licence_tier: B_bbi_exception
+  licence_url: https://www.kmb.hk/disclaimer.html
+  checked_at: "2026-12-26T15:44:24Z"
+  http_status: 200
+  notes: "Doll-approved Option 2 BBI policy exception (seq 41/45) — backward/inbound bound=2 counterpart of kmb_bbi_f1 (18.18 MB, 762 routes, verified HTTP 200 2026-12-26, Last-Modified Fri 25 Dec 2026 19:00:06 GMT). Isolated to bbi_rule table only."
+
+- source_id: ctb_bbi_en
+  operator: CTB
+  data_type: bbi
+  url: https://www.citybus.com.hk/concessionApi/public/bbi/api/v1/scheme/en/{scheme_id}
+  method: GET
+  licence_tier: B_bbi_exception
+  licence_url: https://www.citybus.com.hk/
+  checked_at: "2026-12-26T15:45:21Z"
+  http_status: 200
+  notes: "Doll-approved Option 2 BBI policy exception (seq 41/45) — non-Tier-A operator_web primary source ONLY for isolated bbi_rule table. Verified scheme IDs 2, 3, 4, 10, 20 -> HTTP 200 JSON array (list endpoint /scheme/en/ returns 404). Live quirk: Citybus aggressively resets connections after rapid sequential requests (Errno 104); fetcher MUST throttle + backoff + degrade gracefully without blocking core Tier-A publish. Discount codes: FF=free, L2=free, L1=pay_difference (rebate 1st leg), FR=fixed_off (discountAmount.adult), TF=combined_cap (totalFare.adult)."
+
+- source_id: ctb_bbi_tc
+  operator: CTB
+  data_type: bbi
+  url: https://www.citybus.com.hk/concessionApi/public/bbi/api/v1/scheme/tc/{scheme_id}
+  method: GET
+  licence_tier: B_bbi_exception
+  licence_url: https://www.citybus.com.hk/
+  checked_at: "2026-12-26T15:45:21Z"
+  http_status: 200
+  notes: "Doll-approved Option 2 BBI policy exception (seq 41/45) — Traditional Chinese counterpart of ctb_bbi_en (same schema & throttle/degrade requirements). Isolated to bbi_rule table only."
+
+- source_id: hkbus_fandom_bbi
+  operator: COMMUNITY_WIKI
+  data_type: bbi
+  url: https://hkbus.fandom.com/api.php
+  method: GET
+  licence_tier: B_bbi_exception
+  licence_url: https://www.fandom.com/licensing
+  checked_at: "2026-12-26T15:44:24Z"
+  http_status: 200
+  notes: "Doll-approved Option 2 BBI policy exception (seq 41/45) — SECONDARY community_wiki gap-filler ONLY for isolated bbi_rule rows not covered by operator_web (KMB/CTB ALWAYS override). MediaWiki API siteinfo verified CC-BY-SA (香港巴士大典, https://www.fandom.com/licensing). Attribution + share-alike required; 90-day fail-closed recheck_after expiry. PagesCarry explicit '尚未完成更新' banner — unparseable/template-only rows quarantined fail-closed, never guessed."

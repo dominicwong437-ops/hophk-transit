@@ -95,6 +95,21 @@ def evaluate_delta_gate(
                 })
         deltas[field] = op_deltas
 
+    prev_bbi = (prev_manifest.get("table_counts") or {}).get("bbi_rule")
+    curr_bbi = (current_manifest.get("table_counts") or {}).get("bbi_rule")
+    if prev_bbi is not None and curr_bbi is not None:
+        pv = int(prev_bbi)
+        cv = int(curr_bbi)
+        ratio = _ratio_delta(pv, cv)
+        deltas["bbi_rule"] = {"prev": pv, "curr": cv, "ratio": ratio}
+        if ratio is None or ratio > max_delta_ratio:
+            holds.append({
+                "reason": "bbi_rule_delta_exceeded",
+                "prev": pv,
+                "curr": cv,
+                "ratio": ratio,
+            })
+
     return {
         "passed": len(holds) == 0,
         "baseline": False,

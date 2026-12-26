@@ -1,0 +1,12 @@
+{
+  "license": "CC-BY-SA",
+  "license_url": "https://www.fandom.com/licensing",
+  "pages": [
+    {
+      "title": "八達通轉乘優惠列表/港島",
+      "revid": "2595298",
+      "url": "https://hkbus.fandom.com/wiki/八達通轉乘優惠列表/港島?oldid=2595298",
+      "wikitext": "{|class=\"wikitable\" style=\"width:100%;\"\n! 主要對象\n! 第一程路線（方向）\n! 轉乘地點\n! 第二程路線（方向）\n! 優惠車資\n! 時限\n! 備註\n|-\n| rowspan=2 | 港島轉乘\n| {{CTB|1}}（由{{bt|摩星嶺}}）\n| [[金鐘站]]\n| {{CTB|10}}（往{{bt|北角碼頭}}）\n| 次程免費\n| rowspan=2 | 90分鐘\n| 官方通告\n|-\n| {{MTR|TWL}}\n| [[中環站]]\n| {{GMB|5}}\n| 減 $0.5\n| 港鐵小巴轉乘\n|-\n| rowspan=1 | 模糊多線\n| {{CTB|1}}、{{CTB|5B}}\n| [[中環]]\n| {{CTB|10}}\n| 減 $1.0\n| 60分鐘\n| 多線模板不應猜測\n|-\n| rowspan=1 | 不可解析\n| {{KMB|1}}\n| 尖沙咀轉車站 - 中間道 (YT562)\n| {{KMB|1A}}\n| 減 $9.9\n| 120分鐘\n| Should be overridden by KMB operator_web\n|}"
+    }
+  ]
+}

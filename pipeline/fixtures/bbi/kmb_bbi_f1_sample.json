@@ -1,0 +1,64 @@
+{
+  "1": {
+    "Result": "OK",
+    "Message": "",
+    "bus_arr": [{"dest": "尖沙咀碼頭"}],
+    "Records": [
+      {
+        "sec_routeno": "1A",
+        "sec_dest": "尖沙咀碼頭",
+        "xchange": "尖沙咀轉車站 - 中間道 (YT562)",
+        "validity": "@",
+        "detail": "--",
+        "discount_max": "減 $4.2",
+        "success_cnt": "1",
+        "spec_remark_eng": "",
+        "spec_remark_chi": ""
+      },
+      {
+        "sec_routeno": "W4",
+        "sec_dest": "西九龍站",
+        "xchange": "任何能接駁第二程路線的巴士站",
+        "validity": "*",
+        "detail": "--",
+        "discount_max": "免費",
+        "success_cnt": "2",
+        "spec_remark_eng": "",
+        "spec_remark_chi": ""
+      },
+      {
+        "sec_routeno": "296D",
+        "sec_dest": "尚德",
+        "xchange": "紅磡海底隧道 (HH101)",
+        "validity": "",
+        "detail": "--",
+        "discount_max": "兩程合共 $10.8",
+        "success_cnt": "3",
+        "spec_remark_eng": "",
+        "spec_remark_chi": ""
+      },
+      {
+        "sec_routeno": "13",
+        "sec_dest": "寶達",
+        "xchange": "任何能接駁第二程路線的巴士站",
+        "validity": "#",
+        "detail": "--",
+        "discount_max": "付 $2.7",
+        "success_cnt": "1",
+        "spec_remark_eng": "",
+        "spec_remark_chi": ""
+      },
+      {
+        "sec_routeno": "99X",
+        "sec_dest": "未知",
+        "xchange": "未知站",
+        "validity": "@",
+        "detail": "--",
+        "discount_max": "不詳優惠字眼",
+        "success_cnt": "1",
+        "spec_remark_eng": "",
+        "spec_remark_chi": ""
+      }
+    ]
+  }
+}

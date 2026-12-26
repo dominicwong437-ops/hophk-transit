@@ -37,6 +37,7 @@ from typing import Any
 import yaml
 
 from pipeline.etl.ctb import load_ctb_to_sqlite
+from pipeline.etl.bbi import BBI_EXCEPTION_TIER, load_bbi_to_sqlite
 from pipeline.etl.gmb import load_gmb_to_sqlite
 from pipeline.etl.kmb_lwb import load_kmb_lwb_to_sqlite
 from pipeline.etl.mtr import load_mtr_x4_to_sqlite
@@ -49,7 +50,7 @@ DEFAULT_REGISTER_PATH = REPO_ROOT / "pipeline" / "source_register.yaml"
 DEFAULT_DDL_PATH = REPO_ROOT / "pipeline" / "schema" / "ddl.sql"
 DEFAULT_FIXTURES_DIR = REPO_ROOT / "pipeline" / "fixtures"
 
-EXPECTED_SCHEMA_VERSION = 2
+EXPECTED_SCHEMA_VERSION = 3
 DEFAULT_MIN_APP_VERSION = "0.1.0"
 
 HK_LAT_MIN, HK_LAT_MAX = 22.1, 22.6
@@ -391,6 +392,13 @@ def _load_tier_a_source_ids(register_path: Path) -> set[str]:
     if not isinstance(entries, list):
         raise ValueError("source_register.yaml must be a list")
     return {str(e["source_id"]) for e in entries if e.get("licence_tier") == "A"}
+
+
+def _load_bbi_exception_source_ids(register_path: Path) -> set[str]:
+    entries = yaml.safe_load(register_path.read_text(encoding="utf-8"))
+    if not isinstance(entries, list):
+        raise ValueError("source_register.yaml must be a list")
+    return {str(e["source_id"]) for e in entries if e.get("licence_tier") == BBI_EXCEPTION_TIER}
 
 
 def _sha256_file(path: Path) -> str:
@@ -765,15 +773,19 @@ def evaluate_gates(
     fk_rows = conn.execute("PRAGMA foreign_key_check;").fetchall()
     record("foreign_key_check", len(fk_rows) == 0, {"violations": fk_rows[:10]})
 
-    # 4. tier_a_only_provenance
+    # 4. tier_a_only_provenance (core tables STRICT Tier-A; isolated BBI exception allowed only in source_provenance + bbi_rule)
     tier_a_ids = _load_tier_a_source_ids(register_path)
+    bbi_exc_ids = _load_bbi_exception_source_ids(register_path)
     bad_prov = conn.execute(
         "SELECT source_id, licence_tier FROM source_provenance"
     ).fetchall()
     prov_violations = [
         {"source_id": sid, "licence_tier": tier}
         for sid, tier in bad_prov
-        if tier != "A" or sid not in tier_a_ids
+        if not (
+            (tier == "A" and sid in tier_a_ids)
+            or (tier == BBI_EXCEPTION_TIER and sid in bbi_exc_ids)
+        )
     ]
     used_source_violations: list[dict[str, str]] = []
     for tbl in ("route", "stop", "fare_stage", "fare_matrix"):
@@ -785,6 +797,21 @@ def evaluate_gates(
         "tier_a_only_provenance",
         len(prov_violations) == 0 and len(used_source_violations) == 0,
         {"provenance_violations": prov_violations, "table_violations": used_source_violations},
+    )
+
+    # 4b. bbi_exception_provenance (isolated bbi_rule table may ONLY cite registered B_bbi_exception sources)
+    bbi_violations: list[dict[str, str]] = []
+    has_bbi_tbl = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bbi_rule'"
+    ).fetchone() is not None
+    if has_bbi_tbl:
+        for (sid,) in conn.execute("SELECT DISTINCT source_id FROM bbi_rule").fetchall():
+            if str(sid) not in bbi_exc_ids:
+                bbi_violations.append({"table": "bbi_rule", "source_id": str(sid)})
+    record(
+        "bbi_exception_provenance",
+        len(bbi_violations) == 0,
+        {"bbi_violations": bbi_violations},
     )
 
     # 5. operator_fixture_floors (route floors + optional live stop floors)
@@ -1069,6 +1096,7 @@ def _collect_table_counts(conn: sqlite3.Connection) -> dict[str, int]:
         "frequency",
         "first_last",
         "stop_rowid_map",
+        "bbi_rule",
     )
     return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables}
 
@@ -1204,6 +1232,39 @@ def build_database(
             )
 
         group_summary = build_stop_groups_and_aliases(conn, curated_overrides=curated_overrides)
+        bbi_summary: dict[str, Any] = {
+            "degraded": False,
+            "row_count": 0,
+            "parsed_count": 0,
+            "quarantine_count": 0,
+            "by_source": {},
+        }
+        bbi_dir = fixtures_dir / "bbi"
+        if bbi_dir.is_dir():
+            try:
+                bbi_summary = load_bbi_to_sqlite(
+                    conn,
+                    bbi_dir=bbi_dir,
+                    register_path=register_path,
+                    fetched_at=built_at,
+                )
+            except Exception as exc:
+                # Non-blocking degrade: BBI failure MUST NEVER block core Tier-A publish.
+                bbi_summary = {
+                    "degraded": True,
+                    "error": str(exc)[:200],
+                    "row_count": 0,
+                    "parsed_count": 0,
+                    "quarantine_count": 0,
+                    "by_source": {},
+                }
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+                VALUES (?, ?, ?, ?, 0)
+                """,
+                ("bbi", dv, built_at, int(bbi_summary.get("row_count", 0))),
+            )
         rebuild_search_and_spatial_indexes(conn)
         conn.execute("PRAGMA journal_mode = DELETE;")
         conn.commit()
@@ -1291,6 +1352,7 @@ def build_database(
             "operator_route_counts": op_route_counts,
             "operator_stop_counts": op_stop_counts,
             "group_summary": group_summary,
+            "bbi_summary": bbi_summary,
             "quarantine_count": len(quarantine),
             "quarantine_by_module": dict(sorted(quarantine_by_module.items())),
             "allow_quarantine": bool(allow_quarantine),

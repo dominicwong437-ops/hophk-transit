@@ -14,8 +14,12 @@
 | **HKKF Open Data** (`hkkfeta.com/opendata/`) | Verify HKKF terms before enabling in production | Pending T1 verification. | Tier `B` — ETA adapter excluded in P1a. |
 | **Fortune Ferry** | Unverified / excluded | N/A | API/ETA excluded in P1a. |
 | **HK Tramways ETA** | Not open / requires approval | N/A | Static schedule via TD GTFS only (`has_eta=0`); ETA marked `B` / excluded. |
+| **KMB/LWB & CTB BBI JSONs** *(Doll Option 2 exception, T19a)* (`www.kmb.hk/storage/BBI_route{F1,B1}.js`, `www.citybus.com.hk/concessionApi/public/bbi/api/v1/scheme/{en,tc}/{id}`) | Proprietary operator web endpoints (`kmb.hk/disclaimer.html`, `citybus.com.hk`). **NOT Tier A.** | Yes — acknowledge KMB/LWB & Citybus (BBI data estimated; subject to operator terms). | Registered as `licence_tier: B_bbi_exception` under explicit Doll policy exception (`seq 41/45`). **Strictly isolated to `bbi_rule` table only**; core Tier-A tables remain pure. NO Puppeteer, NO `m4.kmb.hk` app keys, NO `hkbus.app` scrapes. |
+| **Hong Kong Bus Wiki (`hkbus.fandom.com` MediaWiki API)** *(Doll Option 2 exception, T19a)* | [CC BY-SA 3.0 / Fandom Licensing](https://www.fandom.com/licensing) (`siteinfo.rightsinfo.text = "CC-BY-SA"`). **NOT Tier A.** | Yes — `© 香港巴士大典 / Hong Kong Bus Wiki contributors (CC BY-SA)`; include source URL + `rev_id` provenance and indicate transformations. | Registered as `licence_tier: B_bbi_exception` (`confidence: community_wiki`) ONLY to fill gaps not covered by `operator_web` (KMB/CTB always override). Share-alike applies to adapted material: keep isolated in `bbi_rule` with per-row provenance, `recheck_after` 90d fail-closed expiry, and explicit in-app attribution + caution badge (T19b). |
 
 ## Policy
-- Only Tier `A` sources may be included in automated P1a builds.
-- Tier `B` (approval/key required) and `excluded` sources are blocked by validation gates.
+- Only Tier `A` sources may be included in core tables (`route`, `stop`, `route_stop`, `fare_stage`, `fare_matrix`, schedules, ETAs, place search, disruptions).
+- Non-Tier-A `B_bbi_exception` sources are permitted **solely** in the isolated `bbi_rule` table per Doll's explicit Option 2 exception (`seq 41/45`). BBI fetch failures must **never** block core Tier-A publishing.
+- Tier `B` (unapproved, e.g. HKKF) and `excluded` sources (e.g. Fortune, DB/XB/PI/PTRAM) remain strictly blocked by validation gates.
 - `source_provenance` rows in the published SQLite database record `licence_tier`, `licence_url`, `checked_at`, `fetched_at`, and `raw_sha256`.
+

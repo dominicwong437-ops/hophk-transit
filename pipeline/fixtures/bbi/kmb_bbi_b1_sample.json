@@ -1,0 +1,31 @@
+{
+  "1": {
+    "Result": "OK",
+    "Message": "",
+    "bus_arr": [{"dest": "竹園邨"}],
+    "Records": [
+      {
+        "sec_routeno": "1A",
+        "sec_dest": "中秀茂坪",
+        "xchange": "尖沙咀轉車站 - 中間道 (YT102)",
+        "validity": "@",
+        "detail": "--",
+        "discount_max": "減 $4.2",
+        "success_cnt": "1",
+        "spec_remark_eng": "",
+        "spec_remark_chi": ""
+      },
+      {
+        "sec_routeno": "3C",
+        "sec_dest": "慈雲山(北)",
+        "xchange": "任何能接駁第二程路線的巴士站",
+        "validity": "^",
+        "detail": "--",
+        "discount_max": "回贈 $2.0",
+        "success_cnt": "1",
+        "spec_remark_eng": "",
+        "spec_remark_chi": ""
+      }
+    ]
+  }
+}

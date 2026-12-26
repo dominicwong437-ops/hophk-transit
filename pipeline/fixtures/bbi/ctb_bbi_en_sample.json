@@ -1,0 +1,115 @@
+[
+  {
+    "scheme_id": "CTB:2",
+    "entries": [
+      {
+        "firstProvider": "CTB       ",
+        "firstRoute": "A10                 ",
+        "firstBound": "F",
+        "secondProvider": "CTB       ",
+        "secondRoute": "A11                 ",
+        "secondBound": "F",
+        "stopName": "Lantau Link Bus-Bus Interchange",
+        "discount": "L2",
+        "discountAmount": {"adult": null, "child": null, "senior": null},
+        "totalFare": {"adult": null, "child": null, "senior": null},
+        "timeLimit": "150",
+        "remark": "Interchange for HZMB Port"
+      }
+    ]
+  },
+  {
+    "scheme_id": "CTB:10",
+    "entries": [
+      {
+        "firstProvider": "CTB       ",
+        "firstRoute": "S52P                ",
+        "firstBound": "B",
+        "secondProvider": "CTB       ",
+        "secondRoute": "S56                 ",
+        "secondBound": "B",
+        "stopName": "Aviation Fuel Tank Farm, Scenic Road",
+        "discount": "FF",
+        "discountAmount": {"adult": null, "child": null, "senior": null},
+        "totalFare": {"adult": null, "child": null, "senior": null},
+        "timeLimit": "90",
+        "remark": ""
+      }
+    ]
+  },
+  {
+    "scheme_id": "CTB:20",
+    "entries": [
+      {
+        "firstProvider": "CTB       ",
+        "firstRoute": "50                  ",
+        "firstBound": "B",
+        "secondProvider": "CTB       ",
+        "secondRoute": "B3X                 ",
+        "secondBound": "F",
+        "stopName": "Hung Kiu, Tuen Mun Road",
+        "discount": "FR",
+        "discountAmount": {"adult": "1.5", "child": ".8", "senior": ".8"},
+        "totalFare": {"adult": null, "child": null, "senior": null},
+        "timeLimit": "120",
+        "remark": ""
+      },
+      {
+        "firstProvider": "CTB       ",
+        "firstRoute": "56                  ",
+        "firstBound": "B",
+        "secondProvider": "CTB       ",
+        "secondRoute": "B3A                 ",
+        "secondBound": "F",
+        "stopName": "San Wan Road",
+        "discount": "TF",
+        "discountAmount": {"adult": null, "child": null, "senior": null},
+        "totalFare": {"adult": "16.5", "child": "8.3", "senior": "8.3"},
+        "timeLimit": "120",
+        "remark": ""
+      },
+      {
+        "firstProvider": "CTB       ",
+        "firstRoute": "B3X                 ",
+        "firstBound": "B",
+        "secondProvider": "CTB       ",
+        "secondRoute": "50                  ",
+        "secondBound": "F",
+        "stopName": "Tuen Mun Road",
+        "discount": "L1",
+        "discountAmount": {"adult": null, "child": null, "senior": null},
+        "totalFare": {"adult": null, "child": null, "senior": null},
+        "timeLimit": "120",
+        "remark": ""
+      },
+      {
+        "firstProvider": "CTB       ",
+        "firstRoute": "99                  ",
+        "firstBound": "F",
+        "secondProvider": "CTB       ",
+        "secondRoute": "100                 ",
+        "secondBound": "F",
+        "stopName": "Bad Code Stop",
+        "discount": "ZZ",
+        "discountAmount": {"adult": null, "child": null, "senior": null},
+        "totalFare": {"adult": null, "child": null, "senior": null},
+        "timeLimit": "90",
+        "remark": ""
+      },
+      {
+        "firstProvider": "CTB       ",
+        "firstRoute": "98                  ",
+        "firstBound": "F",
+        "secondProvider": "CTB       ",
+        "secondRoute": "101                 ",
+        "secondBound": "F",
+        "stopName": "Missing FR Amount Stop",
+        "discount": "FR",
+        "discountAmount": {"adult": null, "child": null, "senior": null},
+        "totalFare": {"adult": null, "child": null, "senior": null},
+        "timeLimit": "90",
+        "remark": ""
+      }
+    ]
+  }
+]

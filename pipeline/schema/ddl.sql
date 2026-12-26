@@ -1,4 +1,4 @@
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;
 PRAGMA page_size = 4096;
 PRAGMA journal_mode = DELETE;
 
@@ -189,3 +189,44 @@ CREATE VIRTUAL TABLE IF NOT EXISTS stop_rtree USING rtree(
     min_lon,
     max_lon
 );
+
+-- Isolated BBI / interchange-discount rule layer (DDL v3, T19a).
+-- Populated solely from Doll-approved Option 2 B_bbi_exception sources
+-- (operator_web: KMB/CTB BBI JSONs; community_wiki: hkbus.fandom.com CC BY-SA).
+-- Core Tier-A tables remain strictly untouched.
+CREATE TABLE IF NOT EXISTS bbi_rule (
+    rule_id TEXT PRIMARY KEY,
+    scheme_id TEXT,
+    from_op TEXT NOT NULL,
+    from_route TEXT NOT NULL,
+    from_bound TEXT,
+    to_op TEXT NOT NULL,
+    to_route TEXT NOT NULL,
+    to_bound TEXT,
+    interchange_stop_uid TEXT,
+    interchange_group_id TEXT,
+    interchange_name TEXT,
+    match_method TEXT NOT NULL,
+    window_min INTEGER NOT NULL,
+    discount_type TEXT NOT NULL CHECK (
+        discount_type IN ('free', 'fixed_off', 'second_cap', 'combined_cap', 'pay_difference', 'rebate')
+    ),
+    amount_cents INTEGER,
+    discount_order TEXT NOT NULL CHECK (
+        discount_order IN ('before_concession', 'after_concession')
+    ),
+    adult_octopus_only INTEGER NOT NULL DEFAULT 1,
+    max_successive INTEGER NOT NULL DEFAULT 1,
+    source_id TEXT NOT NULL,
+    confidence TEXT NOT NULL CHECK (confidence IN ('operator_web', 'community_wiki')),
+    source_url TEXT,
+    rev_id TEXT,
+    raw_discount_text TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    effective_from TEXT,
+    effective_to TEXT,
+    recheck_after TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bbi_rule_from_to
+    ON bbi_rule(from_op, from_route, to_op, to_route);
+

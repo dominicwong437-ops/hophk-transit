@@ -62,7 +62,7 @@ def test_ddl_sqlite_fts_and_rtree():
     conn.executescript(ddl)
 
     user_version = conn.execute("PRAGMA user_version;").fetchone()[0]
-    assert user_version == 2
+    assert user_version == 3
 
     # Insert sample stop and populate rowid map, FTS5, and R-Tree
     conn.execute(
@@ -111,7 +111,7 @@ def test_t5_schema_bbi_hooks_and_stop_group():
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.executescript(ddl)
 
-    assert conn.execute("PRAGMA user_version;").fetchone()[0] == 2
+    assert conn.execute("PRAGMA user_version;").fetchone()[0] == 3
 
     def cols(table: str) -> dict[str, tuple]:
         # row: (cid, name, type, notnull, dflt_value, pk)

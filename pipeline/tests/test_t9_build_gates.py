@@ -16,6 +16,7 @@ from pipeline.build_db import (
     EXPECTED_SCHEMA_VERSION,
     build_database,
     build_stop_groups_and_aliases,
+    classify_quarantine,
     cluster_diameter_m,
     evaluate_gates,
     normalize_search,
@@ -91,7 +92,12 @@ def test_fixture_build_cli_strict_fails_closed_no_partial_output(tmp_path: Path)
     assert proc.returncode == 1
     summary = json.loads(proc.stdout)
     assert "quarantine_empty" in summary["failed_gates"]
-    assert summary["quarantine_count"] > 0
+    assert summary["allow_quarantine"] is False
+    assert summary["quarantine_count"] == 12
+    assert summary["expected_excluded_count"] == 8
+    assert summary["expected_excluded_by_module"] == {"td_gtfs": 4, "tram_ferry": 4}
+    assert summary["unexpected_quarantine_count"] == 4
+    assert summary["unexpected_by_module"] == {"kmb_lwb": 2, "td_gtfs": 2}
     assert not out_db.exists()
     assert not out_gz.exists()
     assert not out_mf.exists()
@@ -131,7 +137,25 @@ def test_fixture_build_e2e_manifest_hashes_and_golden(tmp_path: Path):
     assert mf["data_version"] == "t9-dryrun-1"
     assert mf["dry_run"] is True
     assert mf["signature"] is None
+    assert mf["allow_quarantine"] is True
     assert mf["quarantine_allowed"] is True
+    assert mf["quarantine_count"] == 12
+    assert mf["expected_excluded_count"] == 8
+    assert mf["expected_excluded_by_module"] == {"td_gtfs": 4, "tram_ferry": 4}
+    assert mf["expected_excluded_by_reason"] == {
+        "excluded_agency:DB": 2,
+        "excluded_agency:PI": 2,
+        "excluded_agency:PTRAM": 2,
+        "excluded_agency:XB": 2,
+    }
+    assert mf["unexpected_quarantine_count"] == 4
+    assert mf["unexpected_by_module"] == {"kmb_lwb": 2, "td_gtfs": 2}
+    assert mf["unexpected_by_reason"] == {
+        "orphan_stop:ORPHAN999": 1,
+        "unknown_agency": 1,
+        "unknown_bound:99": 1,
+        "unknown_bound:X": 1,
+    }
     assert mf["failed_gates"] == []
     assert mf["raw_size_bytes"] == out_db.stat().st_size
     assert mf["gz_size_bytes"] == out_gz.stat().st_size
@@ -141,13 +165,30 @@ def test_fixture_build_e2e_manifest_hashes_and_golden(tmp_path: Path):
     # Gzip payload must decompress to exact raw DB bytes
     assert gzip.decompress(out_gz.read_bytes()) == out_db.read_bytes()
 
-    # Unsigned/dry-run manifest must fail closed downstream
+    # Unsigned, dry-run, allow_quarantine, or unexpected_quarantine manifests must fail closed downstream
     with pytest.raises(ValueError):
         validate_manifest_for_prod(mf)
     with pytest.raises(ValueError):
         validate_manifest_for_prod({**mf, "dry_run": False, "signature": None})
-    # Signed prod manifest passes
-    validate_manifest_for_prod({**mf, "dry_run": False, "signature": "ed25519:dummy"})
+    with pytest.raises(ValueError):
+        validate_manifest_for_prod({**mf, "dry_run": False, "signature": "ed25519:dummy"})
+    with pytest.raises(ValueError):
+        validate_manifest_for_prod({
+            **mf,
+            "dry_run": False,
+            "allow_quarantine": False,
+            "quarantine_allowed": False,
+            "signature": "ed25519:dummy",
+        })
+    # Signed prod manifest with expected exclusions only and no override passes
+    validate_manifest_for_prod({
+        **mf,
+        "dry_run": False,
+        "allow_quarantine": False,
+        "quarantine_allowed": False,
+        "unexpected_quarantine_count": 0,
+        "signature": "ed25519:dummy",
+    })
 
     # FTS5 trigram check reported
     fts_chk = mf["fts5_trigram_check"]
@@ -489,3 +530,72 @@ def test_gmb_route_id_non_positive_quarantined(tmp_path: Path):
     assert conn.execute("SELECT COUNT(*) FROM route").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM route_stop").fetchone()[0] == 0
     conn.close()
+
+
+def test_quarantine_classification_strict_vs_override():
+    expected_only = [
+        {"entity": "route", "id": "2001", "agency_id": "DB", "reason": "excluded_agency", "module": "td_gtfs"},
+        {"entity": "route", "id": "2002", "agency_id": "XB", "reason": "excluded_agency", "module": "td_gtfs"},
+        {"entity": "route", "id": "2003", "agency_id": "PI", "reason": "excluded_agency", "module": "td_gtfs"},
+        {"entity": "route", "id": "2004", "agency_id": "PTRAM", "reason": "excluded_agency", "module": "td_gtfs"},
+        {"entity": "route", "id": "DB:2001", "reason": "excluded_agency:DB", "module": "tram_ferry"},
+        {"entity": "route", "id": "XB:2002", "reason": "excluded_agency:XB", "module": "tram_ferry"},
+        {"entity": "route", "id": "PI:2003", "reason": "excluded_agency:PI", "module": "tram_ferry"},
+        {"entity": "route", "id": "PTRAM:2004", "reason": "excluded_agency:PTRAM", "module": "tram_ferry"},
+    ]
+    split = classify_quarantine(expected_only)
+    assert split["expected_excluded_count"] == 8
+    assert split["unexpected_count"] == 0
+
+    conn = _make_minimal_valid_conn()
+    try:
+        # Expected exclusions ONLY pass strict (allow_quarantine=False)
+        gates = evaluate_gates(
+            conn,
+            expected_only,
+            operator_floors={"KMB": 1},
+            raw_size_bytes=1024,
+            gz_size_bytes=512,
+            allow_quarantine=False,
+        )
+        q_gate = next(g for g in gates if g["name"] == "quarantine_empty")
+        assert q_gate["passed"] is True
+        assert q_gate["detail"]["expected_excluded_count"] == 8
+        assert q_gate["detail"]["unexpected_count"] == 0
+        assert q_gate["detail"]["overridden"] is False
+
+        # Non-allowlisted excluded_agency:FOO and agency_id=FOO MUST fail strict
+        bogus_excl = [
+            {"entity": "route", "id": "9999", "agency_id": "FOO", "reason": "excluded_agency", "module": "td_gtfs"},
+            {"entity": "route", "id": "FOO:9999", "reason": "excluded_agency:FOO", "module": "tram_ferry"},
+        ]
+        gates_bogus = evaluate_gates(
+            conn,
+            expected_only + bogus_excl,
+            operator_floors={"KMB": 1},
+            raw_size_bytes=1024,
+            gz_size_bytes=512,
+            allow_quarantine=False,
+        )
+        qb = next(g for g in gates_bogus if g["name"] == "quarantine_empty")
+        assert qb["passed"] is False
+        assert qb["detail"]["expected_excluded_count"] == 8
+        assert qb["detail"]["unexpected_count"] == 2
+        assert qb["detail"]["overridden"] is False
+
+        # allow_quarantine overrides unexpected only and sets overridden=True
+        gates_override = evaluate_gates(
+            conn,
+            expected_only + [{"entity": "route", "id": "2005", "reason": "unknown_agency", "module": "td_gtfs"}],
+            operator_floors={"KMB": 1},
+            raw_size_bytes=1024,
+            gz_size_bytes=512,
+            allow_quarantine=True,
+        )
+        qo = next(g for g in gates_override if g["name"] == "quarantine_empty")
+        assert qo["passed"] is True
+        assert qo["detail"]["expected_excluded_count"] == 8
+        assert qo["detail"]["unexpected_count"] == 1
+        assert qo["detail"]["overridden"] is True
+    finally:
+        conn.close()

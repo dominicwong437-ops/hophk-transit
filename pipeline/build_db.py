@@ -78,6 +78,63 @@ DEFAULT_OPERATOR_FLOORS: dict[str, int] = {
     "MTR_BUS": 1,
 }
 
+# Explicit expected-exclusion allowlist for out-of-scope TD GTFS agencies.
+# Anything outside this set is classified as an unexpected quarantine defect.
+EXPECTED_EXCLUDED_AGENCIES: frozenset[str] = frozenset({"DB", "XB", "PI", "PTRAM"})
+
+
+def is_expected_exclusion(item: dict[str, Any]) -> bool:
+    """Return True only for expected excluded_agency rows in DB/XB/PI/PTRAM."""
+    reason = str(item.get("reason") or "").strip()
+    if reason == "excluded_agency":
+        return str(item.get("agency_id") or "").strip().upper() in EXPECTED_EXCLUDED_AGENCIES
+    if reason.startswith("excluded_agency:"):
+        agency = reason.split(":", 1)[1].strip().upper()
+        return agency in EXPECTED_EXCLUDED_AGENCIES
+    return False
+
+
+def _quarantine_reason_key(item: dict[str, Any]) -> str:
+    reason = str(item.get("reason") or "").strip() or "unknown"
+    if reason == "excluded_agency":
+        agency = str(item.get("agency_id") or "").strip().upper()
+        if agency:
+            return f"excluded_agency:{agency}"
+    return reason
+
+
+def classify_quarantine(quarantine: list[dict[str, Any]]) -> dict[str, Any]:
+    """Split quarantine items into expected_excluded vs unexpected with module/reason counts."""
+    expected_excluded: list[dict[str, Any]] = []
+    unexpected: list[dict[str, Any]] = []
+    exp_by_mod: Counter[str] = Counter()
+    exp_by_reason: Counter[str] = Counter()
+    unexp_by_mod: Counter[str] = Counter()
+    unexp_by_reason: Counter[str] = Counter()
+
+    for item in quarantine:
+        mod = str(item.get("module") or "unknown")
+        rkey = _quarantine_reason_key(item)
+        if is_expected_exclusion(item):
+            expected_excluded.append(item)
+            exp_by_mod[mod] += 1
+            exp_by_reason[rkey] += 1
+        else:
+            unexpected.append(item)
+            unexp_by_mod[mod] += 1
+            unexp_by_reason[rkey] += 1
+
+    return {
+        "expected_excluded": expected_excluded,
+        "unexpected": unexpected,
+        "expected_excluded_count": len(expected_excluded),
+        "unexpected_count": len(unexpected),
+        "expected_excluded_by_module": dict(sorted(exp_by_mod.items())),
+        "expected_excluded_by_reason": dict(sorted(exp_by_reason.items())),
+        "unexpected_by_module": dict(sorted(unexp_by_mod.items())),
+        "unexpected_by_reason": dict(sorted(unexp_by_reason.items())),
+    }
+
 # Strict CJK character folds allowed for automatic stop_group matching.
 # NEVER fold 美/尾 or 督/篤 (handled via curated alias/override only).
 # NEVER fold 邨/村 in strict stop_group matching (search-only below).
@@ -798,14 +855,22 @@ def evaluate_gates(
         },
     )
 
-    # 12. quarantine_empty
-    q_ok = len(quarantine) == 0 or allow_quarantine
+    # 12. quarantine_empty (expected excluded_agency* in DB/XB/PI/PTRAM pass strict; unexpected fail strict)
+    q_split = classify_quarantine(quarantine)
+    unexp_count = q_split["unexpected_count"]
+    q_ok = unexp_count == 0 or allow_quarantine
     record(
         "quarantine_empty",
         q_ok,
         {
             "quarantine_count": len(quarantine),
-            "overridden": bool(allow_quarantine and len(quarantine) > 0),
+            "expected_excluded_count": q_split["expected_excluded_count"],
+            "expected_excluded_by_module": q_split["expected_excluded_by_module"],
+            "expected_excluded_by_reason": q_split["expected_excluded_by_reason"],
+            "unexpected_count": unexp_count,
+            "unexpected_by_module": q_split["unexpected_by_module"],
+            "unexpected_by_reason": q_split["unexpected_by_reason"],
+            "overridden": bool(allow_quarantine and unexp_count > 0),
         },
     )
 
@@ -854,9 +919,13 @@ def evaluate_gates(
 
 
 def validate_manifest_for_prod(manifest: dict[str, Any]) -> None:
-    """Fail-closed check for downstream consumers: unsigned/dry-run manifests are rejected."""
+    """Fail-closed check for downstream consumers: unsigned, dry-run, or overridden manifests are rejected."""
     if manifest.get("dry_run") is not False:
         raise ValueError("Manifest rejected: dry_run must be false for production")
+    if manifest.get("allow_quarantine") is True or manifest.get("quarantine_allowed") is True:
+        raise ValueError("Manifest rejected: allow_quarantine must be false for production")
+    if int(manifest.get("unexpected_quarantine_count", 0) or 0) > 0:
+        raise ValueError("Manifest rejected: unexpected_quarantine_count must be 0 for production")
     sig = manifest.get("signature")
     if not isinstance(sig, str) or not sig.strip():
         raise ValueError("Manifest rejected: missing signature (unsigned manifest)")
@@ -1047,6 +1116,7 @@ def build_database(
             check_conn.close()
 
         fts5_probe = run_fts5_trigram_probe()
+        q_split = classify_quarantine(quarantine)
         failed_gates = [g["name"] for g in gates if not g["passed"]]
 
         manifest: dict[str, Any] = {
@@ -1065,7 +1135,14 @@ def build_database(
             "group_summary": group_summary,
             "quarantine_count": len(quarantine),
             "quarantine_by_module": dict(sorted(quarantine_by_module.items())),
+            "allow_quarantine": bool(allow_quarantine),
             "quarantine_allowed": bool(allow_quarantine),
+            "expected_excluded_count": q_split["expected_excluded_count"],
+            "expected_excluded_by_module": q_split["expected_excluded_by_module"],
+            "expected_excluded_by_reason": q_split["expected_excluded_by_reason"],
+            "unexpected_quarantine_count": q_split["unexpected_count"],
+            "unexpected_by_module": q_split["unexpected_by_module"],
+            "unexpected_by_reason": q_split["unexpected_by_reason"],
             "fts5_trigram_check": fts5_probe,
             "gates": gates,
             "failed_gates": failed_gates,
@@ -1104,7 +1181,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--allow-quarantine",
         action="store_true",
-        help="Dry-run only: allow non-empty quarantine list (recorded in manifest).",
+        help="Dry-run only: override unexpected quarantine items (expected excluded_agency rows always pass strict).",
     )
     args = parser.parse_args(argv)
 
@@ -1127,6 +1204,7 @@ def main(argv: list[str] | None = None) -> int:
         "data_version": manifest["data_version"],
         "dry_run": manifest["dry_run"],
         "signature": manifest["signature"],
+        "allow_quarantine": manifest["allow_quarantine"],
         "raw_size_bytes": manifest["raw_size_bytes"],
         "gz_size_bytes": manifest["gz_size_bytes"],
         "raw_sha256": manifest["raw_sha256"],
@@ -1135,6 +1213,12 @@ def main(argv: list[str] | None = None) -> int:
         "operator_route_counts": manifest["operator_route_counts"],
         "quarantine_count": manifest["quarantine_count"],
         "quarantine_by_module": manifest["quarantine_by_module"],
+        "expected_excluded_count": manifest["expected_excluded_count"],
+        "expected_excluded_by_module": manifest["expected_excluded_by_module"],
+        "expected_excluded_by_reason": manifest["expected_excluded_by_reason"],
+        "unexpected_quarantine_count": manifest["unexpected_quarantine_count"],
+        "unexpected_by_module": manifest["unexpected_by_module"],
+        "unexpected_by_reason": manifest["unexpected_by_reason"],
         "fts5_trigram_check": manifest["fts5_trigram_check"],
         "failed_gates": manifest["failed_gates"],
     }

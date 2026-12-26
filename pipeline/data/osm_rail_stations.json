@@ -1,0 +1,1501 @@
+{
+  "source_id": "osm_rail_stations",
+  "licence": "ODbL-1.0",
+  "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+  "attribution": "© OpenStreetMap contributors (ODbL 1.0)",
+  "fetched_at": "2026-12-26T10:14:12Z",
+  "mirror": "https://overpass.openstreetmap.fr/api/interpreter",
+  "bbox": [
+    22.15,
+    113.83,
+    22.56,
+    114.45
+  ],
+  "stations": [
+    {
+      "mode": "MTR",
+      "ref": "ADM",
+      "name_en": "Admiralty",
+      "name_zh": "金鐘",
+      "lat": 22.278628,
+      "lon": 114.165524,
+      "osm_ref": "way/248960443"
+    },
+    {
+      "mode": "MTR",
+      "ref": "AIR",
+      "name_en": "Airport",
+      "name_zh": "機場",
+      "lat": 22.315921,
+      "lon": 113.936551,
+      "osm_ref": "way/28069671"
+    },
+    {
+      "mode": "MTR",
+      "ref": "AUS",
+      "name_en": "Austin",
+      "name_zh": "柯士甸",
+      "lat": 22.304236,
+      "lon": 114.166601,
+      "osm_ref": "node/6610744414"
+    },
+    {
+      "mode": "MTR",
+      "ref": "AWE",
+      "name_en": "AsiaWorld-Expo",
+      "name_zh": "博覽館",
+      "lat": 22.321988,
+      "lon": 113.942221,
+      "osm_ref": "node/738427429"
+    },
+    {
+      "mode": "MTR",
+      "ref": "CAB",
+      "name_en": "Causeway Bay",
+      "name_zh": "銅鑼灣",
+      "lat": 22.279389,
+      "lon": 114.18374,
+      "osm_ref": "way/248971549"
+    },
+    {
+      "mode": "MTR",
+      "ref": "CEN",
+      "name_en": "Central",
+      "name_zh": "中環",
+      "lat": 22.281897,
+      "lon": 114.159198,
+      "osm_ref": "way/248794172"
+    },
+    {
+      "mode": "MTR",
+      "ref": "CHH",
+      "name_en": "Choi Hung",
+      "name_zh": "彩虹",
+      "lat": 22.334993,
+      "lon": 114.208818,
+      "osm_ref": "way/263472307"
+    },
+    {
+      "mode": "MTR",
+      "ref": "CHW",
+      "name_en": "Chai Wan",
+      "name_zh": "柴灣",
+      "lat": 22.264607,
+      "lon": 114.237137,
+      "osm_ref": "node/5444489721"
+    },
+    {
+      "mode": "MTR",
+      "ref": "CIO",
+      "name_en": "City One",
+      "name_zh": "第一城",
+      "lat": 22.382882,
+      "lon": 114.20355,
+      "osm_ref": "way/235438725"
+    },
+    {
+      "mode": "MTR",
+      "ref": "CKT",
+      "name_en": "Che Kung Temple",
+      "name_zh": "車公廟",
+      "lat": 22.374767,
+      "lon": 114.186176,
+      "osm_ref": "way/137340368"
+    },
+    {
+      "mode": "MTR",
+      "ref": "CSW",
+      "name_en": "Cheung Sha Wan",
+      "name_zh": "長沙灣",
+      "lat": 22.335507,
+      "lon": 114.15616,
+      "osm_ref": "node/2544686378"
+    },
+    {
+      "mode": "MTR",
+      "ref": "DIH",
+      "name_en": "Diamond Hill",
+      "name_zh": "鑽石山",
+      "lat": 22.3397,
+      "lon": 114.201442,
+      "osm_ref": "relation/10711433"
+    },
+    {
+      "mode": "MTR",
+      "ref": "DIS",
+      "name_en": "Disneyland Resort",
+      "name_zh": "迪士尼",
+      "lat": 22.315392,
+      "lon": 114.045141,
+      "osm_ref": "way/112659018"
+    },
+    {
+      "mode": "MTR",
+      "ref": "ETS",
+      "name_en": "East Tsim Sha Tsui",
+      "name_zh": "尖東",
+      "lat": 22.295561,
+      "lon": 114.175072,
+      "osm_ref": "node/2546436295"
+    },
+    {
+      "mode": "MTR",
+      "ref": "EXC",
+      "name_en": "Exhibition Centre",
+      "name_zh": "會展",
+      "lat": 22.281613,
+      "lon": 114.17569,
+      "osm_ref": "node/9739308598"
+    },
+    {
+      "mode": "MTR",
+      "ref": "FAN",
+      "name_en": "Fanling",
+      "name_zh": "粉嶺",
+      "lat": 22.491989,
+      "lon": 114.13881,
+      "osm_ref": "way/1491017712"
+    },
+    {
+      "mode": "MTR",
+      "ref": "FOH",
+      "name_en": "Fortress Hill",
+      "name_zh": "炮台山",
+      "lat": 22.287563,
+      "lon": 114.193315,
+      "osm_ref": "node/253288735"
+    },
+    {
+      "mode": "MTR",
+      "ref": "FOT",
+      "name_en": "Fo Tan",
+      "name_zh": "火炭",
+      "lat": 22.395287,
+      "lon": 114.198108,
+      "osm_ref": "way/188606344"
+    },
+    {
+      "mode": "MTR",
+      "ref": "HAH",
+      "name_en": "Hang Hau",
+      "name_zh": "坑口",
+      "lat": 22.314587,
+      "lon": 114.264678,
+      "osm_ref": "node/6606594903"
+    },
+    {
+      "mode": "MTR",
+      "ref": "HEO",
+      "name_en": "Heng On",
+      "name_zh": "恆安",
+      "lat": 22.417506,
+      "lon": 114.225753,
+      "osm_ref": "way/41888281"
+    },
+    {
+      "mode": "MTR",
+      "ref": "HFC",
+      "name_en": "Heng Fa Chuen",
+      "name_zh": "杏花邨",
+      "lat": 22.276673,
+      "lon": 114.23972,
+      "osm_ref": "node/5444474759"
+    },
+    {
+      "mode": "MTR",
+      "ref": "HIK",
+      "name_en": "Hin Keng",
+      "name_zh": "顯徑",
+      "lat": 22.363959,
+      "lon": 114.170813,
+      "osm_ref": "way/227327486"
+    },
+    {
+      "mode": "MTR",
+      "ref": "HKU",
+      "name_en": "HKU",
+      "name_zh": "香港大學",
+      "lat": 22.283976,
+      "lon": 114.135507,
+      "osm_ref": "node/6135479158"
+    },
+    {
+      "mode": "MTR",
+      "ref": "HOK",
+      "name_en": "Hong Kong",
+      "name_zh": "香港",
+      "lat": 22.284717,
+      "lon": 114.158072,
+      "osm_ref": "relation/16793911"
+    },
+    {
+      "mode": "MTR",
+      "ref": "HOM",
+      "name_en": "Ho Man Tin",
+      "name_zh": "何文田",
+      "lat": 22.309515,
+      "lon": 114.182624,
+      "osm_ref": "way/448419653"
+    },
+    {
+      "mode": "MTR",
+      "ref": "HUH",
+      "name_en": "Hung Hom",
+      "name_zh": "紅磡",
+      "lat": 22.302901,
+      "lon": 114.182248,
+      "osm_ref": "node/7900305742"
+    },
+    {
+      "mode": "MTR",
+      "ref": "JOR",
+      "name_en": "Jordan",
+      "name_zh": "佐敦",
+      "lat": 22.304665,
+      "lon": 114.171745,
+      "osm_ref": "way/428509146"
+    },
+    {
+      "mode": "MTR",
+      "ref": "KAT",
+      "name_en": "Kai Tak",
+      "name_zh": "啟德",
+      "lat": 22.330499,
+      "lon": 114.199367,
+      "osm_ref": "way/772168466"
+    },
+    {
+      "mode": "MTR",
+      "ref": "KET",
+      "name_en": "Kennedy Town",
+      "name_zh": "堅尼地城",
+      "lat": 22.281225,
+      "lon": 114.128381,
+      "osm_ref": "node/9085332216"
+    },
+    {
+      "mode": "MTR",
+      "ref": "KOB",
+      "name_en": "Kowloon Bay",
+      "name_zh": "九龍灣",
+      "lat": 22.323467,
+      "lon": 114.214088,
+      "osm_ref": "way/1138078351"
+    },
+    {
+      "mode": "MTR",
+      "ref": "KOT",
+      "name_en": "Kowloon Tong",
+      "name_zh": "九龍塘",
+      "lat": 22.337002,
+      "lon": 114.175859,
+      "osm_ref": "node/1634974083"
+    },
+    {
+      "mode": "MTR",
+      "ref": "KOW",
+      "name_en": "Kowloon",
+      "name_zh": "九龍",
+      "lat": 22.304925,
+      "lon": 114.1616,
+      "osm_ref": "node/6586975227"
+    },
+    {
+      "mode": "MTR",
+      "ref": "KSR",
+      "name_en": "Kam Sheung Road",
+      "name_zh": "錦上路",
+      "lat": 22.434801,
+      "lon": 114.063415,
+      "osm_ref": "way/192243898"
+    },
+    {
+      "mode": "MTR",
+      "ref": "KWF",
+      "name_en": "Kwai Fong",
+      "name_zh": "葵芳",
+      "lat": 22.356821,
+      "lon": 114.127791,
+      "osm_ref": "relation/22231261"
+    },
+    {
+      "mode": "MTR",
+      "ref": "KWH",
+      "name_en": "Kwai Hing",
+      "name_zh": "葵興",
+      "lat": 22.36317,
+      "lon": 114.131199,
+      "osm_ref": "way/142662159"
+    },
+    {
+      "mode": "MTR",
+      "ref": "KWT",
+      "name_en": "Kwun Tong",
+      "name_zh": "觀塘",
+      "lat": 22.312127,
+      "lon": 114.226511,
+      "osm_ref": "way/199004441"
+    },
+    {
+      "mode": "MTR",
+      "ref": "LAK",
+      "name_en": "Lai King",
+      "name_zh": "茘景",
+      "lat": 22.348322,
+      "lon": 114.126059,
+      "osm_ref": "way/111706734"
+    },
+    {
+      "mode": "MTR",
+      "ref": "LAT",
+      "name_en": "Lam Tin",
+      "name_zh": "藍田",
+      "lat": 22.306886,
+      "lon": 114.233079,
+      "osm_ref": "way/88008343"
+    },
+    {
+      "mode": "MTR",
+      "ref": "LCK",
+      "name_en": "Lai Chi Kok",
+      "name_zh": "茘枝角",
+      "lat": 22.337396,
+      "lon": 114.148414,
+      "osm_ref": "node/12596366142"
+    },
+    {
+      "mode": "MTR",
+      "ref": "LET",
+      "name_en": "Lei Tung",
+      "name_zh": "利東",
+      "lat": 22.242195,
+      "lon": 114.155828,
+      "osm_ref": "way/454133893"
+    },
+    {
+      "mode": "MTR",
+      "ref": "LHP",
+      "name_en": "LOHAS Park",
+      "name_zh": "康城",
+      "lat": 22.295559,
+      "lon": 114.268752,
+      "osm_ref": "node/361384199"
+    },
+    {
+      "mode": "MTR",
+      "ref": "LMC",
+      "name_en": "Lok Ma Chau",
+      "name_zh": "落馬洲",
+      "lat": 22.514457,
+      "lon": 114.065682,
+      "osm_ref": "way/1165593256"
+    },
+    {
+      "mode": "MTR",
+      "ref": "LOF",
+      "name_en": "Lok Fu",
+      "name_zh": "樂富",
+      "lat": 22.338023,
+      "lon": 114.187233,
+      "osm_ref": "node/13415026713"
+    },
+    {
+      "mode": "MTR",
+      "ref": "LOP",
+      "name_en": "Long Ping",
+      "name_zh": "朗屏",
+      "lat": 22.447672,
+      "lon": 114.025449,
+      "osm_ref": "way/230683401"
+    },
+    {
+      "mode": "MTR",
+      "ref": "LOW",
+      "name_en": "Lo Wu",
+      "name_zh": "羅湖",
+      "lat": 22.528177,
+      "lon": 114.113339,
+      "osm_ref": "node/11093802917"
+    },
+    {
+      "mode": "MTR",
+      "ref": "MEF",
+      "name_en": "Mei Foo",
+      "name_zh": "美孚",
+      "lat": 22.338408,
+      "lon": 114.137867,
+      "osm_ref": "node/13050511450"
+    },
+    {
+      "mode": "MTR",
+      "ref": "MKK",
+      "name_en": "Mong Kok East",
+      "name_zh": "旺角東",
+      "lat": 22.322191,
+      "lon": 114.172709,
+      "osm_ref": "way/37517422"
+    },
+    {
+      "mode": "MTR",
+      "ref": "MOK",
+      "name_en": "Mong Kok",
+      "name_zh": "旺角",
+      "lat": 22.319308,
+      "lon": 114.169374,
+      "osm_ref": "way/112427969"
+    },
+    {
+      "mode": "MTR",
+      "ref": "MOS",
+      "name_en": "Ma On Shan",
+      "name_zh": "馬鞍山",
+      "lat": 22.42482,
+      "lon": 114.231614,
+      "osm_ref": "way/192579385"
+    },
+    {
+      "mode": "MTR",
+      "ref": "NAC",
+      "name_en": "Nam Cheong",
+      "name_zh": "南昌",
+      "lat": 22.326428,
+      "lon": 114.153751,
+      "osm_ref": "way/251610571"
+    },
+    {
+      "mode": "MTR",
+      "ref": "NOP",
+      "name_en": "North Point",
+      "name_zh": "北角",
+      "lat": 22.290909,
+      "lon": 114.200753,
+      "osm_ref": "node/2566102950"
+    },
+    {
+      "mode": "MTR",
+      "ref": "NTK",
+      "name_en": "Ngau Tau Kok",
+      "name_zh": "牛頭角",
+      "lat": 22.315449,
+      "lon": 114.21896,
+      "osm_ref": "way/39950659"
+    },
+    {
+      "mode": "MTR",
+      "ref": "OCP",
+      "name_en": "Ocean Park",
+      "name_zh": "海洋公園",
+      "lat": 22.248582,
+      "lon": 114.174368,
+      "osm_ref": "way/391176774"
+    },
+    {
+      "mode": "MTR",
+      "ref": "OLY",
+      "name_en": "Olympic",
+      "name_zh": "奧運",
+      "lat": 22.317697,
+      "lon": 114.160281,
+      "osm_ref": "way/41415576"
+    },
+    {
+      "mode": "MTR",
+      "ref": "POA",
+      "name_en": "Po Lam",
+      "name_zh": "寶琳",
+      "lat": 22.322491,
+      "lon": 114.257903,
+      "osm_ref": "way/302740041"
+    },
+    {
+      "mode": "MTR",
+      "ref": "PRE",
+      "name_en": "Prince Edward",
+      "name_zh": "太子",
+      "lat": 22.324455,
+      "lon": 114.168302,
+      "osm_ref": "node/6610142561"
+    },
+    {
+      "mode": "MTR",
+      "ref": "QUB",
+      "name_en": "Quarry Bay",
+      "name_zh": "鰂魚涌",
+      "lat": 22.288165,
+      "lon": 114.208992,
+      "osm_ref": "node/6610705648"
+    },
+    {
+      "mode": "MTR",
+      "ref": "SHM",
+      "name_en": "Shek Mun",
+      "name_zh": "石門",
+      "lat": 22.387656,
+      "lon": 114.208319,
+      "osm_ref": "way/188183631"
+    },
+    {
+      "mode": "MTR",
+      "ref": "SHS",
+      "name_en": "Sheung Shui",
+      "name_zh": "上水",
+      "lat": 22.501162,
+      "lon": 114.128033,
+      "osm_ref": "node/5441594278"
+    },
+    {
+      "mode": "MTR",
+      "ref": "SHT",
+      "name_en": "Sha Tin",
+      "name_zh": "沙田",
+      "lat": 22.382999,
+      "lon": 114.187739,
+      "osm_ref": "way/223848687"
+    },
+    {
+      "mode": "MTR",
+      "ref": "SHW",
+      "name_en": "Sheung Wan",
+      "name_zh": "上環",
+      "lat": 22.28684,
+      "lon": 114.152161,
+      "osm_ref": "way/248789530"
+    },
+    {
+      "mode": "MTR",
+      "ref": "SIH",
+      "name_en": "Siu Hong",
+      "name_zh": "兆康",
+      "lat": 22.411936,
+      "lon": 113.978548,
+      "osm_ref": "way/41178206"
+    },
+    {
+      "mode": "MTR",
+      "ref": "SKM",
+      "name_en": "Shek Kip Mei",
+      "name_zh": "石硤尾",
+      "lat": 22.332022,
+      "lon": 114.168852,
+      "osm_ref": "way/816466449"
+    },
+    {
+      "mode": "MTR",
+      "ref": "SKW",
+      "name_en": "Shau Kei Wan",
+      "name_zh": "筲箕灣",
+      "lat": 22.279067,
+      "lon": 114.228891,
+      "osm_ref": "node/2566265627"
+    },
+    {
+      "mode": "MTR",
+      "ref": "SOH",
+      "name_en": "South Horizons",
+      "name_zh": "海怡半島",
+      "lat": 22.242842,
+      "lon": 114.148754,
+      "osm_ref": "way/454158470"
+    },
+    {
+      "mode": "MTR",
+      "ref": "SSP",
+      "name_en": "Sham Shui Po",
+      "name_zh": "深水埗",
+      "lat": 22.330726,
+      "lon": 114.162337,
+      "osm_ref": "way/389315494"
+    },
+    {
+      "mode": "MTR",
+      "ref": "STW",
+      "name_en": "Sha Tin Wai",
+      "name_zh": "沙田圍",
+      "lat": 22.377027,
+      "lon": 114.194987,
+      "osm_ref": "way/187405865"
+    },
+    {
+      "mode": "MTR",
+      "ref": "SUN",
+      "name_en": "Sunny Bay",
+      "name_zh": "欣澳",
+      "lat": 22.331984,
+      "lon": 114.028915,
+      "osm_ref": "node/6612064022"
+    },
+    {
+      "mode": "MTR",
+      "ref": "SUW",
+      "name_en": "Sung Wong Toi",
+      "name_zh": "宋皇臺",
+      "lat": 22.325896,
+      "lon": 114.191327,
+      "osm_ref": "way/970662761"
+    },
+    {
+      "mode": "MTR",
+      "ref": "SWH",
+      "name_en": "Sai Wan Ho",
+      "name_zh": "西灣河",
+      "lat": 22.28163,
+      "lon": 114.222289,
+      "osm_ref": "node/2566130974"
+    },
+    {
+      "mode": "MTR",
+      "ref": "SYP",
+      "name_en": "Sai Ying Pun",
+      "name_zh": "西營盤",
+      "lat": 22.285435,
+      "lon": 114.142642,
+      "osm_ref": "node/3791000798"
+    },
+    {
+      "mode": "MTR",
+      "ref": "TAK",
+      "name_en": "Tai Koo",
+      "name_zh": "太古",
+      "lat": 22.284637,
+      "lon": 114.216322,
+      "osm_ref": "node/2566130977"
+    },
+    {
+      "mode": "MTR",
+      "ref": "TAP",
+      "name_en": "Tai Po Market",
+      "name_zh": "大埔墟",
+      "lat": 22.444651,
+      "lon": 114.170635,
+      "osm_ref": "node/4338478841"
+    },
+    {
+      "mode": "MTR",
+      "ref": "TAW",
+      "name_en": "Tai Wai",
+      "name_zh": "大圍",
+      "lat": 22.37305,
+      "lon": 114.178448,
+      "osm_ref": "way/37518439"
+    },
+    {
+      "mode": "MTR",
+      "ref": "TIH",
+      "name_en": "Tin Hau",
+      "name_zh": "天后",
+      "lat": 22.282277,
+      "lon": 114.191917,
+      "osm_ref": "node/5446027239"
+    },
+    {
+      "mode": "MTR",
+      "ref": "TIK",
+      "name_en": "Tiu Keng Leng",
+      "name_zh": "調景嶺",
+      "lat": 22.304075,
+      "lon": 114.25237,
+      "osm_ref": "node/1295654865"
+    },
+    {
+      "mode": "MTR",
+      "ref": "TIS",
+      "name_en": "Tin Shui Wai",
+      "name_zh": "天水圍",
+      "lat": 22.448552,
+      "lon": 114.005151,
+      "osm_ref": "way/66467188"
+    },
+    {
+      "mode": "MTR",
+      "ref": "TKO",
+      "name_en": "Tseung Kwan O",
+      "name_zh": "將軍澳",
+      "lat": 22.307362,
+      "lon": 114.25992,
+      "osm_ref": "way/158574718"
+    },
+    {
+      "mode": "MTR",
+      "ref": "TKW",
+      "name_en": "To Kwa Wan",
+      "name_zh": "土瓜灣",
+      "lat": 22.3168,
+      "lon": 114.187595,
+      "osm_ref": "way/1052378304"
+    },
+    {
+      "mode": "MTR",
+      "ref": "TSH",
+      "name_en": "Tai Shui Hang",
+      "name_zh": "大水坑",
+      "lat": 22.408598,
+      "lon": 114.222803,
+      "osm_ref": "way/41856916"
+    },
+    {
+      "mode": "MTR",
+      "ref": "TST",
+      "name_en": "Tsim Sha Tsui",
+      "name_zh": "尖沙咀",
+      "lat": 22.29726,
+      "lon": 114.172403,
+      "osm_ref": "way/724107013"
+    },
+    {
+      "mode": "MTR",
+      "ref": "TSW",
+      "name_en": "Tsuen Wan",
+      "name_zh": "荃灣",
+      "lat": 22.373737,
+      "lon": 114.11764,
+      "osm_ref": "relation/17573610"
+    },
+    {
+      "mode": "MTR",
+      "ref": "TSY",
+      "name_en": "Tsing Yi",
+      "name_zh": "青衣",
+      "lat": 22.358497,
+      "lon": 114.106753,
+      "osm_ref": "node/2703686815"
+    },
+    {
+      "mode": "MTR",
+      "ref": "TUC",
+      "name_en": "Tung Chung",
+      "name_zh": "東涌",
+      "lat": 22.289245,
+      "lon": 113.941374,
+      "osm_ref": "node/6610342222"
+    },
+    {
+      "mode": "MTR",
+      "ref": "TUM",
+      "name_en": "Tuen Mun",
+      "name_zh": "屯門",
+      "lat": 22.394385,
+      "lon": 113.973109,
+      "osm_ref": "way/40430283"
+    },
+    {
+      "mode": "MTR",
+      "ref": "TWH",
+      "name_en": "Tai Wo Hau",
+      "name_zh": "大窩口",
+      "lat": 22.370817,
+      "lon": 114.125006,
+      "osm_ref": "way/300687213"
+    },
+    {
+      "mode": "MTR",
+      "ref": "TWO",
+      "name_en": "Tai Wo",
+      "name_zh": "太和",
+      "lat": 22.451068,
+      "lon": 114.161055,
+      "osm_ref": "way/222614312"
+    },
+    {
+      "mode": "MTR",
+      "ref": "TWW",
+      "name_en": "Tsuen Wan West",
+      "name_zh": "荃灣西",
+      "lat": 22.368349,
+      "lon": 114.109928,
+      "osm_ref": "way/40840437"
+    },
+    {
+      "mode": "MTR",
+      "ref": "UNI",
+      "name_en": "University",
+      "name_zh": "大學",
+      "lat": 22.413569,
+      "lon": 114.210103,
+      "osm_ref": "node/5098496689"
+    },
+    {
+      "mode": "MTR",
+      "ref": "WAC",
+      "name_en": "Wan Chai",
+      "name_zh": "灣仔",
+      "lat": 22.277584,
+      "lon": 114.17286,
+      "osm_ref": "node/5444483688"
+    },
+    {
+      "mode": "MTR",
+      "ref": "WCH",
+      "name_en": "Wong Chuk Hang",
+      "name_zh": "黃竹坑",
+      "lat": 22.247864,
+      "lon": 114.167512,
+      "osm_ref": "node/9824199724"
+    },
+    {
+      "mode": "MTR",
+      "ref": "WHA",
+      "name_en": "Whampoa",
+      "name_zh": "黃埔",
+      "lat": 22.304951,
+      "lon": 114.189536,
+      "osm_ref": "way/448985634"
+    },
+    {
+      "mode": "MTR",
+      "ref": "WKS",
+      "name_en": "Wu Kai Sha",
+      "name_zh": "烏溪沙",
+      "lat": 22.42913,
+      "lon": 114.243898,
+      "osm_ref": "way/41888442"
+    },
+    {
+      "mode": "MTR",
+      "ref": "WTS",
+      "name_en": "Wong Tai Sin",
+      "name_zh": "黃大仙",
+      "lat": 22.341572,
+      "lon": 114.194009,
+      "osm_ref": "way/264462805"
+    },
+    {
+      "mode": "MTR",
+      "ref": "YAT",
+      "name_en": "Yau Tong",
+      "name_zh": "油塘",
+      "lat": 22.297788,
+      "lon": 114.237159,
+      "osm_ref": "node/6610130700"
+    },
+    {
+      "mode": "MTR",
+      "ref": "YMT",
+      "name_en": "Yau Ma Tei",
+      "name_zh": "油麻地",
+      "lat": 22.312804,
+      "lon": 114.170581,
+      "osm_ref": "way/112557169"
+    },
+    {
+      "mode": "MTR",
+      "ref": "YUL",
+      "name_en": "Yuen Long",
+      "name_zh": "元朗",
+      "lat": 22.445652,
+      "lon": 114.03464,
+      "osm_ref": "node/6587699060"
+    },
+    {
+      "mode": "LRT",
+      "ref": "FEP",
+      "name_en": "Tuen Mun Ferry Pier",
+      "name_zh": "屯門碼頭",
+      "lat": 22.372579,
+      "lon": 113.966467,
+      "osm_ref": "node/1723162779"
+    },
+    {
+      "mode": "LRT",
+      "ref": "MEG",
+      "name_en": "Melody Garden",
+      "name_zh": "美樂",
+      "lat": 22.375065,
+      "lon": 113.961188,
+      "osm_ref": "node/770946515"
+    },
+    {
+      "mode": "LRT",
+      "ref": "SHL",
+      "name_en": "Siu Hong",
+      "name_zh": "兆康",
+      "lat": 22.412019,
+      "lon": 113.978259,
+      "osm_ref": "node/1716515092"
+    },
+    {
+      "mode": "LRT",
+      "ref": "KEL",
+      "name_en": "Kei Lun",
+      "name_zh": "麒麟",
+      "lat": 22.410708,
+      "lon": 113.97639,
+      "osm_ref": "node/1716515035"
+    },
+    {
+      "mode": "LRT",
+      "ref": "CHC",
+      "name_en": "Ching Chung",
+      "name_zh": "青松",
+      "lat": 22.407345,
+      "lon": 113.97256,
+      "osm_ref": "node/1716515027"
+    },
+    {
+      "mode": "LRT",
+      "ref": "KIS",
+      "name_en": "Kin Sang",
+      "name_zh": "建生",
+      "lat": 22.406765,
+      "lon": 113.969197,
+      "osm_ref": "node/1710824646"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TNK",
+      "name_en": "Tin King",
+      "name_zh": "田景",
+      "lat": 22.407746,
+      "lon": 113.966416,
+      "osm_ref": "node/1716515130"
+    },
+    {
+      "mode": "LRT",
+      "ref": "BUT",
+      "name_en": "Butterfly",
+      "name_zh": "蝴蝶",
+      "lat": 22.378163,
+      "lon": 113.96171,
+      "osm_ref": "node/1716515024"
+    },
+    {
+      "mode": "LRT",
+      "ref": "LEK",
+      "name_en": "Leung King",
+      "name_zh": "良景",
+      "lat": 22.406668,
+      "lon": 113.963578,
+      "osm_ref": "node/1710824696"
+    },
+    {
+      "mode": "LRT",
+      "ref": "SAW",
+      "name_en": "San Wai",
+      "name_zh": "新圍",
+      "lat": 22.405248,
+      "lon": 113.964477,
+      "osm_ref": "node/1716515076"
+    },
+    {
+      "mode": "LRT",
+      "ref": "SHP",
+      "name_en": "Shek Pai",
+      "name_zh": "石排",
+      "lat": 22.401419,
+      "lon": 113.96776,
+      "osm_ref": "node/1716515083"
+    },
+    {
+      "mode": "LRT",
+      "ref": "SKN",
+      "name_en": "Shan King (North)",
+      "name_zh": "山景(北)",
+      "lat": 22.398482,
+      "lon": 113.966662,
+      "osm_ref": "node/770928863"
+    },
+    {
+      "mode": "LRT",
+      "ref": "SKS",
+      "name_en": "Shan King (South)",
+      "name_zh": "山景(南)",
+      "lat": 22.396697,
+      "lon": 113.966074,
+      "osm_ref": "node/770928867"
+    },
+    {
+      "mode": "LRT",
+      "ref": "LRD",
+      "name_en": "Light Rail Depot",
+      "name_zh": "輕鐵車廠",
+      "lat": 22.381827,
+      "lon": 113.963372,
+      "osm_ref": "node/770940634"
+    },
+    {
+      "mode": "LRT",
+      "ref": "MIK",
+      "name_en": "Ming Kum",
+      "name_zh": "鳴琴",
+      "lat": 22.39715,
+      "lon": 113.967296,
+      "osm_ref": "node/1716515053"
+    },
+    {
+      "mode": "LRT",
+      "ref": "THN",
+      "name_en": "Tai Hing (North)",
+      "name_zh": "大興(北)",
+      "lat": 22.404536,
+      "lon": 113.97022,
+      "osm_ref": "node/1716515106"
+    },
+    {
+      "mode": "LRT",
+      "ref": "THS",
+      "name_en": "Tai Hing (South)",
+      "name_zh": "大興(南)",
+      "lat": 22.402749,
+      "lon": 113.972018,
+      "osm_ref": "node/1716515118"
+    },
+    {
+      "mode": "LRT",
+      "ref": "NGW",
+      "name_en": "Ngan Wai",
+      "name_zh": "銀圍",
+      "lat": 22.402516,
+      "lon": 113.974613,
+      "osm_ref": "node/1716515057"
+    },
+    {
+      "mode": "LRT",
+      "ref": "SHE",
+      "name_en": "Siu Hei",
+      "name_zh": "兆禧",
+      "lat": 22.375235,
+      "lon": 113.966866,
+      "osm_ref": "node/770928088"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TSP",
+      "name_en": "Hoi Wong Road",
+      "name_zh": "海皇路",
+      "lat": 22.381211,
+      "lon": 113.970372,
+      "osm_ref": "node/1719431836"
+    },
+    {
+      "mode": "LRT",
+      "ref": "GOG",
+      "name_en": "Goodview Garden",
+      "name_zh": "豐景園",
+      "lat": 22.383304,
+      "lon": 113.973047,
+      "osm_ref": "node/1712155449"
+    },
+    {
+      "mode": "LRT",
+      "ref": "SIL",
+      "name_en": "Siu Lun",
+      "name_zh": "兆麟",
+      "lat": 22.384582,
+      "lon": 113.975039,
+      "osm_ref": "node/797776531"
+    },
+    {
+      "mode": "LRT",
+      "ref": "ONT",
+      "name_en": "On Ting",
+      "name_zh": "安定",
+      "lat": 22.387574,
+      "lon": 113.975103,
+      "osm_ref": "node/1712155451"
+    },
+    {
+      "mode": "LRT",
+      "ref": "YAO",
+      "name_en": "Yau Oi",
+      "name_zh": "友愛",
+      "lat": 22.386702,
+      "lon": 113.973585,
+      "osm_ref": "node/2303992318"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TOC",
+      "name_en": "Town Centre",
+      "name_zh": "市中心",
+      "lat": 22.391334,
+      "lon": 113.974962,
+      "osm_ref": "node/1712155452"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TML",
+      "name_en": "Tuen Mun",
+      "name_zh": "屯門",
+      "lat": 22.393831,
+      "lon": 113.973075,
+      "osm_ref": "node/299402688"
+    },
+    {
+      "mode": "LRT",
+      "ref": "LUM",
+      "name_en": "Lung Mun",
+      "name_zh": "龍門",
+      "lat": 22.385266,
+      "lon": 113.965036,
+      "osm_ref": "node/1712155450"
+    },
+    {
+      "mode": "LRT",
+      "ref": "PUT",
+      "name_en": "Pui To",
+      "name_zh": "杯渡",
+      "lat": 22.394682,
+      "lon": 113.976784,
+      "osm_ref": "node/299402684"
+    },
+    {
+      "mode": "LRT",
+      "ref": "HFT",
+      "name_en": "Hoh Fuk Tong",
+      "name_zh": "何福堂",
+      "lat": 22.397407,
+      "lon": 113.977475,
+      "osm_ref": "node/1716515033"
+    },
+    {
+      "mode": "LRT",
+      "ref": "SAH",
+      "name_en": "San Hui",
+      "name_zh": "新墟",
+      "lat": 22.400246,
+      "lon": 113.978032,
+      "osm_ref": "node/489432593"
+    },
+    {
+      "mode": "LRT",
+      "ref": "PRV",
+      "name_en": "Prime View",
+      "name_zh": "景峰",
+      "lat": 22.403135,
+      "lon": 113.979452,
+      "osm_ref": "node/489432569"
+    },
+    {
+      "mode": "LRT",
+      "ref": "FUT",
+      "name_en": "Fung Tei",
+      "name_zh": "鳳地",
+      "lat": 22.406762,
+      "lon": 113.978791,
+      "osm_ref": "node/489432549"
+    },
+    {
+      "mode": "LRT",
+      "ref": "LTE",
+      "name_en": "Lam Tei",
+      "name_zh": "藍地",
+      "lat": 22.418689,
+      "lon": 113.981853,
+      "osm_ref": "node/1735275632"
+    },
+    {
+      "mode": "LRT",
+      "ref": "NAW",
+      "name_en": "Nai Wai",
+      "name_zh": "泥圍",
+      "lat": 22.423831,
+      "lon": 113.986584,
+      "osm_ref": "node/1735275648"
+    },
+    {
+      "mode": "LRT",
+      "ref": "CUT",
+      "name_en": "Chung Uk Tsuen",
+      "name_zh": "鍾屋村",
+      "lat": 22.429685,
+      "lon": 113.992215,
+      "osm_ref": "node/1735275615"
+    },
+    {
+      "mode": "LRT",
+      "ref": "HSK",
+      "name_en": "Hung Shui Kiu",
+      "name_zh": "洪水橋",
+      "lat": 22.433647,
+      "lon": 113.997454,
+      "osm_ref": "node/1735275623"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TOF",
+      "name_en": "Tong Fong Tsuen",
+      "name_zh": "塘坊村",
+      "lat": 22.440244,
+      "lon": 114.007368,
+      "osm_ref": "node/279256141"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TSS",
+      "name_en": "Tsing Shan Tsuen",
+      "name_zh": "青山村",
+      "lat": 22.390642,
+      "lon": 113.967144,
+      "osm_ref": "node/770928241"
+    },
+    {
+      "mode": "LRT",
+      "ref": "PIS",
+      "name_en": "Ping Shan",
+      "name_zh": "屏山",
+      "lat": 22.442897,
+      "lon": 114.012078,
+      "osm_ref": "node/279256136"
+    },
+    {
+      "mode": "LRT",
+      "ref": "HMT",
+      "name_en": "Hang Mei Tsuen",
+      "name_zh": "坑尾村",
+      "lat": 22.44511,
+      "lon": 114.005595,
+      "osm_ref": "node/279442592"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TSL",
+      "name_en": "Tin Shui Wai",
+      "name_zh": "天水圍",
+      "lat": 22.449422,
+      "lon": 114.005985,
+      "osm_ref": "node/279448431"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TIT",
+      "name_en": "Tin Tsz",
+      "name_zh": "天慈",
+      "lat": 22.452754,
+      "lon": 114.006052,
+      "osm_ref": "node/279448176"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TIY",
+      "name_en": "Tin Yiu",
+      "name_zh": "天耀",
+      "lat": 22.450358,
+      "lon": 114.002766,
+      "osm_ref": "node/279442612"
+    },
+    {
+      "mode": "LRT",
+      "ref": "LOC",
+      "name_en": "Locwood",
+      "name_zh": "樂湖",
+      "lat": 22.453077,
+      "lon": 114.001114,
+      "osm_ref": "node/279442637"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TWU",
+      "name_en": "Tin Wu",
+      "name_zh": "天湖",
+      "lat": 22.454937,
+      "lon": 114.005694,
+      "osm_ref": "node/279447972"
+    },
+    {
+      "mode": "LRT",
+      "ref": "GIN",
+      "name_en": "Ginza",
+      "name_zh": "銀座",
+      "lat": 22.457552,
+      "lon": 114.004959,
+      "osm_ref": "node/279447664"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TSU",
+      "name_en": "Tin Shui",
+      "name_zh": "天瑞",
+      "lat": 22.455889,
+      "lon": 113.9994,
+      "osm_ref": "node/279447559"
+    },
+    {
+      "mode": "LRT",
+      "ref": "CHF",
+      "name_en": "Chung Fu",
+      "name_zh": "頌富",
+      "lat": 22.462007,
+      "lon": 113.996988,
+      "osm_ref": "node/1783169565"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TFU",
+      "name_en": "Tin Fu",
+      "name_zh": "天富",
+      "lat": 22.464562,
+      "lon": 113.997664,
+      "osm_ref": "node/1777130732"
+    },
+    {
+      "mode": "LRT",
+      "ref": "CHE",
+      "name_en": "Chestwood",
+      "name_zh": "翠湖",
+      "lat": 22.459685,
+      "lon": 113.999581,
+      "osm_ref": "node/279447571"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TWN",
+      "name_en": "Tsing Wun",
+      "name_zh": "青雲",
+      "lat": 22.394355,
+      "lon": 113.967461,
+      "osm_ref": "node/770928284"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TWI",
+      "name_en": "Tin Wing",
+      "name_zh": "天榮",
+      "lat": 22.459742,
+      "lon": 114.002383,
+      "osm_ref": "node/1783169572"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TYU",
+      "name_en": "Tin Yuet",
+      "name_zh": "天悅",
+      "lat": 22.462768,
+      "lon": 114.001614,
+      "osm_ref": "node/1777130773"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TSA",
+      "name_en": "Tin Sau",
+      "name_zh": "天秀",
+      "lat": 22.465519,
+      "lon": 114.002897,
+      "osm_ref": "node/1777130755"
+    },
+    {
+      "mode": "LRT",
+      "ref": "WEP",
+      "name_en": "Wetland Park",
+      "name_zh": "濕地公園",
+      "lat": 22.469546,
+      "lon": 114.002529,
+      "osm_ref": "node/1777130789"
+    },
+    {
+      "mode": "LRT",
+      "ref": "THE",
+      "name_en": "Tin Heng",
+      "name_zh": "天恒",
+      "lat": 22.469727,
+      "lon": 114.000759,
+      "osm_ref": "node/1777130743"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TYA",
+      "name_en": "Tin Yat",
+      "name_zh": "天逸",
+      "lat": 22.466881,
+      "lon": 113.999065,
+      "osm_ref": "node/1777130767"
+    },
+    {
+      "mode": "LRT",
+      "ref": "SPW",
+      "name_en": "Shui Pin Wai",
+      "name_zh": "水邊圍",
+      "lat": 22.444465,
+      "lon": 114.020192,
+      "osm_ref": "node/279249517"
+    },
+    {
+      "mode": "LRT",
+      "ref": "FNR",
+      "name_en": "Fung Nin Road",
+      "name_zh": "豐年路",
+      "lat": 22.444532,
+      "lon": 114.023884,
+      "osm_ref": "node/279249264"
+    },
+    {
+      "mode": "LRT",
+      "ref": "HLR",
+      "name_en": "Hong Lok Road",
+      "name_zh": "康樂路",
+      "lat": 22.444505,
+      "lon": 114.026992,
+      "osm_ref": "node/279249261"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TTR",
+      "name_en": "Tai Tong Road",
+      "name_zh": "大棠路",
+      "lat": 22.444476,
+      "lon": 114.029502,
+      "osm_ref": "node/279249033"
+    },
+    {
+      "mode": "LRT",
+      "ref": "KIO",
+      "name_en": "Kin On",
+      "name_zh": "建安",
+      "lat": 22.395174,
+      "lon": 113.968901,
+      "osm_ref": "node/1716515037"
+    },
+    {
+      "mode": "LRT",
+      "ref": "YLL",
+      "name_en": "Yuen Long",
+      "name_zh": "元朗",
+      "lat": 22.445624,
+      "lon": 114.034733,
+      "osm_ref": "node/513338211"
+    },
+    {
+      "mode": "LRT",
+      "ref": "HOT",
+      "name_en": "Ho Tin",
+      "name_zh": "河田",
+      "lat": 22.397103,
+      "lon": 113.973003,
+      "osm_ref": "node/696727744"
+    },
+    {
+      "mode": "LRT",
+      "ref": "CYB",
+      "name_en": "Choy Yee Bridge",
+      "name_zh": "蔡意橋",
+      "lat": 22.400074,
+      "lon": 113.974345,
+      "osm_ref": "node/1711045136"
+    },
+    {
+      "mode": "LRT",
+      "ref": "AFF",
+      "name_en": "Affluence",
+      "name_zh": "澤豐",
+      "lat": 22.403516,
+      "lon": 113.97585,
+      "osm_ref": "node/797780347"
+    },
+    {
+      "mode": "LRT",
+      "ref": "TMH",
+      "name_en": "Tuen Mun Hospital",
+      "name_zh": "屯門醫院",
+      "lat": 22.407812,
+      "lon": 113.977113,
+      "osm_ref": "node/797780349"
+    },
+    {
+      "mode": "LRT",
+      "ref": "SAS",
+      "name_en": "Sam Shing",
+      "name_zh": "三聖",
+      "lat": 22.382607,
+      "lon": 113.97668,
+      "osm_ref": "node/797775539"
+    }
+  ]
+}

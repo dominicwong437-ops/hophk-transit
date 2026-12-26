@@ -311,12 +311,12 @@ def test_fetch_all_tier_a_snapshots_mocked_e2e(tmp_path: Path):
         "ctb/stops.json",
         "nlb/stops.json",
         "gmb/route_details.json",
-        "mtr_x4/csdi_mtr_mst.geojson",
-        "mtr_x4/landsd_igeocom.json",
+        "mtr_x4/mtr_lines_and_stations.csv",
+        "mtr_x4/lrt_routes_and_stops.csv",
     ):
         assert (snap_dir / rel).exists(), f"Missing {rel}"
 
-    # Materialized snapshot dir feeds straight into build_database!
+    # Materialized snapshot dir feeds straight into build_database (using repo curated OSM rail snapshot)!
     mf = build_database(
         tmp_path / "from_live.db",
         tmp_path / "from_live_manifest.json",
@@ -326,22 +326,6 @@ def test_fetch_all_tier_a_snapshots_mocked_e2e(tmp_path: Path):
     )
     assert mf["failed_gates"] == []
     assert mf["table_counts"]["route"] >= 20
-
-    # Non-JSON landsd_igeocom fails closed with actionable FetchError
-    routes_map["https://data.gov.hk/en-data/dataset/hk-landsd-openmap-development-hkms-digital-geocom/igeocom.json"] = b"<html>portal</html>"
-    bad_fetcher = LiveFetcher(
-        tmp_path / "live_bad_ig",
-        min_interval_sec=0.0,
-        transport=fake_transport,
-        clock=lambda: now[0],
-        sleeper=lambda s: now.__setitem__(0, now[0] + s),
-    )
-    with pytest.raises(FetchError):
-        fetch_all_tier_a_snapshots(
-            bad_fetcher,
-            igeocom_url="https://data.gov.hk/en-data/dataset/hk-landsd-openmap-development-hkms-digital-geocom/igeocom.json",
-        )
-    assert not (tmp_path / "live_bad_ig" / "raw_manifest.json").exists()
 
 
 def test_t10b_publish_workflow_wiring():
@@ -895,6 +879,67 @@ def test_fetch_live_per_host_pacing_parallel_failfast_and_progress(tmp_path: Pat
     sids = [r["source_id"] for r in raw_mf["files"]]
     assert sids[0] == "td_gtfs_en" and sids[1] == "td_gtfs_tc"
     assert sids.index("kmb_route") < sids.index("ctb_route") < sids.index("nlb_route") < sids.index("gmb_route") < sids.index("mtr_lines_and_stations")
+    assert "csdi_mtr_mst" not in sids and "landsd_igeocom" not in sids
+
+
+def test_osm_rail_snapshot_schema_json_diag_and_no_live_overpass(tmp_path: Path):
+    import sqlite3
+    from pipeline.build_db import evaluate_gates
+    from pipeline.etl.mtr import DEFAULT_OSM_RAIL_PATH, HK_LAT_MAX, HK_LAT_MIN, HK_LON_MAX, HK_LON_MIN
+    from pipeline.fetch_live import _read_json_rel
+
+    # 1. No live Overpass in publish_data.yml
+    wf_text = WORKFLOW_PATH.read_text(encoding="utf-8").lower()
+    assert "overpass" not in wf_text
+
+    # 2. Snapshot size <= 200KB, schema, provenance, ODbL notice, counts, HK bbox
+    raw = DEFAULT_OSM_RAIL_PATH.read_bytes()
+    assert len(raw) <= 200 * 1024
+    snap = json.loads(raw.decode("utf-8"))
+    assert snap["source_id"] == "osm_rail_stations"
+    assert snap["licence"] == "ODbL-1.0"
+    assert snap["licence_url"].startswith("https://")
+    assert "OpenStreetMap" in snap["attribution"]
+    assert snap["fetched_at"]
+    stations = snap["stations"]
+    mtr_refs = {s["ref"] for s in stations if s["mode"] == "MTR"}
+    lrt_refs = {s["ref"] for s in stations if s["mode"] == "LRT"}
+    assert len(mtr_refs) == 97
+    assert len(lrt_refs) == 68
+    for s in stations:
+        assert HK_LAT_MIN <= float(s["lat"]) <= HK_LAT_MAX
+        assert HK_LON_MIN <= float(s["lon"]) <= HK_LON_MAX
+
+    # 3. _read_json_rel includes content-type + first 200 chars on invalid JSON (e.g. XML exception)
+    xml_exc = b"\n<ExceptionReport><ExceptionText>" + (b"BAD_FORMAT_" * 30) + b"</ExceptionText></ExceptionReport>"
+    f = LiveFetcher(
+        tmp_path / "diag_json",
+        min_interval_sec=0.0,
+        host_min_intervals={},
+        transport=lambda _u, _m, _b, _t: (200, xml_exc, {"content-type": "text/xml; charset=utf-8"}),
+    )
+    rec = f.fetch_one("csdi_mtr_mst", "snapshots/mtr_x4/csdi_mtr_mst.geojson", use_cache=False)
+    assert rec["content_type"] == "text/xml; charset=utf-8"
+    with pytest.raises(FetchError) as exc_info:
+        _read_json_rel(f, rec["file"])
+    msg = str(exc_info.value)
+    assert "content-type='text/xml; charset=utf-8'" in msg
+    assert "body=" in msg
+    assert "<ExceptionReport>" in msg
+    body_part = msg.split("body=", 1)[1].split(" (", 1)[0].strip("'")
+    assert len(body_part) <= 200
+
+    # 4. osm_rail_coord_coverage gate fails when below 95%
+    conn = sqlite3.connect(":memory:")
+    conn.executescript((REPO_ROOT / "pipeline" / "schema" / "ddl.sql").read_text(encoding="utf-8"))
+    gates = evaluate_gates(
+        conn,
+        [],
+        rail_coord_coverage_below_threshold=[{"operator": "MTR", "matched": 80, "total": 97, "ratio": 0.8247, "min_required": 0.95}],
+    )
+    cov_gate = next(g for g in gates if g["name"] == "osm_rail_coord_coverage")
+    assert cov_gate["passed"] is False
+    conn.close()
 
 
 

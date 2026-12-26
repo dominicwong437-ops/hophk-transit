@@ -93,11 +93,14 @@ def test_t3_t4_t5_t6_t8_t7_merge_and_upsert_preservation():
         "SELECT gtfs_stop_id FROM stop WHERE stop_uid = 'MTR:HOK'"
     ).fetchone()[0] == "G_HOK"
 
-    # Coord coverage reported per operator with 100% match on trimmed fixture
+    # Coord coverage reported per operator with 100% match on trimmed fixture, coord_source=osm_odbl
     for op in ("MTR", "AEL", "LRT", "MTR_BUS"):
         cov = report["coord_coverage"][op]
         assert cov["total"] > 0
         assert cov["matched"] == cov["total"]
+        assert cov["ratio"] == 1.0
+    assert report["coverage_below_threshold"] == []
+    assert {r[0] for r in conn.execute("SELECT DISTINCT coord_source FROM stop WHERE operator IN ('MTR','AEL','LRT')").fetchall()} == {"osm_odbl"}
 
     conn.close()
 
@@ -121,18 +124,23 @@ def test_mtr_x4_quarantine_and_taint_cases(tmp_path: Path):
         '"BADSEQ2","UT","G1","6","站一","One",²\n',
         encoding="utf-8",
     )
-    (d / "csdi_mtr_mst.geojson").write_text(
+    (d / "osm_rail_stations.json").write_text(
         json.dumps(
             {
-                "type": "FeatureCollection",
-                "features": [
-                    {"type": "Feature", "properties": {"TerminalType": "MST", "ChineseName": "甲站", "EnglishName": "Alpha Station"}, "geometry": {"type": "Point", "coordinates": [114.15, 22.28]}},
-                    {"type": "Feature", "properties": {"TerminalType": "MST", "ChineseName": "乙站", "EnglishName": "Beta Station"}, "geometry": {"type": "Point", "coordinates": [114.16, 22.29]}},
-                    {"type": "Feature", "properties": {"TerminalType": "MST", "ChineseName": "雙站", "EnglishName": "Twin"}, "geometry": {"type": "Point", "coordinates": [114.15, 22.28]}},
-                    {"type": "Feature", "properties": {"TerminalType": "MST", "ChineseName": "雙站", "EnglishName": "Twin"}, "geometry": {"type": "Point", "coordinates": [114.16, 22.29]}},
-                    {"type": "Feature", "properties": {"TerminalType": "MST", "ChineseName": "外站", "EnglishName": "Outside"}, "geometry": {"type": "Point", "coordinates": [114.15, 24.5]}},
-                    {"type": "Feature", "properties": {"TerminalType": "MST", "ChineseName": "站一", "EnglishName": "One"}, "geometry": {"type": "Point", "coordinates": [114.17, 22.30]}},
-                    {"type": "Feature", "properties": {"TerminalType": "MST", "ChineseName": "站二", "EnglishName": "Two"}, "geometry": {"type": "Point", "coordinates": [114.18, 22.31]}},
+                "source_id": "osm_rail_stations",
+                "licence": "ODbL-1.0",
+                "licence_url": "https://opendatacommons.org/licenses/odbl/1-0/",
+                "attribution": "© OpenStreetMap contributors (ODbL 1.0)",
+                "fetched_at": "2026-12-26T00:00:00Z",
+                "stations": [
+                    {"mode": "MTR", "ref": "AAA", "name_zh": "甲站", "name_en": "Alpha Station", "lat": 22.28, "lon": 114.15},
+                    {"mode": "MTR", "ref": "BBB", "name_zh": "乙站", "name_en": "Beta Station", "lat": 22.29, "lon": 114.16},
+                    {"mode": "MTR", "ref": "AM1", "name_zh": "雙站", "name_en": "Twin", "lat": 22.28, "lon": 114.15},
+                    {"mode": "MTR", "ref": "AM1", "name_zh": "雙站", "name_en": "Twin", "lat": 22.29, "lon": 114.16},
+                    {"mode": "MTR", "ref": "OB1", "name_zh": "外站", "name_en": "Outside", "lat": 24.5, "lon": 114.15},
+                    {"mode": "MTR", "ref": "G1", "name_zh": "站一", "name_en": "One", "lat": 22.30, "lon": 114.17},
+                    {"mode": "MTR", "ref": "G2", "name_zh": "站二", "name_en": "Two", "lat": 22.31, "lon": 114.18},
+                    {"mode": "LRT", "ref": "SAS", "name_zh": "三聖", "name_en": "Sam Shing", "lat": 22.3822, "lon": 113.9768},
                 ],
             }
         ),
@@ -148,17 +156,6 @@ def test_mtr_x4_quarantine_and_taint_cases(tmp_path: Path):
         "Line Code,Direction,Stop Code,Stop ID,Chinese Name,English Name,Sequence\n"
         "505,9,X,900,錯,Wrong,1\n"
         "505,1,SAS,920,三聖,Sam Shing,1\n",
-        encoding="utf-8",
-    )
-    (d / "landsd_igeocom.json").write_text(
-        json.dumps(
-            {
-                "type": "FeatureCollection",
-                "features": [
-                    {"type": "Feature", "properties": {"ChineseName": "三聖", "EnglishName": "Sam Shing"}, "geometry": {"type": "Point", "coordinates": [113.9768, 22.3822]}},
-                ],
-            }
-        ),
         encoding="utf-8",
     )
     (d / "lrt_fares.csv").write_text(
@@ -197,6 +194,7 @@ def test_mtr_x4_quarantine_and_taint_cases(tmp_path: Path):
     assert "invalid_fare:1e30" in reasons
     assert "invalid_fare:-1.00" in reasons
     assert "unknown_station" in reasons
+    assert any(b["operator"] == "MTR" for b in report["coverage_below_threshold"])
 
     # Tainted routes must write 0 route_stop rows
     for uid in (

@@ -678,6 +678,7 @@ def evaluate_gates(
     raw_max_bytes: int = RAW_MAX_BYTES,
     gz_max_bytes: int = GZ_MAX_BYTES,
     max_cluster_diam_m: float = CLUSTER_DIAMETER_MAX_M,
+    rail_coord_coverage_below_threshold: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Run all fail-closed T9 quality gates and return structured results."""
     gates: list[dict[str, Any]] = []
@@ -958,6 +959,14 @@ def evaluate_gates(
     overlap = sorted(mtr_pairs & ael_pairs)
     record("ael_domestic_fare_guard", len(overlap) == 0, {"ael_domestic_overlap": overlap})
 
+    # 16. osm_rail_coord_coverage (>=95% per MTR/AEL/LRT operator)
+    below = rail_coord_coverage_below_threshold or []
+    record(
+        "osm_rail_coord_coverage",
+        len(below) == 0,
+        {"below_threshold": below},
+    )
+
     return gates
 
 
@@ -1108,8 +1117,11 @@ def build_database(
 
         quarantine: list[dict[str, Any]] = []
         quarantine_by_module: Counter[str] = Counter()
+        rail_coord_coverage_below_threshold: list[dict[str, Any]] = []
         for mod_name, fn in loaders:
             rep = fn(conn)
+            if mod_name == "mtr_x4":
+                rail_coord_coverage_below_threshold = list(rep.get("coverage_below_threshold") or [])
             q_items = rep.get("quarantine") or []
             for item in q_items:
                 entry = dict(item)
@@ -1155,6 +1167,7 @@ def build_database(
                 allow_quarantine=allow_quarantine,
                 raw_max_bytes=raw_max_bytes,
                 gz_max_bytes=gz_max_bytes,
+                rail_coord_coverage_below_threshold=rail_coord_coverage_below_threshold,
             )
             table_counts = _collect_table_counts(check_conn)
             op_route_counts = dict(

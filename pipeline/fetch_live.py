@@ -454,6 +454,7 @@ class LiveFetcher:
                     "sha256": sha,
                     "size_bytes": len(data),
                     "fetched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                    "content_type": headers.get("content-type", ""),
                     "cached": False,
                 }
                 with self._state_lock:
@@ -578,12 +579,24 @@ def _parse_positive_int(value: Any) -> int | None:
     return None
 
 
-def _read_json_rel(fetcher: LiveFetcher, rel_path: str) -> Any:
+def _read_json_rel(fetcher: LiveFetcher, rel_path: str, content_type: str = "") -> Any:
     path = fetcher._safe_resolve_path(rel_path)
+    raw = path.read_bytes()
+    ct = content_type
+    if not ct:
+        with fetcher._state_lock:
+            for rec in fetcher._state.values():
+                if rec.get("file") == rel_path and rec.get("content_type"):
+                    ct = str(rec["content_type"])
+                    break
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise FetchError(f"Invalid JSON in fetched snapshot '{rel_path}': {exc}") from exc
+        preview = " ".join(raw[:1024].decode("utf-8", errors="replace").split())[:200]
+        ct_part = f" content-type={ct!r}" if ct else ""
+        raise FetchError(
+            f"Invalid JSON in fetched snapshot '{rel_path}':{ct_part} body={preview!r} ({exc})"
+        ) from exc
 
 
 class _ProgressLogger:
@@ -1015,35 +1028,6 @@ def fetch_all_tier_a_snapshots(
             recs.append(rec)
             progress.tick(sid, "opendata.mtr.com.hk", idx, len(csv_items))
 
-        csdi_meta = require_tier_a_source("csdi_mtr_mst", fetcher.register_path)
-        csdi_url = f"{csdi_meta['url']}?{CSDI_MTR_MST_WFS_QUERY}"
-        csdi_rec = fetcher.fetch_one(
-            "csdi_mtr_mst",
-            "snapshots/mtr_x4/csdi_mtr_mst.geojson",
-            url_override=csdi_url,
-            use_cache=use_cache,
-            abort_event=abort_event,
-        )
-        _read_json_rel(fetcher, csdi_rec["file"])
-        recs.append(csdi_rec)
-
-        ig_rec = fetcher.fetch_one(
-            "landsd_igeocom",
-            "snapshots/mtr_x4/landsd_igeocom.json",
-            url_override=igeocom_url,
-            use_cache=use_cache,
-            abort_event=abort_event,
-        )
-        ig_path = fetcher._safe_resolve_path(ig_rec["file"])
-        try:
-            ig_json = json.loads(ig_path.read_text(encoding="utf-8"))
-            if not isinstance(ig_json, dict) or ig_json.get("type") != "FeatureCollection":
-                raise FetchError("landsd_igeocom response is not a GeoJSON FeatureCollection (pass --igeocom-url pointing to the GeoJSON resource)")
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise FetchError(
-                "landsd_igeocom response is not valid JSON GeoJSON (register URL may be a portal page; pass --igeocom-url)"
-            ) from exc
-        recs.append(ig_rec)
         progress.stage_done("mtr_x4", len(recs))
         return recs
 

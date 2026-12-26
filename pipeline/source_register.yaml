@@ -370,7 +370,7 @@
   licence_url: https://portal.csdi.gov.hk/csdi-webpage/doc/TNC
   checked_at: "2026-12-26T06:43:05Z"
   http_status: 200
-  notes: "CSDI 3D Indoor Network WFS layer csdi:PedRouteRelTerminalPoly (EPSG:4326, TerminalType='MST' polygon centroids for MTR/AEL station points only; exit-level deferred to P1b). Attribution: Government of the HKSAR and the CSDI Portal."
+  notes: "DEPRECATED for live coord fetch (T10b-fix5): WFS returns geometry type 'Unknown' (no coords). Replaced by curated osm_rail_stations snapshot."
 
 - source_id: landsd_igeocom
   operator: LANDSD
@@ -380,6 +380,18 @@
   licence_tier: A
   licence_url: https://data.gov.hk/en/terms-and-conditions
   checked_at: "2026-12-26T07:02:38Z"
+  http_status: 503
+  notes: "DEPRECATED for live coord fetch (T10b-fix5): registered URL is portal HTML; direct open.hkmapservice.gov.hk returns HTTP 503. Replaced by curated osm_rail_stations snapshot."
+
+- source_id: osm_rail_stations
+  operator: OSM
+  data_type: static
+  url: https://overpass.openstreetmap.fr/api/interpreter
+  method: POST
+  licence_tier: A
+  licence_url: https://opendatacommons.org/licenses/odbl/1-0/
+  checked_at: "2026-12-26T10:14:12Z"
   http_status: 200
-  notes: "LandsD iGeoCom GeoJSON/CSV railway-access points (LRT stop coordinates). Attribution: Government of the HKSAR / Lands Department."
+  notes: "Curated HK MTR/AEL (97 stations) + LRT (68 stops) coordinate snapshot from OpenStreetMap Overpass (ODbL 1.0). Attribution: © OpenStreetMap contributors (ODbL 1.0). Stored in pipeline/data/osm_rail_stations.json; NOT fetched live in publish_data.yml."
+
 

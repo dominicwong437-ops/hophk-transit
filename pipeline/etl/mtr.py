@@ -3,23 +3,24 @@
 Enforces:
 - Strict licence_tier == "A" gate from pipeline/source_register.yaml for:
   mtr_lines_and_stations, mtr_lines_fares, lrt_routes_and_stops, lrt_fares,
-  mtr_bus_routes, mtr_bus_stops, csdi_mtr_mst, landsd_igeocom.
+  mtr_bus_routes, mtr_bus_stops, osm_rail_stations (ODbL 1.0 curated snapshot).
 - 4 distinct operators/modes with NO cross-operator pole merging and has_eta = 1:
   * MTR (Heavy Rail): route_uid="MTR:{line}:{bound}:1", stop_uid="MTR:{sta_code}"
-    (shared sta_code across MTR lines shares ONE stop), coord_source="csdi_mst".
+    (shared sta_code across MTR lines shares ONE stop), coord_source="osm_odbl".
     Direction: UT -> O, DT -> I.
   * AEL (line == "AEL"): route_uid="AEL:AEL:{bound}:1", stop_uid="AEL:{sta_code}"
-    (separate pole from MTR:{sta_code}), coord_source="csdi_mst".
+    (separate pole from MTR:{sta_code}), coord_source="osm_odbl".
     Direction: UT -> O, DT -> I.
   * LRT: route_uid="LRT:{route_no}:{bound}:1", stop_uid="LRT:{stop_id}",
-    coord_source="landsd_igeocom". Direction: 1 -> O, 2 -> I.
+    coord_source="osm_odbl". Direction: 1 -> O, 2 -> I.
   * MTR_BUS (from CSV, NOT GTFS LRTFeeder dup):
     route_uid="MTR_BUS:{route_code}:{bound}:1", stop_uid="MTR_BUS:{stop_id}",
     coord_source="mtr_bus_csv". Direction: O/I.
-- Coordinate matching: normalized EN+ZH name against CSDI MST polygon centroids
-  (station points only, NOT exit-level) and LandsD iGeoCom points. Unmatched,
+- Coordinate matching: normalized EN+ZH name (with HK/TC variant fold) + ref against
+  curated OSM rail stations snapshot (pipeline/data/osm_rail_stations.json). Unmatched,
   ambiguous/duplicate, or missing/OOB HK coords quarantine the stop and taint
-  its route_stop sets (0 rows written). Reports matched/total per operator.
+  its route_stop sets (0 rows written). Reports matched/total/ratio per operator
+  and flags any rail operator (MTR/AEL/LRT) below 95% coverage.
 - Strict positive ASCII seq validation (accepts int > 0 and exact zero-fraction
   ASCII strings like "1.00"; rejects bool, float, '²', <=0, gaps/dups).
 - Order-independent bad-bound/stop tainting; ON CONFLICT DO UPDATE preserving
@@ -50,6 +51,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_REGISTER_PATH = REPO_ROOT / "pipeline" / "source_register.yaml"
 DEFAULT_DDL_PATH = REPO_ROOT / "pipeline" / "schema" / "ddl.sql"
 DEFAULT_MTR_DIR = REPO_ROOT / "pipeline" / "fixtures" / "mtr_x4"
+DEFAULT_OSM_RAIL_PATH = REPO_ROOT / "pipeline" / "data" / "osm_rail_stations.json"
 
 REQUIRED_SOURCES = (
     "mtr_lines_and_stations",
@@ -58,16 +60,26 @@ REQUIRED_SOURCES = (
     "lrt_fares",
     "mtr_bus_routes",
     "mtr_bus_stops",
-    "csdi_mtr_mst",
-    "landsd_igeocom",
+    "osm_rail_stations",
 )
 
+MIN_RAIL_COORD_COVERAGE = 0.95
 HK_LAT_MIN, HK_LAT_MAX = 22.1, 22.6
 HK_LON_MIN, HK_LON_MAX = 113.8, 114.5
 MAX_FARE_CENTS = 100_000
 
 _POS_SEQ_RE = re.compile(r"^[0-9]+(?:\.0+)?$", re.ASCII)
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_ZH_VARIANT_TABLE = str.maketrans({
+    "臺": "台",
+    "衞": "衛",
+    "邨": "村",
+    "峯": "峰",
+    "匯": "滙",
+    "啟": "啓",
+    "線": "綫",
+    "灣": "湾",
+})
 
 MTR_DIR_MAP = {"UT": "O", "DT": "I"}
 LRT_DIR_MAP = {1: "O", 2: "I"}
@@ -128,15 +140,17 @@ def _norm_en(raw: Any) -> str:
     if raw is None or isinstance(raw, bool):
         return ""
     s = str(raw).strip().lower()
-    if s.endswith(" station"):
-        s = s[:-8].strip()
+    for suffix in (" station", " stop"):
+        if s.endswith(suffix):
+            s = s[: -len(suffix)].strip()
+            break
     return _NON_ALNUM_RE.sub(" ", s).strip()
 
 
 def _norm_zh(raw: Any) -> str:
     if raw is None or isinstance(raw, bool):
         return ""
-    s = "".join(str(raw).split())
+    s = "".join(str(raw).split()).translate(_ZH_VARIANT_TABLE)
     if s.endswith("站"):
         s = s[:-1]
     return s
@@ -189,77 +203,64 @@ def _parse_cents(raw_fare: Any) -> tuple[int | None, bool]:
     return int(scaled), True
 
 
-def _geometry_to_lat_lon(geom: dict[str, Any] | None) -> tuple[Any, Any]:
-    if not isinstance(geom, dict):
-        return None, None
-    gtype = geom.get("type")
-    coords = geom.get("coordinates")
-    if gtype == "Point" and isinstance(coords, list) and len(coords) >= 2:
-        return coords[1], coords[0]
-    if gtype == "Polygon" and isinstance(coords, list) and coords:
-        ring = coords[0]
-        if isinstance(ring, list) and ring:
-            pts = ring[:-1] if len(ring) > 1 and ring[0] == ring[-1] else ring
-            valid_pts = [p for p in pts if isinstance(p, list) and len(p) >= 2]
-            if valid_pts:
-                try:
-                    lon = sum(float(p[0]) for p in valid_pts) / len(valid_pts)
-                    lat = sum(float(p[1]) for p in valid_pts) / len(valid_pts)
-                    return lat, lon
-                except (TypeError, ValueError):
-                    return None, None
-    return None, None
-
-
-def _load_coord_index(
-    path: Path,
-    terminal_type_filter: str | None = None,
-) -> dict[tuple[str, str], list[tuple[Any, Any]]]:
-    """Load CSDI MST or LandsD iGeoCom GeoJSON/JSON/CSV into (norm_en, norm_zh) -> [(lat, lon)]."""
-    idx: dict[tuple[str, str], list[tuple[Any, Any]]] = defaultdict(list)
-    if path.suffix.lower() == ".csv":
-        for row in _read_csv(path):
-            key = (
-                _norm_en(row.get("EnglishName") or row.get("name_en") or row.get("NAME_EN")),
-                _norm_zh(row.get("ChineseName") or row.get("name_zh") or row.get("NAME_TC")),
-            )
-            if key[0] and key[1]:
-                idx[key].append(
-                    (
-                        row.get("lat") or row.get("latitude") or row.get("LAT"),
-                        row.get("lon") or row.get("longitude") or row.get("LON"),
-                    )
-                )
-        return idx
-
+def _load_osm_rail_index(path: Path) -> dict[str, dict[str, dict[Any, list[tuple[Any, Any]]]]]:
+    """Load curated OSM rail stations JSON into per-mode (ref / both / zh / en) coord indices."""
     payload = json.loads(path.read_text(encoding="utf-8"))
-    features = payload.get("features", []) if isinstance(payload, dict) else []
-    for feat in features:
-        if not isinstance(feat, dict):
+    if not isinstance(payload, dict) or not isinstance(payload.get("stations"), list):
+        raise ValueError(f"Invalid OSM rail snapshot format: {path}")
+    indices: dict[str, dict[str, dict[Any, list[tuple[Any, Any]]]]] = {
+        "MTR": {"ref": defaultdict(list), "both": defaultdict(list), "zh": defaultdict(list), "en": defaultdict(list)},
+        "LRT": {"ref": defaultdict(list), "both": defaultdict(list), "zh": defaultdict(list), "en": defaultdict(list)},
+    }
+    for st in payload["stations"]:
+        if not isinstance(st, dict):
             continue
-        props = feat.get("properties") or {}
-        if terminal_type_filter is not None and props.get("TerminalType") != terminal_type_filter:
+        mode = str(st.get("mode") or "").strip().upper()
+        if mode == "AEL":
+            mode = "MTR"
+        if mode not in indices:
             continue
-        key = (
-            _norm_en(props.get("EnglishName") or props.get("name_en")),
-            _norm_zh(props.get("ChineseName") or props.get("name_zh")),
-        )
-        if not (key[0] and key[1]):
-            continue
-        lat, lon = _geometry_to_lat_lon(feat.get("geometry"))
-        idx[key].append((lat, lon))
-    return idx
+        coord = (st.get("lat"), st.get("lon"))
+        ref = str(st.get("ref") or "").strip().upper()
+        nen = _norm_en(st.get("name_en"))
+        nzh = _norm_zh(st.get("name_zh"))
+        bucket = indices[mode]
+        if ref:
+            bucket["ref"][ref].append(coord)
+        if nen and nzh:
+            bucket["both"][(nen, nzh)].append(coord)
+        if nzh:
+            bucket["zh"][nzh].append(coord)
+        if nen:
+            bucket["en"][nen].append(coord)
+    return indices
 
 
-def _match_coord(
-    idx: dict[tuple[str, str], list[tuple[Any, Any]]],
+def _match_osm_coord(
+    indices: dict[str, dict[str, dict[Any, list[tuple[Any, Any]]]]],
+    mode: str,
     name_en: str,
     name_zh: str,
+    ref: str = "",
 ) -> tuple[tuple[float, float] | None, str | None]:
-    key = (_norm_en(name_en), _norm_zh(name_zh))
-    if not (key[0] and key[1]):
+    bucket_mode = "MTR" if mode == "AEL" else mode
+    bucket = indices.get(bucket_mode)
+    if not bucket:
         return None, "coord_unmatched"
-    matches = idx.get(key, [])
+    ref_u = (ref or "").strip().upper()
+    nen = _norm_en(name_en)
+    nzh = _norm_zh(name_zh)
+
+    matches: list[tuple[Any, Any]] = []
+    if ref_u and bucket["ref"].get(ref_u):
+        matches = bucket["ref"][ref_u]
+    elif nen and nzh and bucket["both"].get((nen, nzh)):
+        matches = bucket["both"][(nen, nzh)]
+    elif nzh and bucket["zh"].get(nzh):
+        matches = bucket["zh"][nzh]
+    elif nen and bucket["en"].get(nen):
+        matches = bucket["en"][nen]
+
     if len(matches) == 0:
         return None, "coord_unmatched"
     if len(matches) > 1:
@@ -327,10 +328,21 @@ def load_mtr_x4_to_sqlite(
     mtr_dir: Path = DEFAULT_MTR_DIR,
     register_path: Path = DEFAULT_REGISTER_PATH,
     ddl_path: Path = DEFAULT_DDL_PATH,
+    *,
+    osm_rail_path: Path | None = None,
+    min_coord_coverage: float = MIN_RAIL_COORD_COVERAGE,
+    enforce_coverage: bool = False,
 ) -> dict[str, Any]:
     """Load MTR Heavy Rail, AEL, LRT, and MTR Bus fixtures into canonical DDL tables."""
     sources = require_tier_a_mtr_sources(register_path)
     conn.executescript(ddl_path.read_text(encoding="utf-8"))
+
+    if osm_rail_path is not None:
+        resolved_osm_path = Path(osm_rail_path)
+    elif (mtr_dir / "osm_rail_stations.json").exists():
+        resolved_osm_path = mtr_dir / "osm_rail_stations.json"
+    else:
+        resolved_osm_path = DEFAULT_OSM_RAIL_PATH
 
     file_by_source = {
         "mtr_lines_and_stations": mtr_dir / "mtr_lines_and_stations.csv",
@@ -339,8 +351,7 @@ def load_mtr_x4_to_sqlite(
         "lrt_fares": mtr_dir / "lrt_fares.csv",
         "mtr_bus_routes": mtr_dir / "mtr_bus_routes.csv",
         "mtr_bus_stops": mtr_dir / "mtr_bus_stops.csv",
-        "csdi_mtr_mst": mtr_dir / "csdi_mtr_mst.geojson",
-        "landsd_igeocom": mtr_dir / "landsd_igeocom.json",
+        "osm_rail_stations": resolved_osm_path,
     }
 
     fetched_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -364,8 +375,7 @@ def load_mtr_x4_to_sqlite(
         ],
     )
 
-    csdi_idx = _load_coord_index(file_by_source["csdi_mtr_mst"], terminal_type_filter="MST")
-    igeocom_idx = _load_coord_index(file_by_source["landsd_igeocom"])
+    osm_idx = _load_osm_rail_index(file_by_source["osm_rail_stations"])
 
     quarantine: list[dict[str, str]] = []
     operator_route_counts: Counter[str] = Counter()
@@ -424,7 +434,7 @@ def load_mtr_x4_to_sqlite(
         if stop_uid not in seen_mtr_ael_stops:
             seen_mtr_ael_stops.add(stop_uid)
             coord_total[operator] += 1
-            coords, err = _match_coord(csdi_idx, name_en, name_zh)
+            coords, err = _match_osm_coord(osm_idx, operator, name_en, name_zh, ref=sta_code)
             if err is not None:
                 quarantine.append({"entity": "stop", "id": stop_uid, "reason": err})
                 tainted_routes.add(route_uid)
@@ -442,7 +452,7 @@ def load_mtr_x4_to_sqlite(
                 coords[1],
                 1,
                 "mtr_lines_and_stations",
-                "csdi_mst",
+                "osm_odbl",
             )
             if sta_id:
                 mtr_ael_by_station_id[sta_id][operator] = stop_uid
@@ -509,11 +519,12 @@ def load_mtr_x4_to_sqlite(
             tainted_routes.add(route_uid)
             continue
 
+        stop_code = (row.get("Stop Code") or "").strip().upper()
         stop_uid = f"LRT:{stop_id}"
         if stop_uid not in seen_lrt_stops:
             seen_lrt_stops.add(stop_uid)
             coord_total["LRT"] += 1
-            coords, err = _match_coord(igeocom_idx, name_en, name_zh)
+            coords, err = _match_osm_coord(osm_idx, "LRT", name_en, name_zh, ref=stop_code)
             if err is not None:
                 quarantine.append({"entity": "stop", "id": stop_uid, "reason": err})
                 tainted_routes.add(route_uid)
@@ -531,7 +542,7 @@ def load_mtr_x4_to_sqlite(
                 coords[1],
                 1,
                 "lrt_routes_and_stops",
-                "landsd_igeocom",
+                "osm_odbl",
             )
             lrt_by_station_id[stop_id] = stop_uid
         elif stop_uid not in stop_rows:
@@ -835,13 +846,27 @@ def load_mtr_x4_to_sqlite(
         tbl: conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
         for tbl in ("route", "stop", "route_stop", "fare_matrix", "source_provenance")
     }
-    coord_coverage = {
-        op: {"matched": coord_matched[op], "total": coord_total[op]}
-        for op in ("MTR", "AEL", "LRT", "MTR_BUS")
-    }
+    coord_coverage: dict[str, dict[str, Any]] = {}
+    coverage_below_threshold: list[dict[str, Any]] = []
+    for op in ("MTR", "AEL", "LRT", "MTR_BUS"):
+        matched = coord_matched[op]
+        total = coord_total[op]
+        ratio = round((matched / total) if total > 0 else 1.0, 4)
+        coord_coverage[op] = {"matched": matched, "total": total, "ratio": ratio}
+        if op in ("MTR", "AEL", "LRT") and total > 0 and ratio < min_coord_coverage:
+            coverage_below_threshold.append({
+                "operator": op,
+                "matched": matched,
+                "total": total,
+                "ratio": ratio,
+                "min_required": min_coord_coverage,
+            })
+    if enforce_coverage and coverage_below_threshold:
+        raise ValueError(f"OSM rail coord coverage below {min_coord_coverage:.0%}: {coverage_below_threshold}")
     return {
         "operator_route_counts": dict(sorted(operator_route_counts.items())),
         "coord_coverage": coord_coverage,
+        "coverage_below_threshold": coverage_below_threshold,
         "table_counts": table_counts,
         "quarantine": quarantine,
     }

@@ -1,7 +1,8 @@
-"""Offline tests for T4 KMB/LWB ETL parser and fixtures."""
+"""Offline tests for T4 KMB/LWB ETL parser, T3->T4 merge, and quarantine rules."""
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from pipeline.etl.kmb_lwb import (
     KMB_FAMILY_AGENCIES,
     load_kmb_lwb_to_sqlite,
 )
+from pipeline.etl.td_gtfs import load_gtfs_to_sqlite
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES_DIR = REPO_ROOT / "pipeline" / "fixtures"
@@ -97,6 +99,132 @@ def test_kmb_lwb_integrity_and_has_eta() -> None:
             for r in conn.execute("SELECT seq FROM route_stop WHERE route_uid = ? ORDER BY seq", (ruid,)).fetchall()
         ]
         assert seqs == list(range(1, len(seqs) + 1))
+
+    conn.close()
+
+
+def test_t3_to_t4_merge_single_canonical_route_and_no_tail_rows() -> None:
+    conn = sqlite3.connect(":memory:")
+    load_gtfs_to_sqlite(conn)
+
+    # Inject a synthetic GTFS tail stop (seq=99) on KMB:1A:O:1 to verify T4 deletes stale rows.
+    conn.execute(
+        "INSERT INTO route_stop (route_uid, seq, stop_uid, has_eta) VALUES ('KMB:1A:O:1', 99, 'gtfs:S1', 0)"
+    )
+    conn.commit()
+
+    load_kmb_lwb_to_sqlite(conn)
+
+    # Exactly 1 route row per KMB-family route (no gtfs:* duplicates)
+    kmb_routes = conn.execute(
+        "SELECT route_uid, operator FROM route WHERE operator IN ('KMB', 'LWB', 'KMB+CTB', 'LWB+CTB')"
+    ).fetchall()
+    assert len(kmb_routes) == 4
+    assert all(not ruid.startswith("gtfs:") for ruid, _ in kmb_routes)
+
+    # GTFS service_calendar / frequency / first_last join cleanly on canonical route_uid
+    cal_joined = conn.execute(
+        "SELECT COUNT(*) FROM service_calendar sc JOIN route r ON sc.route_uid = r.route_uid "
+        "WHERE r.operator IN ('KMB', 'LWB', 'KMB+CTB', 'LWB+CTB')"
+    ).fetchone()[0]
+    freq_joined = conn.execute(
+        "SELECT COUNT(*) FROM frequency f JOIN route r ON f.route_uid = r.route_uid "
+        "WHERE r.operator IN ('KMB', 'LWB', 'KMB+CTB', 'LWB+CTB')"
+    ).fetchone()[0]
+    fl_joined = conn.execute(
+        "SELECT COUNT(*) FROM first_last fl JOIN route r ON fl.route_uid = r.route_uid "
+        "WHERE r.operator IN ('KMB', 'LWB', 'KMB+CTB', 'LWB+CTB')"
+    ).fetchone()[0]
+    assert cal_joined == 4
+    assert freq_joined >= 3
+    assert fl_joined == 4
+
+    # All KMB-family route_stop rows have has_eta = 1 and zero leftover seq=99 tail row
+    assert (
+        conn.execute(
+            "SELECT COUNT(*) FROM route_stop rs JOIN route r ON rs.route_uid = r.route_uid "
+            "WHERE r.operator IN ('KMB', 'LWB', 'KMB+CTB', 'LWB+CTB') AND rs.has_eta != 1"
+        ).fetchone()[0]
+        == 0
+    )
+    assert (
+        conn.execute("SELECT COUNT(*) FROM route_stop WHERE route_uid = 'KMB:1A:O:1' AND seq = 99").fetchone()[0]
+        == 0
+    )
+
+    conn.close()
+
+
+def test_kmb_lwb_quarantine_seq_coords_miss_and_collision(tmp_path: Path) -> None:
+    gtfs_dir = tmp_path / "gtfs_en"
+    gtfs_dir.mkdir()
+    (gtfs_dir / "routes.txt").write_text(
+        "route_id,agency_id,route_short_name,route_long_name,route_type\n"
+        "1001,KMB,1A,Star Ferry - Sau Mau Ping,3\n"
+        "1002,KMB,COLL,Origin - Dest,3\n"
+        "1003,LWB,COLL,Origin - Dest,3\n"
+        "1004,KMB,GAP1,Origin - Dest,3\n"
+        "1005,KMB,DUP1,Origin - Dest,3\n",
+        encoding="utf-8",
+    )
+
+    kmb_dir = tmp_path / "kmb"
+    kmb_dir.mkdir()
+    (kmb_dir / "routes.json").write_text(
+        json.dumps(
+            {
+                "data": [
+                    {"route": "1A", "bound": "O", "service_type": "1"},
+                    {"route": "COLL", "bound": "O", "service_type": "1"},
+                    {"route": "MISS1", "bound": "O", "service_type": "1"},
+                    {"route": "GAP1", "bound": "O", "service_type": "1"},
+                    {"route": "DUP1", "bound": "O", "service_type": "1"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    (kmb_dir / "stops.json").write_text(
+        json.dumps(
+            {
+                "data": [
+                    {"stop": "S1", "name_en": "OK", "name_tc": "OK", "lat": "22.30", "long": "114.17"},
+                    {"stop": "S2", "name_en": "OK2", "name_tc": "OK2", "lat": "22.31", "long": "114.18"},
+                    {"stop": "BAD_OOR", "name_en": "OOR", "name_tc": "OOR", "lat": "25.00", "long": "114.17"},
+                    {"stop": "BAD_NAN", "name_en": "NAN", "name_tc": "NAN", "lat": "oops", "long": "114.17"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    (kmb_dir / "route_stops.json").write_text(
+        json.dumps(
+            {
+                "data": [
+                    {"route": "GAP1", "bound": "O", "service_type": "1", "seq": "1", "stop": "S1"},
+                    {"route": "GAP1", "bound": "O", "service_type": "1", "seq": "3", "stop": "S2"},
+                    {"route": "DUP1", "bound": "O", "service_type": "1", "seq": "1", "stop": "S1"},
+                    {"route": "DUP1", "bound": "O", "service_type": "1", "seq": "1", "stop": "S2"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    conn = sqlite3.connect(":memory:")
+    report = load_kmb_lwb_to_sqlite(conn, kmb_dir=kmb_dir, gtfs_en_dir=gtfs_dir)
+    reasons = {q["reason"] for q in report["quarantine"]}
+
+    assert "gtfs_agency_collision" in reasons
+    assert "gtfs_lookup_miss" in reasons
+    assert "gap_seq" in reasons
+    assert "dup_seq" in reasons
+    assert "invalid_or_out_of_hk_coords" in reasons
+
+    # Only 1A, GAP1, DUP1 routes inserted (COLL and MISS1 quarantined); GAP1/DUP1 have 0 route_stops inserted.
+    assert conn.execute("SELECT COUNT(*) FROM route").fetchone()[0] == 3
+    assert conn.execute("SELECT COUNT(*) FROM stop").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM route_stop").fetchone()[0] == 0
 
     conn.close()
 

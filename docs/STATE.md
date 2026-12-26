@@ -1,6 +1,6 @@
 # HopHK Transit — Project State
 
-- **last_seq:** 69
+- **last_seq:** 90
 - **updated_at:** 2026-12-26
 
 ## Locked Decisions
@@ -12,7 +12,7 @@
   - TD GTFS (`td_gtfs_en` / `td_gtfs_tc`): `KMB`, `LWB`, `CTB`, `GMB`, `NLB`, `TRAM`, `FERRY`, `LRTFeeder`, plus joint-op `KMB+CTB` and `LWB+CTB` (`is_joint_op=1`, no double-count).
   - Non-GTFS static/ETA (later tasks): `MTR/AEL`, `LRT`, `MTR_BUS`, `KMB/LWB`, `CTB`, `NLB`, `GMB`.
 - **Exclusions:** `DB`, `XB`, `PI`, `PTRAM` (excluded GTFS agencies), `Fortune` ferry, `HKKF` (Tier B deferred), `TRAM` ETA (no open API).
-- **Phases:** P1a (data foundation + core static/ETA) → P1b (extended UX / offline polish) → P2 (secondary operators / enhancements) → P3 (release hardening / future scope).
+- **Phases & Gates:** P1a = T0–T12 (direct ETA + basic search UI; place search & traffic/MTR disruption feeds deferred to P2). Pause after each major phase for fresh handoff + Doll sign-off. Pre-build/pre-deploy gate required before T9/T10/T11/deploys (design check, Muse review PASS, CI green, artifact smoke test, delta sanity, rollback path).
 
 ## Task Ladder
 
@@ -22,7 +22,7 @@
 | T1 | Source register, licence table, raw fixtures | PASS |
 | T2 | Register fixes, NLB fixtures, canonical DDL v1 (FTS5 + R-Tree), offline schema tests | PASS |
 | T3 | `docs/STATE.md`, TD GTFS parser (`td_gtfs.py`), trimmed EN/TC fixtures, offline tests, fare_stage summary | PASS (`00fcbc9`) |
-| T4 | KMB/LWB ETL (`kmb_lwb.py`), trimmed fixtures, offline tests | IN PROGRESS |
+| T4 | KMB/LWB ETL (`kmb_lwb.py`), trimmed fixtures, offline tests | IN PROGRESS (fix) |
 | T5 | CTB/NLB ETL | PENDING |
 | T6 | GMB ETL | PENDING |
 | T7 | MTRx4 ETL (heavy rail, AEL, LRT, MTR Bus) | PENDING |

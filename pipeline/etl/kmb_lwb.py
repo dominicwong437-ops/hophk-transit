@@ -5,13 +5,20 @@ Enforces:
   kmb_route, kmb_stop, kmb_route_stop.
 - Splits KMB vs LWB using TD GTFS agency_id lookup; joint-op KMB+CTB and
   LWB+CTB set is_joint_op=1 with no double-count.
+- Eliminates silent fallback & collision overwrite: GTFS lookup miss or
+  cross-agency route_short_name collision quarantines the route.
 - Accepts only valid bounds ("O"/"I"); quarantines unknown bound or orphan stop_id.
-- Sets has_eta=1 on all loaded route_stop rows.
+- Strict route_stop.seq validation: original seq must be integers forming
+  contiguous 1..N per route_uid (dup_seq / gap_seq / invalid_seq quarantined).
+- Stop coordinate validation: lat/lon must parse as float within HK bounds
+  (22.1 <= lat <= 22.6, 113.8 <= lon <= 114.5); otherwise quarantined.
+- Sets has_eta=1 on all loaded route_stop rows and deletes prior GTFS rows
+  for the same route_uid before insert so no leftover tail rows remain.
 - Records source_provenance rows with raw SHA-256 hashes.
-- ID merge/dedupe rule vs T3 GTFS:
-  Canonical route_uid = "{operator}:{route_code}:{bound}:{svc_type}".
-  Operator APIs own live route/stop/route_stop (has_eta=1, native stop_code),
-  preserving gtfs_id looked up from TD GTFS routes.txt.
+- Canonical route_uid = "{operator}:{route_code}:{bound}:{svc_type}" matches
+  td_gtfs.py (GTFS uses svc_type="1"; KMB svc_type != "1" creates a separate
+  row sharing gtfs_id, with GTFS calendar/frequency/first_last on svc_type="1").
+- stop_uid prefix "KMB:" denotes the shared KMB-API namespace (not operator).
 """
 
 from __future__ import annotations
@@ -39,6 +46,9 @@ VALID_BOUNDS = frozenset({"O", "I"})
 KMB_FAMILY_AGENCIES = frozenset({"KMB", "LWB", "KMB+CTB", "LWB+CTB"})
 JOINT_AGENCIES = frozenset({"KMB+CTB", "LWB+CTB"})
 
+HK_LAT_MIN, HK_LAT_MAX = 22.1, 22.6
+HK_LON_MIN, HK_LON_MAX = 113.8, 114.5
+
 
 def load_tier_a_sources(register_path: Path = DEFAULT_REGISTER_PATH) -> dict[str, dict[str, Any]]:
     entries = yaml.safe_load(register_path.read_text(encoding="utf-8"))
@@ -59,22 +69,47 @@ def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _load_gtfs_agency_lookup(gtfs_en_dir: Path) -> dict[str, tuple[str, str]]:
-    """Return map of route_short_name -> (agency_id, gtfs_route_id) for KMB-family routes."""
-    lookup: dict[str, tuple[str, str]] = {}
+def _load_gtfs_agency_lookup(
+    gtfs_en_dir: Path,
+) -> tuple[dict[str, tuple[str, str]], set[str]]:
+    """Return (lookup, collisions) for KMB-family routes.
+
+    lookup maps route_short_name -> (agency_id, gtfs_route_id).
+    collisions contains route_short_name values seen across >1 distinct agency_id.
+    """
+    candidates: dict[str, dict[str, str]] = defaultdict(dict)
     routes_path = gtfs_en_dir / "routes.txt"
-    if not routes_path.exists():
-        return lookup
-    with routes_path.open("r", encoding="utf-8-sig", newline="") as f:
-        for row in csv.DictReader(f):
-            agency_id = row.get("agency_id", "").strip()
-            if agency_id not in KMB_FAMILY_AGENCIES:
-                continue
-            code = row.get("route_short_name", "").strip().upper()
-            gtfs_id = row.get("route_id", "").strip()
-            if code and code not in lookup:
-                lookup[code] = (agency_id, gtfs_id)
-    return lookup
+    if routes_path.exists():
+        with routes_path.open("r", encoding="utf-8-sig", newline="") as f:
+            for row in csv.DictReader(f):
+                agency_id = row.get("agency_id", "").strip()
+                if agency_id not in KMB_FAMILY_AGENCIES:
+                    continue
+                code = row.get("route_short_name", "").strip().upper()
+                gtfs_id = row.get("route_id", "").strip()
+                if code:
+                    candidates[code][agency_id] = gtfs_id
+
+    lookup: dict[str, tuple[str, str]] = {}
+    collisions: set[str] = set()
+    for code, agency_map in candidates.items():
+        if len(agency_map) > 1:
+            collisions.add(code)
+        else:
+            agency_id, gtfs_id = next(iter(agency_map.items()))
+            lookup[code] = (agency_id, gtfs_id)
+    return lookup, collisions
+
+
+def _parse_hk_coord(lat_raw: Any, lon_raw: Any) -> tuple[float, float] | None:
+    try:
+        lat = float(lat_raw)
+        lon = float(lon_raw)
+    except (TypeError, ValueError):
+        return None
+    if not (HK_LAT_MIN <= lat <= HK_LAT_MAX and HK_LON_MIN <= lon <= HK_LON_MAX):
+        return None
+    return lat, lon
 
 
 def load_kmb_lwb_to_sqlite(
@@ -123,7 +158,7 @@ def load_kmb_lwb_to_sqlite(
         prov_rows,
     )
 
-    gtfs_lookup = _load_gtfs_agency_lookup(gtfs_en_dir)
+    gtfs_lookup, gtfs_collisions = _load_gtfs_agency_lookup(gtfs_en_dir)
     quarantine: list[dict[str, str]] = []
     operator_route_counts: Counter[str] = Counter()
     route_uid_by_key: dict[tuple[str, str, str], str] = {}
@@ -144,8 +179,30 @@ def load_kmb_lwb_to_sqlite(
             )
             continue
 
-        agency_id, gtfs_id = gtfs_lookup.get(code, ("KMB", ""))
+        if code in gtfs_collisions:
+            quarantine.append(
+                {
+                    "entity": "route",
+                    "id": f"{code}:{bound}:{svc_type}",
+                    "reason": "gtfs_agency_collision",
+                }
+            )
+            continue
+
+        if code not in gtfs_lookup:
+            quarantine.append(
+                {
+                    "entity": "route",
+                    "id": f"{code}:{bound}:{svc_type}",
+                    "reason": "gtfs_lookup_miss",
+                }
+            )
+            continue
+
+        agency_id, gtfs_id = gtfs_lookup[code]
         is_joint = 1 if agency_id in JOINT_AGENCIES else 0
+        # Canonical route_uid matches td_gtfs.py. svc_type != "1" creates a separate
+        # route row sharing gtfs_id (GTFS calendar/frequency/first_last stay on svc_type="1").
         route_uid = f"{agency_id}:{code}:{bound}:{svc_type}"
         key = (code, bound, svc_type)
         route_uid_by_key[key] = route_uid
@@ -185,6 +242,18 @@ def load_kmb_lwb_to_sqlite(
     stop_rows: list[tuple[Any, ...]] = []
     for s in stops_data:
         stop_code = str(s.get("stop", "")).strip()
+        coords = _parse_hk_coord(s.get("lat"), s.get("long"))
+        if coords is None:
+            quarantine.append(
+                {
+                    "entity": "stop",
+                    "id": stop_code,
+                    "reason": "invalid_or_out_of_hk_coords",
+                }
+            )
+            continue
+        lat, lon = coords
+        # "KMB:" prefix denotes the shared KMB-API namespace (not operator).
         stop_uid = f"KMB:{stop_code}"
         valid_stop_uids.add(stop_uid)
         stop_rows.append(
@@ -195,8 +264,8 @@ def load_kmb_lwb_to_sqlite(
                 stop_code,
                 str(s.get("name_tc", "")).strip(),
                 str(s.get("name_en", "")).strip(),
-                float(s["lat"]) if s.get("lat") not in (None, "") else None,
-                float(s["long"]) if s.get("long") not in (None, "") else None,
+                lat,
+                lon,
                 1,
                 "kmb_stop",
                 "kmb_api",
@@ -211,7 +280,7 @@ def load_kmb_lwb_to_sqlite(
         stop_rows,
     )
 
-    grouped_rs: dict[str, list[tuple[int, str]]] = defaultdict(list)
+    grouped_rs: dict[str, list[tuple[Any, str]]] = defaultdict(list)
     for rs in route_stops_data:
         code = str(rs.get("route", "")).strip().upper()
         bound = str(rs.get("bound", "")).strip().upper()
@@ -250,12 +319,59 @@ def load_kmb_lwb_to_sqlite(
             )
             continue
 
-        grouped_rs[route_uid].append((int(rs["seq"]), stop_uid))
+        grouped_rs[route_uid].append((rs.get("seq"), stop_uid))
 
+    # Validate original seq values strictly (int, no dups, contiguous 1..N).
+    # Never silently renumber via enumerate.
     rs_rows: list[tuple[str, int, str, int]] = []
     for route_uid, items in grouped_rs.items():
-        for seq_idx, (_orig_seq, stop_uid) in enumerate(sorted(items, key=lambda x: x[0]), start=1):
-            rs_rows.append((route_uid, seq_idx, stop_uid, 1))
+        parsed_seqs: list[tuple[int, str]] = []
+        invalid = False
+        for raw_seq, stop_uid in items:
+            try:
+                seq_int = int(raw_seq)
+            except (TypeError, ValueError):
+                quarantine.append(
+                    {
+                        "entity": "route_stop_set",
+                        "id": route_uid,
+                        "reason": f"invalid_seq:{raw_seq}",
+                    }
+                )
+                invalid = True
+                break
+            parsed_seqs.append((seq_int, stop_uid))
+        if invalid:
+            continue
+
+        seq_nums = [s for s, _ in parsed_seqs]
+        if len(seq_nums) != len(set(seq_nums)):
+            quarantine.append(
+                {
+                    "entity": "route_stop_set",
+                    "id": route_uid,
+                    "reason": "dup_seq",
+                }
+            )
+            continue
+
+        sorted_items = sorted(parsed_seqs, key=lambda x: x[0])
+        expected = list(range(1, len(sorted_items) + 1))
+        actual = [s for s, _ in sorted_items]
+        if actual != expected:
+            quarantine.append(
+                {
+                    "entity": "route_stop_set",
+                    "id": route_uid,
+                    "reason": "gap_seq",
+                }
+            )
+            continue
+
+        # Clear any prior GTFS route_stop rows for this route_uid so no tail rows linger.
+        conn.execute("DELETE FROM route_stop WHERE route_uid = ?", (route_uid,))
+        for seq_int, stop_uid in sorted_items:
+            rs_rows.append((route_uid, seq_int, stop_uid, 1))
 
     conn.executemany(
         "INSERT OR REPLACE INTO route_stop (route_uid, seq, stop_uid, has_eta) VALUES (?, ?, ?, ?)",

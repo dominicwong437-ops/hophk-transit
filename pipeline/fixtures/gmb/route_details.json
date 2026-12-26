@@ -2,7 +2,7 @@
   "type": "GMBRouteDetail",
   "data": [
     {
-      "route_id": 200001,
+      "route_id": 2006408,
       "region": "HKI",
       "route_code": "1",
       "route_seq": 1,
@@ -12,7 +12,7 @@
       "dest_en": "The Peak"
     },
     {
-      "route_id": 200002,
+      "route_id": 2002337,
       "region": "NT",
       "route_code": "1",
       "route_seq": 1,

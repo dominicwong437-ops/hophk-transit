@@ -4,19 +4,21 @@ Enforces:
 - Strict licence_tier == "A" gate from pipeline/source_register.yaml for
   gmb_route, gmb_route_detail, gmb_route_stop, gmb_stop.
 - Regions restricted to HKI, KLN, NT (missing/unknown region quarantined).
-- Canonical route_uid = "GMB:{region}-{route_code}:{bound}:{svc_type}"
-  (prevents cross-region collisions such as HKI-1 vs NT-1).
+- Strict ASCII-digit int validation on route_id (same helper as seq; rejects
+  missing/None/empty/bool/float/'²' -> quarantine invalid_route_id).
+- Canonical route_uid = "GMB:{route_code}:{bound}:{route_id}" with
+  svc_type = str(route_id) and gtfs_id = str(route_id) on insert (exact 1:1
+  match with td_gtfs.py). Stores route.route_code = "{region}-{route_code}" to
+  preserve region for display/search disambiguation.
 - Maps route_seq 1 -> "O", 2 -> "I" strictly (no silent defaults; bool/float/
   missing/unknown route_seq quarantined).
-- operator="GMB", mode="GMB", stop_uid="GMB:{stop_id}", has_eta=1,
-  coord_source="gmb_api".
-- Never writes GMB route_id into route.gtfs_id (None on insert).
+- Joins route_stops on (route_id, route_seq) via route_uid_by_key.
+- Quarantines missing/None/empty stop_id, route_code, route_id, region, or
+  route_seq (never stringifies None to "None"/"NONE" or emits "GMB:").
+- Taints matching route_uid(s) on any quarantined stop (orphan/OOB/unknown
+  region/invalid route_seq) so 0 route_stop rows are written for tainted routes.
 - Upserts route/stop via ON CONFLICT DO UPDATE preserving gtfs_id,
   bbi_scheme_id, start_date, end_date, stop.gtfs_stop_id.
-- Strict ASCII-digit int seq (rejects bool/float/'²', contiguous 1..N) and
-  HK bounds (22.1 <= lat <= 22.6, 113.8 <= lon <= 114.5).
-- Taints route_uid on any quarantined stop (orphan/OOB/bad-bound) so 0
-  route_stop rows are written for tainted routes.
 - Records source_provenance rows with raw SHA-256 hashes.
 """
 
@@ -75,18 +77,25 @@ def _parse_hk_coord(lat_raw: Any, lon_raw: Any) -> tuple[float, float] | None:
     return lat, lon
 
 
-def _parse_strict_seq(raw_seq: Any) -> int | None:
-    if isinstance(raw_seq, int) and not isinstance(raw_seq, bool):
-        return raw_seq
-    if isinstance(raw_seq, str):
-        s = raw_seq.strip()
+def _parse_strict_int(raw: Any) -> int | None:
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        s = raw.strip()
         if s and s.isascii() and s.isdigit():
             return int(s)
     return None
 
 
+def _clean_required_str(raw: Any) -> str | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    s = str(raw).strip()
+    return s if s else None
+
+
 def _map_route_seq_to_bound(raw_route_seq: Any) -> str | None:
-    parsed = _parse_strict_seq(raw_route_seq)
+    parsed = _parse_strict_int(raw_route_seq)
     if parsed == 1:
         return "O"
     if parsed == 2:
@@ -147,9 +156,10 @@ def load_gmb_to_sqlite(
     valid_regions_by_code: dict[tuple[str, str], dict[str, Any]] = {}
 
     for r in routes_data:
-        region_raw = r.get("region")
-        region = str(region_raw if region_raw is not None else "").strip().upper()
-        code = str(r.get("route_code", "")).strip().upper()
+        region_s = _clean_required_str(r.get("region"))
+        region = region_s.upper() if region_s is not None else ""
+        code_s = _clean_required_str(r.get("route_code"))
+        code = code_s.upper() if code_s is not None else ""
         if region not in VALID_REGIONS:
             quarantine.append(
                 {
@@ -170,19 +180,30 @@ def load_gmb_to_sqlite(
             continue
         valid_regions_by_code[(region, code)] = r
 
-    route_uid_by_key: dict[tuple[str, str, str], str] = {}
+    route_uid_by_key: dict[tuple[str, str], str] = {}
+    route_uids_by_code: dict[str, set[str]] = defaultdict(set)
     route_rows: dict[str, tuple[Any, ...]] = {}
 
     for d in details_data:
-        region_raw = d.get("region")
-        region = str(region_raw if region_raw is not None else "").strip().upper()
-        code = str(d.get("route_code", "")).strip().upper()
+        region_s = _clean_required_str(d.get("region"))
+        region = region_s.upper() if region_s is not None else ""
+        code_s = _clean_required_str(d.get("route_code"))
+        code = code_s.upper() if code_s is not None else ""
         if region not in VALID_REGIONS:
             quarantine.append(
                 {
                     "entity": "route_detail",
                     "id": f"{region}:{code}",
                     "reason": f"unknown_region:{region}",
+                }
+            )
+            continue
+        if not code:
+            quarantine.append(
+                {
+                    "entity": "route_detail",
+                    "id": f"{region}:",
+                    "reason": "missing_route_code",
                 }
             )
             continue
@@ -196,6 +217,18 @@ def load_gmb_to_sqlite(
             )
             continue
 
+        route_id_int = _parse_strict_int(d.get("route_id"))
+        if route_id_int is None:
+            quarantine.append(
+                {
+                    "entity": "route_detail",
+                    "id": f"{region}:{code}:{d.get('route_id')}",
+                    "reason": f"invalid_route_id:{d.get('route_id')}",
+                }
+            )
+            continue
+        route_id_str = str(route_id_int)
+
         bound = _map_route_seq_to_bound(d.get("route_seq"))
         if bound is None:
             quarantine.append(
@@ -207,27 +240,26 @@ def load_gmb_to_sqlite(
             )
             continue
 
-        svc_type = str(d.get("svc_type", "1")).strip() or "1"
-        route_uid = f"GMB:{region}-{code}:{bound}:{svc_type}"
-        route_uid_by_key[(region, code, bound)] = route_uid
+        route_uid = f"GMB:{code}:{bound}:{route_id_str}"
+        route_uid_by_key[(route_id_str, bound)] = route_uid
+        route_uids_by_code[code].add(route_uid)
 
         if route_uid not in route_rows:
             operator_route_counts[f"GMB:{region}"] += 1
 
-        # Never write GMB route_id into route.gtfs_id (keep None on insert).
         route_rows[route_uid] = (
             route_uid,
             "GMB",
             "GMB",
-            code,
+            f"{region}-{code}",
             bound,
-            svc_type,
+            route_id_str,
             0,
             str(d.get("orig_tc", "")).strip(),
             str(d.get("orig_en", "")).strip(),
             str(d.get("dest_tc", "")).strip(),
             str(d.get("dest_en", "")).strip(),
-            None,
+            route_id_str,
             1,
             None,
             None,
@@ -261,7 +293,16 @@ def load_gmb_to_sqlite(
     valid_stop_uids: set[str] = set()
     stop_rows: list[tuple[Any, ...]] = []
     for s in stops_data:
-        stop_id = str(s.get("stop_id", "")).strip()
+        stop_id = _clean_required_str(s.get("stop_id"))
+        if stop_id is None:
+            quarantine.append(
+                {
+                    "entity": "stop",
+                    "id": "",
+                    "reason": "missing_stop_id",
+                }
+            )
+            continue
         coords = _parse_hk_coord(s.get("lat"), s.get("lon", s.get("long")))
         if coords is None:
             quarantine.append(
@@ -313,20 +354,44 @@ def load_gmb_to_sqlite(
 
     grouped_rs: dict[str, list[tuple[Any, str]]] = defaultdict(list)
     tainted_routes: set[str] = set()
+
+    def _taint_by_id_or_code(route_id_str: str | None, code: str) -> None:
+        if route_id_str is not None:
+            for (r_id, _r_bound), r_uid in route_uid_by_key.items():
+                if r_id == route_id_str:
+                    tainted_routes.add(r_uid)
+        elif code:
+            tainted_routes.update(route_uids_by_code.get(code, set()))
+
     for rs in route_stops_data:
-        region_raw = rs.get("region")
-        region = str(region_raw if region_raw is not None else "").strip().upper()
-        code = str(rs.get("route_code", "")).strip().upper()
-        stop_id = str(rs.get("stop_id", "")).strip()
+        region_s = _clean_required_str(rs.get("region"))
+        region = region_s.upper() if region_s is not None else ""
+        code_s = _clean_required_str(rs.get("route_code"))
+        code = code_s.upper() if code_s is not None else ""
+        stop_id = _clean_required_str(rs.get("stop_id"))
+        route_id_int = _parse_strict_int(rs.get("route_id"))
+        route_id_str = str(route_id_int) if route_id_int is not None else None
 
         if region not in VALID_REGIONS:
             quarantine.append(
                 {
                     "entity": "route_stop",
-                    "id": f"{region}:{code}:{stop_id}",
+                    "id": f"{region}:{code}:{stop_id or ''}",
                     "reason": f"unknown_region:{region}",
                 }
             )
+            _taint_by_id_or_code(route_id_str, code)
+            continue
+
+        if route_id_str is None:
+            quarantine.append(
+                {
+                    "entity": "route_stop",
+                    "id": f"{region}:{code}:{rs.get('route_id')}",
+                    "reason": f"invalid_route_id:{rs.get('route_id')}",
+                }
+            )
+            _taint_by_id_or_code(None, code)
             continue
 
         bound = _map_route_seq_to_bound(rs.get("route_seq"))
@@ -334,24 +399,33 @@ def load_gmb_to_sqlite(
             quarantine.append(
                 {
                     "entity": "route_stop",
-                    "id": f"{region}:{code}:{stop_id}",
+                    "id": f"{region}:{code}:{stop_id or ''}",
                     "reason": f"invalid_route_seq:{rs.get('route_seq')}",
                 }
             )
-            for (r_reg, r_code, _r_bound), r_uid in route_uid_by_key.items():
-                if r_reg == region and r_code == code:
-                    tainted_routes.add(r_uid)
+            _taint_by_id_or_code(route_id_str, code)
             continue
 
-        route_uid = route_uid_by_key.get((region, code, bound))
+        route_uid = route_uid_by_key.get((route_id_str, bound))
         if not route_uid:
             quarantine.append(
                 {
                     "entity": "route_stop",
-                    "id": f"{region}:{code}:{bound}:{stop_id}",
+                    "id": f"{region}:{code}:{bound}:{stop_id or ''}",
                     "reason": "orphan_route",
                 }
             )
+            continue
+
+        if stop_id is None:
+            quarantine.append(
+                {
+                    "entity": "route_stop",
+                    "id": f"{region}:{code}:{bound}:",
+                    "reason": "missing_stop_id",
+                }
+            )
+            tainted_routes.add(route_uid)
             continue
 
         stop_uid = f"GMB:{stop_id}"
@@ -383,7 +457,7 @@ def load_gmb_to_sqlite(
         parsed_seqs: list[tuple[int, str]] = []
         invalid = False
         for raw_seq, stop_uid in items:
-            seq_int = _parse_strict_seq(raw_seq)
+            seq_int = _parse_strict_int(raw_seq)
             if seq_int is None:
                 quarantine.append(
                     {

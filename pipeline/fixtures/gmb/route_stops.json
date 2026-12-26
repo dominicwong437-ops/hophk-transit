@@ -1,9 +1,9 @@
 {
   "type": "GMBRouteStop",
   "data": [
-    { "region": "HKI", "route_code": "1", "route_seq": 1, "stop_seq": 1, "stop_id": 20000001 },
-    { "region": "HKI", "route_code": "1", "route_seq": 1, "stop_seq": 2, "stop_id": 20000002 },
-    { "region": "NT", "route_code": "1", "route_seq": 1, "stop_seq": 1, "stop_id": 20000003 },
-    { "region": "NT", "route_code": "1", "route_seq": 1, "stop_seq": 2, "stop_id": 20000004 }
+    { "route_id": 2006408, "region": "HKI", "route_code": "1", "route_seq": 1, "stop_seq": 1, "stop_id": 20000001 },
+    { "route_id": 2006408, "region": "HKI", "route_code": "1", "route_seq": 1, "stop_seq": 2, "stop_id": 20000002 },
+    { "route_id": 2002337, "region": "NT", "route_code": "1", "route_seq": 1, "stop_seq": 1, "stop_id": 20000003 },
+    { "route_id": 2002337, "region": "NT", "route_code": "1", "route_seq": 1, "stop_seq": 2, "stop_id": 20000004 }
   ]
 }

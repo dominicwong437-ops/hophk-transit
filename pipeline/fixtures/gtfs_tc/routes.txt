@@ -2,7 +2,7 @@ route_id,agency_id,route_short_name,route_long_name,route_type
 1001,KMB,1A,天星碼頭 - 秀茂坪,3
 1002,LWB,A31,荃灣西 - 機場,3
 1003,CTB,10,北角碼頭 - 堅尼地城,3
-1004,GMB,1,中環 - 山頂,3
+2006408,GMB,1,中環 - 山頂,3
 1005,NLB,1,梅窩 - 大澳,3
 1006,TRAM,E,堅尼地城 - 筲箕灣,0
 1007,FERRY,SF,中環 - 尖沙咀,4

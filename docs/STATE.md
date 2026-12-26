@@ -1,6 +1,6 @@
 # HopHK Transit — Project State
 
-- **last_seq:** 16
+- **last_seq:** 21
 - **updated_at:** 2026-12-26
 
 ## Locked Decisions
@@ -11,6 +11,7 @@
 - **In-scope operators:**
   - TD GTFS (`td_gtfs_en` / `td_gtfs_tc`): `KMB`, `LWB`, `CTB`, `GMB`, `NLB`, `TRAM`, `FERRY`, `LRTFeeder`, plus joint-op `KMB+CTB` and `LWB+CTB` (`is_joint_op=1`, no double-count).
   - Non-GTFS static/ETA (later tasks): `MTR/AEL`, `LRT`, `MTR_BUS`, `KMB/LWB`, `CTB`, `NLB`, `GMB`.
+  - **Canonical `route_uid` note:** `GMB svc_type := route_id` (`= GTFS route_id`), so `route_uid = "GMB:{route_code}:{bound}:{route_id}"` with `route.route_code = "{region}-{route_code}"` in `gmb.py`.
 - **Exclusions:** `DB`, `XB`, `PI`, `PTRAM` (excluded GTFS agencies), `Fortune` ferry, `HKKF` (Tier B deferred), `TRAM` ETA (no open API).
 - **Phases & Gates:** P1a = T0–T12 (direct ETA + basic search UI; place search & traffic/MTR disruption feeds deferred to P2). Pause after each major phase for fresh handoff + Doll sign-off. Pre-build/pre-deploy gate required before T9/T10/T11/deploys (design check, Muse review PASS, CI green, artifact smoke test, delta sanity, rollback path).
 

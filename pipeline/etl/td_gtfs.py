@@ -182,9 +182,9 @@ def load_gtfs_to_sqlite(
 
         bound = VALID_DIRECTION_TO_BOUND[direction_id]
         meta = accepted_routes[route_id]
-        # Canonical route_uid shared with operator ETLs (svc_type="1" for GTFS baseline;
-        # operator variants with svc_type != "1" create separate rows sharing gtfs_id).
-        svc_type = "1"
+        # Canonical route_uid shared with operator ETLs (GMB uses svc_type=route_id
+        # to match GMB API route_id 1:1; other agencies use svc_type="1").
+        svc_type = str(route_id) if meta["agency_id"] == "GMB" else "1"
         route_uid = f"{meta['agency_id']}:{meta['route_code']}:{bound}:{svc_type}"
         trip_info[trip_id] = {
             "route_id": route_id,

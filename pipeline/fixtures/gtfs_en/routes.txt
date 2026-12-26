@@ -2,7 +2,7 @@ route_id,agency_id,route_short_name,route_long_name,route_type
 1001,KMB,1A,Star Ferry - Sau Mau Ping,3
 1002,LWB,A31,Tsuen Wan West - Airport,3
 1003,CTB,10,North Point Ferry - Kennedy Town,3
-1004,GMB,1,Central - The Peak,3
+2006408,GMB,1,Central - The Peak,3
 1005,NLB,1,Mui Wo - Tai O,3
 1006,TRAM,E,Kennedy Town - Shau Kei Wan,0
 1007,FERRY,SF,Central - Tsim Sha Tsui,4

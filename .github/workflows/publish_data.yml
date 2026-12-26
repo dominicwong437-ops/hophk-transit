@@ -1,0 +1,219 @@
+name: Publish Transit Data (T10a Dry-Run)
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry-run build and gates only (no signing, Release, or Pages publish)"
+        type: boolean
+        required: true
+        default: true
+      data_version:
+        description: "Optional immutable data_version suffix (used for Release tag data-<ver>)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hophk-data-publish
+  cancel-in-progress: false
+
+jobs:
+  dry_run_build:
+    name: Offline Dry-Run Build & Gates
+    if: ${{ inputs.dry_run != false }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+
+      - name: Install Python dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install -r pipeline/requirements.txt
+
+      - name: Run offline test suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pytest pipeline/tests -q
+
+      - name: Run fixture dry-run SQLite build & gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/t10_dryrun
+          mkdir -p /tmp/t10_dryrun
+          DV="${{ inputs.data_version }}"
+          if [ -z "${DV}" ]; then
+            DV="$(date -u +%Y%m%dT%H%M%SZ)-dryrun"
+          fi
+          python3 -m pipeline.build_db \
+            --out /tmp/t10_dryrun/hophk.db \
+            --manifest /tmp/t10_dryrun/manifest.json \
+            --data-version "${DV}" \
+            --allow-quarantine
+
+      - name: Run delta gate sanity check (baseline)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pipeline.delta_gate --current /tmp/t10_dryrun/manifest.json
+
+  publish_live:
+    name: Sign, Release & Pages Flip (Held for T10b Sign-Off)
+    if: ${{ inputs.dry_run == false }}
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+
+      - name: Install Python dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install -r pipeline/requirements.txt
+
+      - name: Run offline test suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pytest pipeline/tests -q
+
+      - name: Require T10b keys, data_version, and enforce immutable Release tag
+        id: meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ED25519_PRIVATE_KEY: ${{ secrets.ED25519_PRIVATE_KEY }}
+          ED25519_KEY_ID: ${{ secrets.ED25519_KEY_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${ED25519_PRIVATE_KEY}" ] || [ -z "${ED25519_KEY_ID}" ]; then
+            echo "ERROR: ED25519_PRIVATE_KEY and ED25519_KEY_ID secrets are required (T10b custody gate)." >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          reg = json.loads(Path("pipeline/keys/public_keys.json").read_text(encoding="utf-8"))
+          if not reg.get("keys"):
+              raise SystemExit("ERROR: pipeline/keys/public_keys.json has no pinned keys yet (held for T10b).")
+          PY
+          DV="${{ inputs.data_version }}"
+          if [ -z "${DV}" ]; then
+            DV="$(date -u +%Y%m%dT%H%M%SZ)"
+          fi
+          TAG="data-${DV}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "ERROR: Immutable release ${TAG} already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          echo "data_version=${DV}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build strict candidate SQLite DB and verify delta gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "ERROR: T10b live fetch adapter wiring is held pending Doll key-custody and first-deploy sign-off." >&2
+          exit 1
+
+      - name: Sign manifest with Ed25519 (env var only)
+        env:
+          ED25519_PRIVATE_KEY: ${{ secrets.ED25519_PRIVATE_KEY }}
+          ED25519_KEY_ID: ${{ secrets.ED25519_KEY_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pipeline.signing sign \
+            --manifest /tmp/t10_build/manifest_unsigned.json \
+            --out /tmp/t10_build/manifest.json \
+            --key-id "${ED25519_KEY_ID}" \
+            --privkey-env ED25519_PRIVATE_KEY
+
+      - name: Create immutable GitHub Release with assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "${{ steps.meta.outputs.release_tag }}" \
+            /tmp/t10_build/hophk.db.gz \
+            /tmp/t10_build/manifest.json \
+            --title "HopHK Data ${{ steps.meta.outputs.data_version }}" \
+            --notes "Immutable transit data release ${{ steps.meta.outputs.release_tag }}."
+
+      - name: Verify Release assets (HTTP 200 + SHA-256 + Ed25519) before Pages flip
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.release_tag }}"
+          REPO="${GITHUB_REPOSITORY}"
+          mkdir -p /tmp/t10_verify
+          DB_URL="https://github.com/${REPO}/releases/download/${TAG}/hophk.db.gz"
+          MF_URL="https://github.com/${REPO}/releases/download/${TAG}/manifest.json"
+          curl -fSL -o /tmp/t10_verify/hophk.db.gz "${DB_URL}"
+          curl -fSL -o /tmp/t10_verify/manifest.json "${MF_URL}"
+          python3 -m pipeline.signing verify \
+            --manifest /tmp/t10_verify/manifest.json \
+            --keys pipeline/keys/public_keys.json
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          mf = json.loads(Path("/tmp/t10_verify/manifest.json").read_text(encoding="utf-8"))
+          db_bytes = Path("/tmp/t10_verify/hophk.db.gz").read_bytes()
+          actual_sha = hashlib.sha256(db_bytes).hexdigest()
+          if actual_sha != mf["gz_sha256"]:
+              raise SystemExit(f"SHA-256 mismatch: {actual_sha} != {mf['gz_sha256']}")
+          if len(db_bytes) != mf["gz_size_bytes"]:
+              raise SystemExit(f"Size mismatch: {len(db_bytes)} != {mf['gz_size_bytes']}")
+          PY
+
+      - name: Stage Pages v1/history.json (last 3) and flip v1/latest.json last
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from pipeline.rollback import record_release_history
+          pages = Path("/tmp/pages_out/v1")
+          pages.mkdir(parents=True, exist_ok=True)
+          mf = json.loads(Path("/tmp/t10_verify/manifest.json").read_text(encoding="utf-8"))
+          tag = "${{ steps.meta.outputs.release_tag }}"
+          repo = "${{ github.repository }}"
+          db_url = f"https://github.com/{repo}/releases/download/{tag}/hophk.db.gz"
+          mf_url = f"https://github.com/{repo}/releases/download/{tag}/manifest.json"
+          hist_path = pages / "history.json"
+          prev_hist = json.loads(hist_path.read_text(encoding="utf-8")) if hist_path.exists() else []
+          new_hist = record_release_history(prev_hist, mf, release_tag=tag, db_url=db_url, manifest_url=mf_url, max_history=3)
+          hist_path.write_text(json.dumps(new_hist, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          latest = {**mf, "release_tag": tag, "db_url": db_url, "manifest_url": mf_url}
+          (pages / "latest.json").write_text(json.dumps(latest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
+        with:
+          path: /tmp/pages_out
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346

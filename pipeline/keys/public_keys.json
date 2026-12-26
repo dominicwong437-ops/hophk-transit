@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "note": "Placeholder public key registry for T10a. Real active key (private half in GitHub Secret only) and offline backup public key are pinned by Doll before T10b first live deploy. NEVER commit private keys.",
+  "keys": {}
+}

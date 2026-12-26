@@ -1,6 +1,6 @@
 # HopHK Transit — Project State
 
-- **last_seq:** 18
+- **last_seq:** 23
 - **updated_at:** 2026-12-26
 
 ## Locked Decisions
@@ -28,7 +28,8 @@
 | T6 | GMB ETL (`gmb.py`), trimmed fixtures, offline tests | PASS (`800a704`) |
 | T7 | MTRx4 ETL (`mtr.py`: MTR, AEL, LRT, MTR Bus), CSDI/iGeoCom coords, fares, offline tests | PASS (`28be0cd`) |
 | T8 | Tram/Ferry ETL (`tram_ferry.py`, static-only via TD GTFS) | PASS (`638c3f9`) |
-| T9 | SQLite packaging + quality gates (DDL v2, offline dry-run manifest) | IN PROGRESS |
-| T10 | Sign/publish/rollback pipeline | PENDING |
+| T9 | SQLite packaging + quality gates (DDL v2, offline dry-run manifest, quarantine classification) | PASS (`148ebf4`) |
+| T10a | Offline sign/verify, delta gate, rollback, live fetcher, dry-run publish workflow | IN PROGRESS |
+| T10b | Live key pinning, first publish & Pages deploy (held for Doll sign-off) | PENDING |
 | T11 | Flutter seed + atomic update | PENDING |
 | T12 | Flutter direct ETA adapters + basic search/ETA UI (P1a exit) | PENDING |

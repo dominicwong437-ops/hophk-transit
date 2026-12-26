@@ -4,10 +4,10 @@
   url: https://static.data.gov.hk/td/pt-headway-en/gtfs.zip
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
-  checked_at: "2026-12-26T02:22:20Z"
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_11-gtfs-headway
+  checked_at: "2026-12-26T02:57:55Z"
   http_status: 200
-  notes: "Biweekly GTFS feed (13.8MB zip). Covers KMB, LWB, CTB, GMB, MTR, LRT, Tram, Ferries (verify per-agency rows in gtfs_summary.json)."
+  notes: "Biweekly GTFS feed (13.8MB zip). In-scope agencies: KMB, LWB, CTB, KMB+CTB, LWB+CTB, LRTFeeder (MTR Bus), NLB, GMB, FERRY, TRAM. NO MTR heavy/AEL/LRT-rail. Excluded agencies: DB, XB, PI, PTRAM."
 
 - source_id: td_gtfs_tc
   operator: TD
@@ -15,10 +15,10 @@
   url: https://static.data.gov.hk/td/pt-headway-tc/gtfs.zip
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
-  checked_at: "2026-12-26T02:22:20Z"
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_11-gtfs-headway
+  checked_at: "2026-12-26T02:57:55Z"
   http_status: 200
-  notes: "Traditional Chinese counterpart of td_gtfs_en."
+  notes: "Traditional Chinese counterpart of td_gtfs_en. Same agency coverage (no MTR heavy/AEL/LRT-rail)."
 
 - source_id: kmb_route
   operator: KMB/LWB
@@ -26,10 +26,10 @@
   url: https://data.etabus.gov.hk/v1/transport/kmb/route/
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_21-etakmb
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
-  notes: "Daily ~05:00 HKT refresh. Split KMB vs LWB via TD GTFS agency_id."
+  notes: "Daily ~05:00 HKT refresh. Split KMB vs LWB via TD GTFS agency_id; dedupe joint routes (KMB+CTB, LWB+CTB)."
 
 - source_id: kmb_stop
   operator: KMB/LWB
@@ -37,7 +37,7 @@
   url: https://data.etabus.gov.hk/v1/transport/kmb/stop
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_21-etakmb
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
   notes: "All KMB/LWB stops with lat/lon and bilingual names."
@@ -48,7 +48,7 @@
   url: https://data.etabus.gov.hk/v1/transport/kmb/route-stop
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_21-etakmb
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
   notes: "Bulk route-stop sequence list."
@@ -59,7 +59,7 @@
   url: https://data.etabus.gov.hk/v1/transport/kmb/eta/{stop_id}/{route}/{service_type}
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_21-etakmb
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
   notes: "Client-direct realtime ETA."
@@ -70,10 +70,10 @@
   url: https://rt.data.gov.hk/v2/transport/citybus/route/CTB
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/ctb-eta-transport-realtime-eta
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
-  notes: "Citybus route list."
+  notes: "Citybus route list. Dedupe joint routes (KMB+CTB, LWB+CTB)."
 
 - source_id: ctb_stop
   operator: CTB
@@ -81,7 +81,7 @@
   url: https://rt.data.gov.hk/v2/transport/citybus/stop/{stop_id}
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/ctb-eta-transport-realtime-eta
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
   notes: "Per-stop metadata; throttle requests."
@@ -92,7 +92,7 @@
   url: https://rt.data.gov.hk/v2/transport/citybus/route-stop/CTB/{route}/{direction}
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/ctb-eta-transport-realtime-eta
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
   notes: "direction is inbound or outbound."
@@ -103,10 +103,43 @@
   url: https://rt.data.gov.hk/v2/transport/citybus/eta/CTB/{stop_id}/{route}
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/ctb-eta-transport-realtime-eta
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
   notes: "Client-direct realtime ETA; throttle and deduplicate."
+
+- source_id: nlb_route
+  operator: NLB
+  data_type: static
+  url: https://rt.data.gov.hk/v2/transport/nlb/route.php?action=list
+  method: GET
+  licence_tier: A
+  licence_url: https://data.gov.hk/en-data/dataset/nlb-eta-transport-realtime-eta
+  checked_at: "2026-12-26T02:57:55Z"
+  http_status: 200
+  notes: "New Lantao Bus route list (added per Doll decision)."
+
+- source_id: nlb_stop
+  operator: NLB
+  data_type: static
+  url: https://rt.data.gov.hk/v2/transport/nlb/stop.php?action=list&routeId=1
+  method: GET
+  licence_tier: A
+  licence_url: https://data.gov.hk/en-data/dataset/nlb-eta-transport-realtime-eta
+  checked_at: "2026-12-26T02:57:55Z"
+  http_status: 200
+  notes: "New Lantao Bus stop list per routeId."
+
+- source_id: nlb_eta
+  operator: NLB
+  data_type: eta
+  url: https://rt.data.gov.hk/v2/transport/nlb/stop.php?action=estimatedArrivals&routeId=1&stopId=1
+  method: GET
+  licence_tier: A
+  licence_url: https://data.gov.hk/en-data/dataset/nlb-eta-transport-realtime-eta
+  checked_at: "2026-12-26T02:57:55Z"
+  http_status: 200
+  notes: "Client-direct realtime ETA for NLB."
 
 - source_id: gmb_route
   operator: GMB
@@ -114,7 +147,7 @@
   url: https://data.etagmb.gov.hk/route
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_15-gmb-eta
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
   notes: "Green Minibus route index by region (HKI/KLN/NT)."
@@ -125,7 +158,7 @@
   url: https://data.etagmb.gov.hk/route/{region}/{route_code}
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_15-gmb-eta
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
   notes: "Resolves route_id and directions for a GMB route code."
@@ -136,7 +169,7 @@
   url: https://data.etagmb.gov.hk/route-stop/{route_id}/{route_seq}
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_15-gmb-eta
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
   notes: "Ordered stops for a GMB route_id and route_seq."
@@ -147,7 +180,7 @@
   url: https://data.etagmb.gov.hk/stop/{stop_id}
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_15-gmb-eta
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
   notes: "GMB stop coordinates and names."
@@ -158,7 +191,7 @@
   url: https://data.etagmb.gov.hk/eta/route-stop/{route_id}/{stop_id}
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_15-gmb-eta
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
   notes: "Client-direct realtime ETA for GMB."
@@ -169,10 +202,10 @@
   url: https://opendata.mtr.com.hk/data/mtr_lines_and_stations.csv
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/mtr-data2-mtr_lines_and_stations_csv
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
-  notes: "MTR heavy rail + AEL stations CSV; coords filled from TD GTFS."
+  notes: "MTR heavy rail + AEL stations CSV ONLY (NOT in TD GTFS). Station coords source still open item."
 
 - source_id: mtr_lines_fares
   operator: MTR/AEL
@@ -180,7 +213,7 @@
   url: https://opendata.mtr.com.hk/data/mtr_lines_fares.csv
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/mtr-data2-mtr_lines_fares_csv
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
   notes: "Point-to-point fare matrix CSV."
@@ -191,7 +224,7 @@
   url: https://rt.data.gov.hk/v1/transport/mtr/getSchedule.php?line={line}&sta={sta}
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/mtr-data2-nexttrain-data
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
   notes: "Next Train ETA tested with line=TWL&sta=CEN."
@@ -202,10 +235,10 @@
   url: https://opendata.mtr.com.hk/data/light_rail_routes_and_stops.csv
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/mtr-data2-light_rail_routes_and_stops_csv
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
-  notes: "Light Rail routes and stops CSV; coords filled from TD GTFS."
+  notes: "Light Rail routes and stops CSV ONLY (NOT in TD GTFS). Stop coords source still open item."
 
 - source_id: lrt_fares
   operator: LRT
@@ -213,7 +246,7 @@
   url: https://opendata.mtr.com.hk/data/light_rail_fares.csv
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/mtr-data2-light_rail_fares_csv
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
   notes: "Light Rail fare matrix CSV."
@@ -224,7 +257,7 @@
   url: https://rt.data.gov.hk/v1/transport/mtr/lrt/getSchedule?station_id={station_id}&with_special=1
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/mtr-data2-lrt-schedule
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
   notes: "Light Rail ETA tested with station_id=1&with_special=1."
@@ -235,10 +268,10 @@
   url: https://opendata.mtr.com.hk/data/mtr_bus_routes.csv
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/mtr-data2-mtr_bus_routes_csv
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
-  notes: "MTR Bus static routes CSV."
+  notes: "MTR Bus static routes CSV (also LRTFeeder in TD GTFS)."
 
 - source_id: mtr_bus_stops
   operator: MTR_BUS
@@ -246,7 +279,7 @@
   url: https://opendata.mtr.com.hk/data/mtr_bus_stops.csv
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/mtr-data2-mtr_bus_stops_csv
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
   notes: "MTR Bus static stops CSV."
@@ -257,7 +290,7 @@
   url: https://rt.data.gov.hk/v1/transport/mtr/bus/getSchedule
   method: POST
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/mtr-data2-mtr-bus-schedule
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
   notes: "Verified POST JSON body: {\"language\":\"zh\",\"routeName\":\"506\"} -> HTTP 200."
@@ -268,10 +301,10 @@
   url: https://static.data.gov.hk/td/pt-headway-en/gtfs.zip
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_11-gtfs-headway
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
-  notes: "Static schedule via TD GTFS only (has_eta=false)."
+  notes: "Static schedule via TD GTFS agency_id=TRAM (has_eta=false)."
 
 - source_id: tram_eta
   operator: TRAM
@@ -293,7 +326,7 @@
   licence_url: https://www.hkkfeta.com/opendata/
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
-  notes: "Endpoint accessible (HTTP 200, no key required), marked B conservatively pending explicit legal verification of HKKF open data terms."
+  notes: "Deferred: fixture may stay in repo, MUST NOT ship/use in app/pipeline until terms verified Tier A."
 
 - source_id: ferry_gtfs
   operator: FERRY_GTFS
@@ -301,10 +334,10 @@
   url: https://static.data.gov.hk/td/pt-headway-en/gtfs.zip
   method: GET
   licence_tier: A
-  licence_url: https://data.gov.hk/en/terms-and-conditions
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_11-gtfs-headway
   checked_at: "2026-12-26T02:22:20Z"
   http_status: 200
-  notes: "Star/Sun/kaito scheduled ferry routes via TD GTFS."
+  notes: "Scheduled ferry routes via TD GTFS agency_id=FERRY."
 
 - source_id: fortune_ferry
   operator: FORTUNE_FERRY
@@ -316,3 +349,14 @@
   checked_at: "2026-12-26T02:22:20Z"
   http_status: null
   notes: "Excluded in P1a (unstable/unverified terms)."
+
+- source_id: gtfs_excluded_agencies
+  operator: DB/XB/PI/PTRAM
+  data_type: gtfs
+  url: https://static.data.gov.hk/td/pt-headway-en/gtfs.zip
+  method: GET
+  licence_tier: excluded
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_11-gtfs-headway
+  checked_at: "2026-12-26T02:57:55Z"
+  http_status: 200
+  notes: "Out-of-scope TD GTFS agencies excluded from ETL: DB, XB, PI, PTRAM."

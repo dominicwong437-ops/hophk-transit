@@ -1,0 +1,21 @@
+{
+  "estimatedArrivals": [
+    {
+      "estimatedArrivalTime": "2026-12-26 11:00:00",
+      "routeVariantName": "Via: Mui Wo Old Town",
+      "departed": 0,
+      "noGPS": 0,
+      "wheelChair": 0,
+      "generateTime": "2026-12-26 10:57:52"
+    },
+    {
+      "estimatedArrivalTime": "2026-12-26 11:30:00",
+      "routeVariantName": "",
+      "departed": 0,
+      "noGPS": 0,
+      "wheelChair": 0,
+      "generateTime": "2026-12-26 10:57:52"
+    }
+  ],
+  "message": "Actual arrival time can be affected by traffic conditions, please wait at the bus stop in advance<br />Scheduled arrival time is calculated from timetable, actual departure time may change subject to operational adjustment"
+}

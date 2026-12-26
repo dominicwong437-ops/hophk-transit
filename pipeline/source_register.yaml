@@ -415,3 +415,26 @@
   checked_at: "2026-12-26T14:55:00Z"
   http_status: 200
   notes: "Lands Department Location Search API (CSDI Portal apidoc LocationSearchAPI). No API key or individual approval required; free commercial and non-commercial use under CSDI Terms. Attribution: GeoInfo Map / CSDI Portal, Lands Department, HKSARG. Rate guidance: do not invoke with large amount of requests within a short period (debounced >=350ms, bounded cache). Returns JSON array with HK1980 Grid (x=Easting, y=Northing) converted client-side to WGS84. Live quirk: zero-match queries return HTTP 500 JSON error object (treated cleanly as empty). Legacy host geodata.gov.hk no longer resolves."
+
+- source_id: td_special_traffic_news_v2_en
+  operator: TD
+  data_type: disruption
+  url: https://www.td.gov.hk/en/special_news/trafficnews.xml
+  method: GET
+  licence_tier: A
+  licence_url: https://data.gov.hk/en/terms-and-conditions
+  checked_at: "2026-12-26T15:08:00Z"
+  http_status: 200
+  notes: "Transport Department Special Traffic News (2nd Generation, dataset hk-td-tis_19-special-traffic-news-v2). Bilingual EN/CN XML fields (INCIDENT_NUMBER, ID, INCIDENT_HEADING_EN/CN, LOCATION_EN/CN, DIRECTION_EN/CN, ANNOUNCEMENT_DATE, INCIDENT_STATUS_EN/CN, CONTENT_EN/CN). Attribution: Transport Department (DATA.GOV.HK). Rate guidance: client fetch on planner open/plan only, 2-min min-refresh cache, no background polling. Legacy host resource.data.gov.hk does not resolve (v1 is resource.data.one.gov.hk). Verified via DATA.GOV.HK CKAN package_search?q=MTR that no separate official Tier-A MTR service status feed exists; rail notices derive strictly from TD STN + existing mtr_next_train isdelay/status."
+
+- source_id: td_special_traffic_news_v2_tc
+  operator: TD
+  data_type: disruption
+  url: https://www.td.gov.hk/tc/special_news/trafficnews.xml
+  method: GET
+  licence_tier: A
+  licence_url: https://data.gov.hk/en/terms-and-conditions
+  checked_at: "2026-12-26T15:08:00Z"
+  http_status: 200
+  notes: "Traditional Chinese counterpart URL of TD Special Traffic News (2nd Generation, hk-td-tis_19-special-traffic-news-v2). Contains same bilingual EN/CN XML fields. Attribution: Transport Department (DATA.GOV.HK)."
+

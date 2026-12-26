@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../data/database_manager.dart';
 import '../data/models.dart';
 import '../data/transit_repository.dart';
+import '../disruptions/disruption_coordinator.dart';
+import '../disruptions/disruption_models.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
 import '../places/place_models.dart';
@@ -51,6 +53,7 @@ class JourneyPlannerScreen extends StatefulWidget {
     this.disruptionOverlay = const DisruptionOverlay.empty(),
     this.enableEtaEnrichment = true,
     this.placeSearchService,
+    this.disruptionCoordinator,
     this.externalOrigin,
     this.externalDestination,
     this.externalOriginPlace,
@@ -73,6 +76,9 @@ class JourneyPlannerScreen extends StatefulWidget {
 
   /// Optional shared Tier-A HK gov place search service (defaults to an owned instance).
   final PlaceSearchService? placeSearchService;
+
+  /// Optional shared live Tier-A disruption coordinator (injected from HopHkApp or tests).
+  final DisruptionCoordinator? disruptionCoordinator;
 
   /// Optional external stop/place override from the Nearby/Map tab.
   /// Increment [externalEndpointSeq] whenever a new endpoint is pushed.
@@ -103,6 +109,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
   bool _planning = false;
   String? _error;
   RoutingResult? _result;
+  DisruptionSnapshot? _disruptionSnapshot;
 
   final Map<String, EtaResult> _legEtas = {};
   bool _enrichingEta = false;
@@ -120,6 +127,12 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
     _departureTime = widget.initialDepartureTime ?? DateTime.now();
     _cachedGraph = widget.initialGraph;
     _result = widget.initialResult;
+    if (widget.disruptionCoordinator != null) {
+      _disruptionSnapshot = widget.disruptionCoordinator!.currentSnapshot;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _refreshDisruptions();
+      });
+    }
     if (_result != null && widget.enableEtaEnrichment) {
       final gen = _planGen;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -128,6 +141,24 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
         }
       });
     }
+  }
+
+  Future<DisruptionSnapshot?> _refreshDisruptions() async {
+    final coord = widget.disruptionCoordinator;
+    if (coord == null) return null;
+    final snap = await coord.refresh();
+    if (mounted) {
+      setState(() => _disruptionSnapshot = snap);
+    }
+    return snap;
+  }
+
+  DisruptionOverlay _effectiveOverlay(DisruptionSnapshot? snap) {
+    final liveNotices = snap?.overlay.notices ?? const <DisruptionNotice>[];
+    final extraNotices = widget.disruptionOverlay.notices;
+    if (liveNotices.isEmpty) return widget.disruptionOverlay;
+    if (extraNotices.isEmpty) return snap!.overlay;
+    return DisruptionOverlay(notices: [...liveNotices, ...extraNotices]);
   }
 
   @override
@@ -275,14 +306,19 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
     });
 
     try {
-      final graph = await _getGraph();
+      final results = await Future.wait([
+        _getGraph(),
+        _refreshDisruptions(),
+      ]);
       if (!mounted || gen != _planGen) return;
+      final graph = results[0] as RoutingGraph;
+      final snap = results[1] as DisruptionSnapshot?;
       final query = RoutingQuery(
         origin: origAnchor,
         destination: destAnchor,
         departureTime: _departureTime,
         isPublicHoliday: _isPublicHoliday,
-        disruptionOverlay: widget.disruptionOverlay,
+        disruptionOverlay: _effectiveOverlay(snap),
         config: RoutingConfig(
           walkSpeedMps: _walkSpeedMps,
           badWeather: _badWeather,
@@ -357,9 +393,31 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
     try {
       final results = await widget.etaCoordinator.fetchBatch(queries);
       if (!mounted || gen != _planGen) return;
+      final coord = widget.disruptionCoordinator;
+      if (coord != null) {
+        for (var i = 0; i < queries.length; i++) {
+          final q = queries[i];
+          final r = results[i];
+          final op = q.operatorCode.toUpperCase();
+          if (op == 'MTR' || op == 'AEL') {
+            final delayed = r.entries.any((e) => e.isDelayed) ||
+                (r.message?.toLowerCase().contains('service delayed') ?? false);
+            if (delayed) {
+              coord.recordMtrDelaySignal(
+                lineCode: q.routeCode,
+                operatorCode: op,
+                isDelay: true,
+              );
+            }
+          }
+        }
+      }
       setState(() {
         for (var i = 0; i < keys.length; i++) {
           _legEtas[keys[i]] = results[i];
+        }
+        if (coord != null) {
+          _disruptionSnapshot = coord.currentSnapshot;
         }
         _enrichingEta = false;
       });
@@ -386,6 +444,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
   @override
   Widget build(BuildContext context) {
     final result = _result;
+    final evalNow = widget.disruptionCoordinator?.currentNow ?? DateTime.now().toUtc();
+    final activeIncidents = _disruptionSnapshot?.activeAt(evalNow) ??
+        const <TrafficIncident>[];
     return Scaffold(
       appBar: AppBar(
         title: const Text('Journey Planner'),
@@ -408,7 +469,16 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
         padding: const EdgeInsets.all(14),
         children: [
           _buildInputCard(),
-          const SizedBox(height: 12),
+          if (activeIncidents.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _DisruptionSummaryBanner(
+              incidents: activeIncidents,
+              attributionText: _disruptionSnapshot?.attributionText ??
+                  DisruptionSnapshot.defaultAttributionText,
+            ),
+            const SizedBox(height: 10),
+          ] else
+            const SizedBox(height: 12),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
@@ -912,6 +982,131 @@ class _MiniTag extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: fg),
+      ),
+    );
+  }
+}
+
+class _DisruptionSummaryBanner extends StatelessWidget {
+  const _DisruptionSummaryBanner({
+    required this.incidents,
+    required this.attributionText,
+  });
+
+  final List<TrafficIncident> incidents;
+  final String attributionText;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasSuspended = incidents.any(
+      (i) => i.isMapped && i.severity == DisruptionSeverity.suspended,
+    );
+    final mappedCount = incidents.where((i) => i.isMapped).length;
+    final infoCount = incidents.length - mappedCount;
+    final bg = hasSuspended ? const Color(0xFFFEF2F2) : const Color(0xFFFFF7ED);
+    final border = hasSuspended ? const Color(0xFFFCA5A5) : const Color(0xFFFDBA74);
+    final fg = hasSuspended ? const Color(0xFF991B1B) : const Color(0xFF9A3412);
+
+    return Card(
+      key: const Key('planner_disruption_banner'),
+      color: bg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: border),
+      ),
+      child: ExpansionTile(
+        tilePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+        leading: Icon(
+          hasSuspended ? Icons.report_outlined : Icons.warning_amber_rounded,
+          color: fg,
+          size: 20,
+        ),
+        title: Text(
+          'Active Traffic / Rail Notices (${incidents.length})',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: fg,
+          ),
+        ),
+        subtitle: Text(
+          '$mappedCount affecting routing · $infoCount info only',
+          style: TextStyle(fontSize: 11, color: fg.withValues(alpha: 0.9)),
+        ),
+        children: [
+          for (final inc in incidents) ...[
+            const Divider(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          _MiniTag(
+                            label: inc.mappingLabel,
+                            bg: inc.isMapped
+                                ? (inc.severity == DisruptionSeverity.suspended
+                                    ? const Color(0xFFFEE2E2)
+                                    : const Color(0xFFFFEDD5))
+                                : const Color(0xFFE2E8F0),
+                            fg: inc.isMapped ? fg : const Color(0xFF334155),
+                          ),
+                          if (inc.isMapped)
+                            _MiniTag(
+                              label: inc.severity == DisruptionSeverity.suspended
+                                  ? 'Suspended'
+                                  : 'Delayed',
+                              bg: inc.severity == DisruptionSeverity.suspended
+                                  ? const Color(0xFFFEE2E2)
+                                  : const Color(0xFFFFEDD5),
+                              fg: fg,
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        inc.displayTitle,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: HopHkTheme.primaryInk,
+                        ),
+                      ),
+                      if (inc.displaySummary.isNotEmpty &&
+                          inc.displaySummary != inc.displayTitle)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            inc.displaySummary,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFF475569),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              attributionText,
+              key: const Key('planner_disruption_attribution'),
+              style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+            ),
+          ),
+        ],
       ),
     );
   }

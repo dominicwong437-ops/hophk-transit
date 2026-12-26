@@ -4,6 +4,7 @@ import 'data/database_manager.dart';
 import 'data/models.dart';
 import 'data/transit_repository.dart';
 import 'data/update_manager.dart';
+import 'disruptions/disruption_coordinator.dart';
 import 'eta/eta_coordinator.dart';
 import 'places/place_models.dart';
 import 'places/place_search_service.dart';
@@ -24,12 +25,14 @@ class HopHkApp extends StatefulWidget {
     this.updateManager,
     this.etaCoordinator,
     this.placeSearchService,
+    this.disruptionCoordinator,
   });
 
   final DatabaseManager? databaseManager;
   final UpdateManager? updateManager;
   final EtaCoordinator? etaCoordinator;
   final PlaceSearchService? placeSearchService;
+  final DisruptionCoordinator? disruptionCoordinator;
 
   @override
   State<HopHkApp> createState() => _HopHkAppState();
@@ -40,6 +43,7 @@ class _HopHkAppState extends State<HopHkApp> {
   late final UpdateManager _updateManager;
   late final EtaCoordinator _etaCoordinator;
   late final PlaceSearchService _placeSearchService;
+  late final DisruptionCoordinator _disruptionCoordinator;
   late final TransitRepository _repository;
 
   bool _ready = false;
@@ -59,6 +63,8 @@ class _HopHkAppState extends State<HopHkApp> {
         widget.updateManager ?? UpdateManager(databaseManager: _dbManager);
     _etaCoordinator = widget.etaCoordinator ?? EtaCoordinator();
     _placeSearchService = widget.placeSearchService ?? PlaceSearchService();
+    _disruptionCoordinator =
+        widget.disruptionCoordinator ?? DisruptionCoordinator();
     _repository = TransitRepository(_dbManager);
     _bootstrap();
   }
@@ -122,6 +128,7 @@ class _HopHkAppState extends State<HopHkApp> {
 
   @override
   void dispose() {
+    if (widget.disruptionCoordinator == null) _disruptionCoordinator.dispose();
     if (widget.placeSearchService == null) _placeSearchService.dispose();
     if (widget.updateManager == null) _updateManager.dispose();
     if (widget.etaCoordinator == null) _etaCoordinator.dispose();
@@ -172,6 +179,7 @@ class _HopHkAppState extends State<HopHkApp> {
                     repository: _repository,
                     etaCoordinator: _etaCoordinator,
                     placeSearchService: _placeSearchService,
+                    disruptionCoordinator: _disruptionCoordinator,
                     externalOrigin: _plannerExternalOrigin,
                     externalDestination: _plannerExternalDestination,
                     externalOriginPlace: _plannerExternalOriginPlace,

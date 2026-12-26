@@ -323,6 +323,9 @@ def load_ctb_to_sqlite(
                     "reason": f"unknown_bound:{bound}",
                 }
             )
+            for (r_code, _r_bound), r_uid in route_uid_by_key.items():
+                if r_code == code:
+                    tainted_routes.add(r_uid)
             continue
 
         route_uid = route_uid_by_key.get((code, bound))

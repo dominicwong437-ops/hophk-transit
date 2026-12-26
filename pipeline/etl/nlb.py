@@ -80,11 +80,15 @@ def _parse_strict_seq(raw_seq: Any) -> int | None:
     return None
 
 
+MAX_FARE_CENTS = 100_000
+
+
 def _parse_cents(raw_fare: Any) -> tuple[int | None, bool]:
     """Return (cents, ok).
 
     Missing/blank fares return (None, True).
-    Invalid fares (bool, NaN, Infinity, negative, sub-cent) return (None, False).
+    Invalid fares (bool, NaN, Infinity, negative, sub-cent, > MAX_FARE_CENTS)
+    return (None, False).
     """
     if raw_fare is None or raw_fare == "":
         return None, True
@@ -97,7 +101,7 @@ def _parse_cents(raw_fare: Any) -> tuple[int | None, bool]:
     if not val.is_finite() or val < 0:
         return None, False
     scaled = val * 100
-    if scaled != scaled.to_integral_value():
+    if scaled != scaled.to_integral_value() or scaled > MAX_FARE_CENTS:
         return None, False
     return int(scaled), True
 

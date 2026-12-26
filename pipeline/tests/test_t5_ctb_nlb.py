@@ -114,7 +114,8 @@ def test_ctb_quarantine_invalid_seq_coords_orphan_lookup_miss_bound_and_tail_sto
         "3,CTB,R_SUP,Sup,3\n"
         "4,CTB,R_GAP,Gap,3\n"
         "5,CTB,R_DUP,Dup,3\n"
-        "6,CTB,R_TAIL,Tail,3\n",
+        "6,CTB,R_TAIL,Tail,3\n"
+        "7,CTB,R_BOUND_TAIL,BoundTail,3\n",
         encoding="utf-8",
     )
 
@@ -130,6 +131,7 @@ def test_ctb_quarantine_invalid_seq_coords_orphan_lookup_miss_bound_and_tail_sto
                 {"route": "R_GAP", "bound": "O"},
                 {"route": "R_DUP", "bound": "O"},
                 {"route": "R_TAIL", "bound": "O"},
+                {"route": "R_BOUND_TAIL", "bound": "O"},
                 {"route": "R_MISS", "bound": "O"},
                 {"route": "R_NOBOUND"},
                 {"route": "R_BADBOUND", "bound": "X"},
@@ -159,6 +161,8 @@ def test_ctb_quarantine_invalid_seq_coords_orphan_lookup_miss_bound_and_tail_sto
                 {"route": "R_DUP", "dir": "O", "seq": 1, "stop": "S2"},
                 {"route": "R_TAIL", "dir": "O", "seq": 1, "stop": "S1"},
                 {"route": "R_TAIL", "dir": "O", "seq": 2, "stop": "S_MISSING"},
+                {"route": "R_BOUND_TAIL", "dir": "O", "seq": 1, "stop": "S1"},
+                {"route": "R_BOUND_TAIL", "seq": 2, "stop": "S2"},
             ]
         },
     )
@@ -178,9 +182,12 @@ def test_ctb_quarantine_invalid_seq_coords_orphan_lookup_miss_bound_and_tail_sto
     assert "gap_seq" in reasons
     assert "dup_seq" in reasons
 
-    # Tail-stop quarantined route must write 0 route_stop rows (no silent truncation)
+    # Tail-stop quarantined routes must write 0 route_stop rows (no silent truncation)
     assert conn.execute(
         "SELECT COUNT(*) FROM route_stop WHERE route_uid = 'CTB:R_TAIL:O:1'"
+    ).fetchone()[0] == 0
+    assert conn.execute(
+        "SELECT COUNT(*) FROM route_stop WHERE route_uid = 'CTB:R_BOUND_TAIL:O:1'"
     ).fetchone()[0] == 0
     conn.close()
 
@@ -226,6 +233,7 @@ def test_nlb_quarantine_invalid_seq_coords_bound_fare_and_tail_stop(tmp_path: Pa
                 "8": [
                     {"stopId": "18", "latitude": "22.25", "longitude": "113.95", "seq": 1, "fare": "NaN", "fareHoliday": "-5.0"},
                     {"stopId": "19", "latitude": "22.26", "longitude": "113.96", "seq": 2, "fare": "12.345", "fareHoliday": True},
+                    {"stopId": "22", "latitude": "22.27", "longitude": "113.97", "seq": 3, "fare": "1e30", "fareHoliday": "999999999999999999999"},
                 ],
                 "999": [{"stopId": "20", "latitude": "22.25", "longitude": "113.95", "seq": 1, "fare": "5.0"}],
             }
@@ -249,6 +257,8 @@ def test_nlb_quarantine_invalid_seq_coords_bound_fare_and_tail_stop(tmp_path: Pa
     assert "invalid_fare:-5.0" in reasons
     assert "invalid_fare:12.345" in reasons
     assert "invalid_fare:True" in reasons
+    assert "invalid_fare:1e30" in reasons
+    assert "invalid_fare:999999999999999999999" in reasons
 
     # Tail-stop quarantined route N3 must write 0 route_stop and 0 fare_stage rows
     assert conn.execute(

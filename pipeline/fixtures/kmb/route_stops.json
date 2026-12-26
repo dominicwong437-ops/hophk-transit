@@ -1,0 +1,16 @@
+{
+  "type": "RouteStopList",
+  "version": "1.0",
+  "generated_timestamp": "2026-12-26T00:00:00+08:00",
+  "data": [
+    {"route": "1A", "bound": "O", "service_type": "1", "seq": "1", "stop": "KMB_S1"},
+    {"route": "1A", "bound": "O", "service_type": "1", "seq": "2", "stop": "KMB_S2"},
+    {"route": "1A", "bound": "O", "service_type": "1", "seq": "3", "stop": "ORPHAN999"},
+    {"route": "A31", "bound": "O", "service_type": "1", "seq": "1", "stop": "LWB_S3"},
+    {"route": "A31", "bound": "O", "service_type": "1", "seq": "2", "stop": "LWB_S4"},
+    {"route": "101", "bound": "O", "service_type": "1", "seq": "1", "stop": "KMB_S6"},
+    {"route": "101", "bound": "O", "service_type": "1", "seq": "2", "stop": "KMB_S14"},
+    {"route": "A11", "bound": "O", "service_type": "1", "seq": "1", "stop": "LWB_S5"},
+    {"route": "A11", "bound": "O", "service_type": "1", "seq": "2", "stop": "LWB_S4"}
+  ]
+}

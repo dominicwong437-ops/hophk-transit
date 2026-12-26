@@ -1,0 +1,14 @@
+{
+  "type": "StopList",
+  "version": "1.0",
+  "generated_timestamp": "2026-12-26T00:00:00+08:00",
+  "data": [
+    {"stop": "KMB_S1", "name_en": "STAR FERRY", "name_tc": "尖沙咀碼頭", "lat": "22.2938", "long": "114.1687"},
+    {"stop": "KMB_S2", "name_en": "TSIM SHA TSUI", "name_tc": "尖沙咀", "lat": "22.2974", "long": "114.1722"},
+    {"stop": "LWB_S3", "name_en": "TSUEN WAN WEST", "name_tc": "荃灣西", "lat": "22.3688", "long": "114.1100"},
+    {"stop": "LWB_S4", "name_en": "AIRPORT", "name_tc": "機場", "lat": "22.3159", "long": "113.9367"},
+    {"stop": "KMB_S6", "name_en": "KENNEDY TOWN", "name_tc": "堅尼地城", "lat": "22.2816", "long": "114.1282"},
+    {"stop": "KMB_S14", "name_en": "KWUN TONG", "name_tc": "觀塘", "lat": "22.3122", "long": "114.2266"},
+    {"stop": "LWB_S5", "name_en": "NORTH POINT FERRY", "name_tc": "北角碼頭", "lat": "22.2933", "long": "114.2004"}
+  ]
+}

@@ -702,7 +702,7 @@ void main() {
         ),
         RoutingFirstLast(
           routeUid: 'CTB:N99:O:1',
-          dayType: 'sun',
+          dayType: 'SUNDAY',
           firstTime: '06:00:00',
           lastTime: '23:30:00',
         ),

@@ -21,10 +21,22 @@ class AppPreferencesController extends ChangeNotifier {
 
   final Future<Directory> Function() _supportDirProvider;
   bool _largeTextMode;
+  FavouriteStop? _homeStop;
+  final List<FavouriteStop> _favouriteStops = [];
+  final List<FavouriteRoute> _favouriteRoutes = [];
   bool _loaded = false;
 
   bool get largeTextMode => _largeTextMode;
   bool get isLoaded => _loaded;
+  FavouriteStop? get homeStop => _homeStop;
+  List<FavouriteStop> get favouriteStops => List.unmodifiable(_favouriteStops);
+  List<FavouriteRoute> get favouriteRoutes => List.unmodifiable(_favouriteRoutes);
+
+  bool isFavouriteStop(String stopUid) =>
+      _favouriteStops.any((s) => s.stopUid == stopUid);
+
+  bool isFavouriteRoute(String routeUid) =>
+      _favouriteRoutes.any((r) => r.routeUid == routeUid);
 
   Future<File?> _resolveFile() async {
     try {
@@ -32,6 +44,27 @@ class AppPreferencesController extends ChangeNotifier {
       return File(p.join(dir.path, _fileName));
     } catch (_) {
       return null;
+    }
+  }
+
+  Future<void> _persist() async {
+    final file = await _resolveFile();
+    if (file == null) return;
+    try {
+      if (!file.parent.existsSync()) {
+        file.parent.createSync(recursive: true);
+      }
+      await file.writeAsString(
+        jsonEncode({
+          'largeTextMode': _largeTextMode,
+          'homeStop': _homeStop?.toJson(),
+          'favouriteStops': _favouriteStops.map((s) => s.toJson()).toList(),
+          'favouriteRoutes': _favouriteRoutes.map((r) => r.toJson()).toList(),
+        }),
+        flush: true,
+      );
+    } catch (_) {
+      // Keep in-memory state even if persistence fails.
     }
   }
 
@@ -44,6 +77,32 @@ class AppPreferencesController extends ChangeNotifier {
           final v = decoded['largeTextMode'];
           if (v is bool) {
             _largeTextMode = v;
+          }
+          final home = decoded['homeStop'];
+          if (home is Map<String, dynamic>) {
+            _homeStop = FavouriteStop.fromJson(home);
+          }
+          final stops = decoded['favouriteStops'];
+          if (stops is List) {
+            _favouriteStops
+              ..clear()
+              ..addAll(
+                stops
+                    .whereType<Map<String, dynamic>>()
+                    .map(FavouriteStop.fromJson)
+                    .where((s) => s.stopUid.isNotEmpty),
+              );
+          }
+          final routes = decoded['favouriteRoutes'];
+          if (routes is List) {
+            _favouriteRoutes
+              ..clear()
+              ..addAll(
+                routes
+                    .whereType<Map<String, dynamic>>()
+                    .map(FavouriteRoute.fromJson)
+                    .where((r) => r.routeUid.isNotEmpty),
+              );
           }
         }
       } catch (_) {
@@ -58,23 +117,112 @@ class AppPreferencesController extends ChangeNotifier {
     if (_largeTextMode == enabled) return;
     _largeTextMode = enabled;
     notifyListeners();
-    final file = await _resolveFile();
-    if (file != null) {
-      try {
-        if (!file.parent.existsSync()) {
-          file.parent.createSync(recursive: true);
-        }
-        await file.writeAsString(
-          jsonEncode({'largeTextMode': _largeTextMode}),
-          flush: true,
-        );
-      } catch (_) {
-        // Keep in-memory state even if persistence fails.
-      }
-    }
+    await _persist();
   }
 
   Future<void> toggleLargeTextMode() => setLargeTextMode(!_largeTextMode);
+
+  Future<void> setHomeStop(FavouriteStop? stop) async {
+    _homeStop = stop;
+    notifyListeners();
+    await _persist();
+  }
+
+  /// Toggles a favourite stop bound to its exact physical pole (`stopUid`).
+  /// Never merges distinct poles that share the same name.
+  Future<void> toggleFavouriteStop(FavouriteStop stop) async {
+    final idx = _favouriteStops.indexWhere((s) => s.stopUid == stop.stopUid);
+    if (idx >= 0) {
+      _favouriteStops.removeAt(idx);
+    } else {
+      _favouriteStops.add(stop);
+    }
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> toggleFavouriteRoute(FavouriteRoute route) async {
+    final idx = _favouriteRoutes.indexWhere((r) => r.routeUid == route.routeUid);
+    if (idx >= 0) {
+      _favouriteRoutes.removeAt(idx);
+    } else {
+      _favouriteRoutes.add(route);
+    }
+    notifyListeners();
+    await _persist();
+  }
+}
+
+/// Exact physical pole favourite (keyed strictly by `stopUid`).
+class FavouriteStop {
+  const FavouriteStop({
+    required this.stopUid,
+    required this.nameEn,
+    required this.nameZh,
+    required this.operatorCode,
+    required this.mode,
+    this.stopCode,
+  });
+
+  final String stopUid;
+  final String nameEn;
+  final String nameZh;
+  final String operatorCode;
+  final String mode;
+  final String? stopCode;
+
+  String get displayName => nameEn.isNotEmpty ? nameEn : nameZh;
+
+  Map<String, dynamic> toJson() => {
+        'stopUid': stopUid,
+        'nameEn': nameEn,
+        'nameZh': nameZh,
+        'operatorCode': operatorCode,
+        'mode': mode,
+        'stopCode': stopCode,
+      };
+
+  static FavouriteStop fromJson(Map<String, dynamic> json) => FavouriteStop(
+        stopUid: (json['stopUid'] as String?) ?? '',
+        nameEn: (json['nameEn'] as String?) ?? '',
+        nameZh: (json['nameZh'] as String?) ?? '',
+        operatorCode: (json['operatorCode'] as String?) ?? '',
+        mode: (json['mode'] as String?) ?? '',
+        stopCode: json['stopCode'] as String?,
+      );
+}
+
+/// Favourite route (keyed strictly by `routeUid`).
+class FavouriteRoute {
+  const FavouriteRoute({
+    required this.routeUid,
+    required this.operatorCode,
+    required this.routeCode,
+    required this.destEn,
+    required this.destZh,
+  });
+
+  final String routeUid;
+  final String operatorCode;
+  final String routeCode;
+  final String destEn;
+  final String destZh;
+
+  Map<String, dynamic> toJson() => {
+        'routeUid': routeUid,
+        'operatorCode': operatorCode,
+        'routeCode': routeCode,
+        'destEn': destEn,
+        'destZh': destZh,
+      };
+
+  static FavouriteRoute fromJson(Map<String, dynamic> json) => FavouriteRoute(
+        routeUid: (json['routeUid'] as String?) ?? '',
+        operatorCode: (json['operatorCode'] as String?) ?? '',
+        routeCode: (json['routeCode'] as String?) ?? '',
+        destEn: (json['destEn'] as String?) ?? '',
+        destZh: (json['destZh'] as String?) ?? '',
+      );
 }
 
 /// Inherited notifier exposing [AppPreferencesController] across screens.

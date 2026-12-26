@@ -23,9 +23,12 @@ import '../data/transit_repository.dart';
 import '../eta/eta_coordinator.dart';
 import '../map/location_provider.dart';
 import '../map/stop_clusterer.dart';
+import '../places/place_models.dart';
+import '../places/place_search_service.dart';
 import 'stop_eta_screen.dart';
 import 'theme.dart';
 import 'widgets/operator_badge.dart';
+import 'widgets/unified_place_stop_picker.dart';
 
 const int _kIsolateClusterThreshold = 2000;
 
@@ -131,6 +134,9 @@ class NearbyMapScreen extends StatefulWidget {
     required this.etaCoordinator,
     required this.onSetPlannerOrigin,
     required this.onSetPlannerDestination,
+    this.onSetPlannerOriginPlace,
+    this.onSetPlannerDestinationPlace,
+    this.placeSearchService,
     this.locationProvider,
     this.tileProvider,
     this.tileUrlTemplate = AppConfig.mapTileUrlTemplate,
@@ -147,6 +153,11 @@ class NearbyMapScreen extends StatefulWidget {
   final EtaCoordinator etaCoordinator;
   final ValueChanged<TransitStop> onSetPlannerOrigin;
   final ValueChanged<TransitStop> onSetPlannerDestination;
+  final ValueChanged<PlaceResult>? onSetPlannerOriginPlace;
+  final ValueChanged<PlaceResult>? onSetPlannerDestinationPlace;
+
+  /// Optional shared Tier-A HK gov place search service (defaults to owned instance).
+  final PlaceSearchService? placeSearchService;
 
   /// Injectable foreground-only location provider (defaults to [GeolocatorLocationProvider]).
   final LocationProvider? locationProvider;
@@ -166,6 +177,7 @@ class NearbyMapScreen extends StatefulWidget {
 class _NearbyMapScreenState extends State<NearbyMapScreen> {
   final MapController _mapController = MapController();
   late final LocationProvider _locationProvider;
+  late final PlaceSearchService _placeSearchService;
   TileProvider? _ownedTileProvider;
 
   late LatLng _center;
@@ -180,6 +192,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
   bool _tileErrorSeen = false;
   bool _sheetExpanded = false;
   LatLng? _userLocation;
+  PlaceResult? _selectedPlace;
   String? _statusNotice;
 
   Timer? _moveDebounce;
@@ -190,6 +203,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
     super.initState();
     _locationProvider =
         widget.locationProvider ?? const GeolocatorLocationProvider();
+    _placeSearchService = widget.placeSearchService ?? PlaceSearchService();
     _center = widget.initialCenter;
     _zoom = widget.initialZoom;
     if (widget.enableTiles && widget.tileProvider == null) {
@@ -207,6 +221,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
   @override
   void dispose() {
     _moveDebounce?.cancel();
+    if (widget.placeSearchService == null) _placeSearchService.dispose();
     _ownedTileProvider?.dispose();
     _mapController.dispose();
     super.dispose();
@@ -434,6 +449,120 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
     );
   }
 
+  Future<void> _openPlaceOrStopSearch() async {
+    final picked = await showUnifiedPlaceStopPicker(
+      context,
+      repository: widget.repository,
+      placeSearchService: _placeSearchService,
+      title: 'Search Stop or HK Place',
+    );
+    if (picked == null || !mounted) return;
+    switch (picked) {
+      case StopSelection(:final stop):
+        final target = LatLng(stop.lat, stop.lon);
+        setState(() {
+          _selectedPlace = null;
+          _center = target;
+          _zoom = math.max(_zoom, kExactPoleZoomThreshold);
+        });
+        _moveMapSafely(target, _zoom);
+        await _refreshStops();
+        if (mounted) await _showPolesSheet([stop]);
+      case PlaceSelection(:final place):
+        final target = LatLng(place.lat, place.lon);
+        setState(() {
+          _selectedPlace = place;
+          _center = target;
+          _zoom = 16.0;
+          _statusNotice = null;
+        });
+        _moveMapSafely(target, 16.0);
+        await _refreshStops();
+        if (mounted) await _showPlaceSheet(place);
+    }
+  }
+
+  Future<void> _showPlaceSheet(PlaceResult place) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.place, color: HopHkTheme.accentTeal),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    place.displayName,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: HopHkTheme.primaryInk,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.of(ctx).pop(),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              place.displaySubtitle,
+              style: const TextStyle(fontSize: 13, color: Color(0xFF475569)),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'WGS84: ${place.lat.toStringAsFixed(5)}, ${place.lon.toStringAsFixed(5)}',
+              style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                FilledButton.icon(
+                  key: const Key('nearby_place_set_origin'),
+                  icon: const Icon(Icons.trip_origin, size: 16),
+                  label: const Text('Set Origin'),
+                  onPressed: widget.onSetPlannerOriginPlace == null
+                      ? null
+                      : () {
+                          Navigator.of(ctx).pop();
+                          widget.onSetPlannerOriginPlace!(place);
+                        },
+                ),
+                OutlinedButton.icon(
+                  key: const Key('nearby_place_set_dest'),
+                  icon: const Icon(Icons.place, size: 16),
+                  label: const Text('Set Dest'),
+                  onPressed: widget.onSetPlannerDestinationPlace == null
+                      ? null
+                      : () {
+                          Navigator.of(ctx).pop();
+                          widget.onSetPlannerDestinationPlace!(place);
+                        },
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              PlaceSearchResponse.defaultAttributionText,
+              style: TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final activeTileProvider = widget.tileProvider ?? _ownedTileProvider;
@@ -442,6 +571,12 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
       appBar: AppBar(
         title: const Text('Nearby Stops & Map'),
         actions: [
+          IconButton(
+            key: const Key('nearby_search_button'),
+            tooltip: 'Search stop or place',
+            icon: const Icon(Icons.search),
+            onPressed: _openPlaceOrStopSearch,
+          ),
           IconButton(
             key: const Key('nearby_recenter_button'),
             tooltip: 'Center on Hong Kong',
@@ -552,6 +687,51 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                                   color: Colors.white,
                                   width: 3,
                                 ),
+                              ),
+                            ),
+                          ),
+                        if (_selectedPlace != null)
+                          Marker(
+                            key: const Key('nearby_selected_place_marker'),
+                            point: LatLng(
+                              _selectedPlace!.lat,
+                              _selectedPlace!.lon,
+                            ),
+                            width: 56,
+                            height: 46,
+                            child: GestureDetector(
+                              onTap: () => _showPlaceSheet(_selectedPlace!),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: HopHkTheme.accentTeal,
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: Colors.white,
+                                        width: 1.5,
+                                      ),
+                                    ),
+                                    child: const Text(
+                                      'PLACE',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 8,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                  const Icon(
+                                    Icons.location_pin,
+                                    color: HopHkTheme.accentTeal,
+                                    size: 24,
+                                  ),
+                                ],
                               ),
                             ),
                           ),

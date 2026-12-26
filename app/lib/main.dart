@@ -5,6 +5,8 @@ import 'data/models.dart';
 import 'data/transit_repository.dart';
 import 'data/update_manager.dart';
 import 'eta/eta_coordinator.dart';
+import 'places/place_models.dart';
+import 'places/place_search_service.dart';
 import 'ui/journey_planner_screen.dart';
 import 'ui/nearby_map_screen.dart';
 import 'ui/route_search_screen.dart';
@@ -21,11 +23,13 @@ class HopHkApp extends StatefulWidget {
     this.databaseManager,
     this.updateManager,
     this.etaCoordinator,
+    this.placeSearchService,
   });
 
   final DatabaseManager? databaseManager;
   final UpdateManager? updateManager;
   final EtaCoordinator? etaCoordinator;
+  final PlaceSearchService? placeSearchService;
 
   @override
   State<HopHkApp> createState() => _HopHkAppState();
@@ -35,6 +39,7 @@ class _HopHkAppState extends State<HopHkApp> {
   late final DatabaseManager _dbManager;
   late final UpdateManager _updateManager;
   late final EtaCoordinator _etaCoordinator;
+  late final PlaceSearchService _placeSearchService;
   late final TransitRepository _repository;
 
   bool _ready = false;
@@ -42,6 +47,8 @@ class _HopHkAppState extends State<HopHkApp> {
   int _selectedTab = 0;
   TransitStop? _plannerExternalOrigin;
   TransitStop? _plannerExternalDestination;
+  PlaceResult? _plannerExternalOriginPlace;
+  PlaceResult? _plannerExternalDestinationPlace;
   int _plannerExternalSeq = 0;
 
   @override
@@ -51,6 +58,7 @@ class _HopHkAppState extends State<HopHkApp> {
     _updateManager =
         widget.updateManager ?? UpdateManager(databaseManager: _dbManager);
     _etaCoordinator = widget.etaCoordinator ?? EtaCoordinator();
+    _placeSearchService = widget.placeSearchService ?? PlaceSearchService();
     _repository = TransitRepository(_dbManager);
     _bootstrap();
   }
@@ -71,7 +79,9 @@ class _HopHkAppState extends State<HopHkApp> {
   void _setPlannerOrigin(TransitStop stop) {
     setState(() {
       _plannerExternalOrigin = stop;
+      _plannerExternalOriginPlace = null;
       _plannerExternalDestination = null;
+      _plannerExternalDestinationPlace = null;
       _plannerExternalSeq++;
       _selectedTab = 1;
     });
@@ -80,7 +90,31 @@ class _HopHkAppState extends State<HopHkApp> {
   void _setPlannerDestination(TransitStop stop) {
     setState(() {
       _plannerExternalOrigin = null;
+      _plannerExternalOriginPlace = null;
       _plannerExternalDestination = stop;
+      _plannerExternalDestinationPlace = null;
+      _plannerExternalSeq++;
+      _selectedTab = 1;
+    });
+  }
+
+  void _setPlannerOriginPlace(PlaceResult place) {
+    setState(() {
+      _plannerExternalOrigin = null;
+      _plannerExternalOriginPlace = place;
+      _plannerExternalDestination = null;
+      _plannerExternalDestinationPlace = null;
+      _plannerExternalSeq++;
+      _selectedTab = 1;
+    });
+  }
+
+  void _setPlannerDestinationPlace(PlaceResult place) {
+    setState(() {
+      _plannerExternalOrigin = null;
+      _plannerExternalOriginPlace = null;
+      _plannerExternalDestination = null;
+      _plannerExternalDestinationPlace = place;
       _plannerExternalSeq++;
       _selectedTab = 1;
     });
@@ -88,6 +122,7 @@ class _HopHkAppState extends State<HopHkApp> {
 
   @override
   void dispose() {
+    if (widget.placeSearchService == null) _placeSearchService.dispose();
     if (widget.updateManager == null) _updateManager.dispose();
     if (widget.etaCoordinator == null) _etaCoordinator.dispose();
     if (widget.databaseManager == null) _dbManager.close();
@@ -136,15 +171,21 @@ class _HopHkAppState extends State<HopHkApp> {
                     databaseManager: _dbManager,
                     repository: _repository,
                     etaCoordinator: _etaCoordinator,
+                    placeSearchService: _placeSearchService,
                     externalOrigin: _plannerExternalOrigin,
                     externalDestination: _plannerExternalDestination,
+                    externalOriginPlace: _plannerExternalOriginPlace,
+                    externalDestinationPlace: _plannerExternalDestinationPlace,
                     externalEndpointSeq: _plannerExternalSeq,
                   ),
                   NearbyMapScreen(
                     repository: _repository,
                     etaCoordinator: _etaCoordinator,
+                    placeSearchService: _placeSearchService,
                     onSetPlannerOrigin: _setPlannerOrigin,
                     onSetPlannerDestination: _setPlannerDestination,
+                    onSetPlannerOriginPlace: _setPlannerOriginPlace,
+                    onSetPlannerDestinationPlace: _setPlannerDestinationPlace,
                   ),
                 ],
               ),

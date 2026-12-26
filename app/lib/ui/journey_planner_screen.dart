@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:isolate';
 
 import 'package:material_ui/material_ui.dart';
@@ -8,11 +7,14 @@ import '../data/models.dart';
 import '../data/transit_repository.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
+import '../places/place_models.dart';
+import '../places/place_search_service.dart';
 import '../routing/routing.dart';
 import '../routing/sqlite_routing_loader.dart';
 import 'theme.dart';
 import 'widgets/eta_status_chip.dart';
 import 'widgets/operator_badge.dart';
+import 'widgets/unified_place_stop_picker.dart';
 
 /// Top-level isolate entry point so planning never blocks the UI thread on live DBs.
 RoutingResult _runPlanInIsolate(
@@ -48,8 +50,11 @@ class JourneyPlannerScreen extends StatefulWidget {
     this.initialResult,
     this.disruptionOverlay = const DisruptionOverlay.empty(),
     this.enableEtaEnrichment = true,
+    this.placeSearchService,
     this.externalOrigin,
     this.externalDestination,
+    this.externalOriginPlace,
+    this.externalDestinationPlace,
     this.externalEndpointSeq = 0,
   });
 
@@ -66,10 +71,15 @@ class JourneyPlannerScreen extends StatefulWidget {
   final DisruptionOverlay disruptionOverlay;
   final bool enableEtaEnrichment;
 
-  /// Optional external stop override from the Nearby/Map tab.
-  /// Increment [externalEndpointSeq] whenever a new stop is pushed.
+  /// Optional shared Tier-A HK gov place search service (defaults to an owned instance).
+  final PlaceSearchService? placeSearchService;
+
+  /// Optional external stop/place override from the Nearby/Map tab.
+  /// Increment [externalEndpointSeq] whenever a new endpoint is pushed.
   final TransitStop? externalOrigin;
   final TransitStop? externalDestination;
+  final PlaceResult? externalOriginPlace;
+  final PlaceResult? externalDestinationPlace;
   final int externalEndpointSeq;
 
   @override
@@ -77,8 +87,12 @@ class JourneyPlannerScreen extends StatefulWidget {
 }
 
 class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
+  late final PlaceSearchService _placeSearchService;
+
   TransitStop? _origin;
   TransitStop? _destination;
+  PlaceResult? _originPlace;
+  PlaceResult? _destinationPlace;
   late DateTime _departureTime;
   bool _isPublicHoliday = false;
   double _walkSpeedMps = 1.2;
@@ -97,8 +111,12 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
   @override
   void initState() {
     super.initState();
+    _placeSearchService = widget.placeSearchService ?? PlaceSearchService();
     _origin = widget.externalOrigin ?? widget.initialOrigin;
+    _originPlace = widget.externalOrigin == null ? widget.externalOriginPlace : null;
     _destination = widget.externalDestination ?? widget.initialDestination;
+    _destinationPlace =
+        widget.externalDestination == null ? widget.externalDestinationPlace : null;
     _departureTime = widget.initialDepartureTime ?? DateTime.now();
     _cachedGraph = widget.initialGraph;
     _result = widget.initialResult;
@@ -113,15 +131,31 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
   }
 
   @override
+  void dispose() {
+    if (widget.placeSearchService == null) {
+      _placeSearchService.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
   void didUpdateWidget(covariant JourneyPlannerScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.externalEndpointSeq != oldWidget.externalEndpointSeq) {
       setState(() {
         if (widget.externalOrigin != null) {
           _origin = widget.externalOrigin;
+          _originPlace = null;
+        } else if (widget.externalOriginPlace != null) {
+          _origin = null;
+          _originPlace = widget.externalOriginPlace;
         }
         if (widget.externalDestination != null) {
           _destination = widget.externalDestination;
+          _destinationPlace = null;
+        } else if (widget.externalDestinationPlace != null) {
+          _destination = null;
+          _destinationPlace = widget.externalDestinationPlace;
         }
         _error = null;
       });
@@ -139,7 +173,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
     return loaded;
   }
 
-  VenueAnchor _toAnchor(TransitStop stop, String role) {
+  VenueAnchor _stopToAnchor(TransitStop stop, String role) {
     return VenueAnchor.centroid(
       id: '$role:${stop.stopUid}',
       nameEn: stop.nameEn.isNotEmpty ? stop.nameEn : stop.stopUid,
@@ -149,31 +183,54 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
     );
   }
 
+  VenueAnchor? _resolveEndpointAnchor({required bool isOrigin}) {
+    final stop = isOrigin ? _origin : _destination;
+    final place = isOrigin ? _originPlace : _destinationPlace;
+    final role = isOrigin ? 'orig' : 'dest';
+    if (stop != null) return _stopToAnchor(stop, role);
+    if (place != null) return place.toVenueAnchor(role);
+    return null;
+  }
+
   void _swapEndpoints() {
     setState(() {
-      final tmp = _origin;
+      final tmpStop = _origin;
+      final tmpPlace = _originPlace;
       _origin = _destination;
-      _destination = tmp;
+      _originPlace = _destinationPlace;
+      _destination = tmpStop;
+      _destinationPlace = tmpPlace;
     });
   }
 
   Future<void> _pickStop({required bool isOrigin}) async {
-    final picked = await showModalBottomSheet<TransitStop>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => _StopPickerSheet(
-        repository: widget.repository,
-        title: isOrigin ? 'Select Origin Stop' : 'Select Destination Stop',
-      ),
+    final picked = await showUnifiedPlaceStopPicker(
+      context,
+      repository: widget.repository,
+      placeSearchService: _placeSearchService,
+      title: isOrigin ? 'Select Origin Stop or Place' : 'Select Destination Stop or Place',
     );
     if (picked == null || !mounted) return;
     setState(() {
-      if (isOrigin) {
-        _origin = picked;
-      } else {
-        _destination = picked;
+      switch (picked) {
+        case StopSelection(:final stop):
+          if (isOrigin) {
+            _origin = stop;
+            _originPlace = null;
+          } else {
+            _destination = stop;
+            _destinationPlace = null;
+          }
+        case PlaceSelection(:final place):
+          if (isOrigin) {
+            _origin = null;
+            _originPlace = place;
+          } else {
+            _destination = null;
+            _destinationPlace = place;
+          }
       }
+      _error = null;
     });
   }
 
@@ -202,10 +259,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
   }
 
   Future<void> _planJourney() async {
-    final orig = _origin;
-    final dest = _destination;
-    if (orig == null || dest == null) {
-      setState(() => _error = 'Please pick both an origin and destination stop.');
+    final origAnchor = _resolveEndpointAnchor(isOrigin: true);
+    final destAnchor = _resolveEndpointAnchor(isOrigin: false);
+    if (origAnchor == null || destAnchor == null) {
+      setState(() => _error = 'Please pick both an origin and destination stop or place.');
       return;
     }
 
@@ -221,8 +278,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
       final graph = await _getGraph();
       if (!mounted || gen != _planGen) return;
       final query = RoutingQuery(
-        origin: _toAnchor(orig, 'orig'),
-        destination: _toAnchor(dest, 'dest'),
+        origin: origAnchor,
+        destination: destAnchor,
         departureTime: _departureTime,
         isPublicHoliday: _isPublicHoliday,
         disruptionOverlay: widget.disruptionOverlay,
@@ -441,6 +498,14 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
     );
   }
 
+  String _endpointDisplay({required bool isOrigin, required String placeholder}) {
+    final stop = isOrigin ? _origin : _destination;
+    final place = isOrigin ? _originPlace : _destinationPlace;
+    if (stop != null) return _stopDisplay(stop, placeholder);
+    if (place != null) return place.displayName;
+    return placeholder;
+  }
+
   Widget _buildInputCard() {
     return Card(
       child: Padding(
@@ -457,9 +522,14 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
                         key: const Key('planner_origin_field'),
                         icon: Icons.trip_origin,
                         iconColor: HopHkTheme.accentTeal,
-                        label: 'Origin',
-                        value: _stopDisplay(_origin, 'Choose origin stop...'),
-                        selected: _origin != null,
+                        label: _originPlace != null
+                            ? 'Origin · Place (${_originPlace!.sourceLabel})'
+                            : 'Origin',
+                        value: _endpointDisplay(
+                          isOrigin: true,
+                          placeholder: 'Choose origin stop or place...',
+                        ),
+                        selected: _origin != null || _originPlace != null,
                         onTap: () => _pickStop(isOrigin: true),
                       ),
                       const SizedBox(height: 8),
@@ -467,9 +537,14 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
                         key: const Key('planner_dest_field'),
                         icon: Icons.place,
                         iconColor: const Color(0xFFC62828),
-                        label: 'Destination',
-                        value: _stopDisplay(_destination, 'Choose destination stop...'),
-                        selected: _destination != null,
+                        label: _destinationPlace != null
+                            ? 'Destination · Place (${_destinationPlace!.sourceLabel})'
+                            : 'Destination',
+                        value: _endpointDisplay(
+                          isOrigin: false,
+                          placeholder: 'Choose destination stop or place...',
+                        ),
+                        selected: _destination != null || _destinationPlace != null,
                         onTap: () => _pickStop(isOrigin: false),
                       ),
                     ],
@@ -837,130 +912,6 @@ class _MiniTag extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: fg),
-      ),
-    );
-  }
-}
-
-class _StopPickerSheet extends StatefulWidget {
-  const _StopPickerSheet({
-    required this.repository,
-    required this.title,
-  });
-
-  final TransitRepository repository;
-  final String title;
-
-  @override
-  State<_StopPickerSheet> createState() => _StopPickerSheetState();
-}
-
-class _StopPickerSheetState extends State<_StopPickerSheet> {
-  final TextEditingController _controller = TextEditingController();
-  Timer? _debounce;
-  int _searchSeq = 0;
-  List<TransitStop> _stops = const [];
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _runSearch('');
-  }
-
-  void _onSearchChanged(String q) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 150), () {
-      _runSearch(q);
-    });
-  }
-
-  Future<void> _runSearch(String q) async {
-    final seq = ++_searchSeq;
-    setState(() => _loading = true);
-    final rows = await widget.repository.searchStops(query: q, limit: 40);
-    if (!mounted || seq != _searchSeq) return;
-    setState(() {
-      _stops = rows;
-      _loading = false;
-    });
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: SizedBox(
-        height: 460,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      widget.title,
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: TextField(
-                key: const Key('stop_picker_search_field'),
-                controller: _controller,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  hintText: 'Search stop (EN or 2-char 中文 e.g. 中環)',
-                  prefixIcon: Icon(Icons.search),
-                ),
-                onChanged: _onSearchChanged,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : _stops.isEmpty
-                  ? const Center(child: Text('No matching stops found.'))
-                  : ListView.separated(
-                      itemCount: _stops.length,
-                      separatorBuilder: (_, _) => const Divider(height: 1),
-                      itemBuilder: (ctx, i) {
-                        final s = _stops[i];
-                        return ListTile(
-                          dense: true,
-                          title: Text(
-                            s.nameEn.isNotEmpty ? s.nameEn : s.stopUid,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: Text(
-                            '${s.nameZh.isNotEmpty ? '${s.nameZh} · ' : ''}${s.operatorCode} · ${s.stopCode}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          onTap: () => Navigator.of(ctx).pop(s),
-                        );
-                      },
-                    ),
-            ),
-          ],
-        ),
       ),
     );
   }

@@ -394,4 +394,24 @@
   http_status: 200
   notes: "Curated HK MTR/AEL (97 stations) + LRT (68 stops) coordinate snapshot from OpenStreetMap Overpass (ODbL 1.0). Attribution: © OpenStreetMap contributors (ODbL 1.0). Stored in pipeline/data/osm_rail_stations.json; NOT fetched live in publish_data.yml."
 
+- source_id: dpo_als_lookup
+  operator: DPO
+  data_type: place_search
+  url: https://www.als.gov.hk/lookup?q={q}&n={n}
+  method: GET
+  licence_tier: A
+  licence_url: https://data.gov.hk/en/terms-and-conditions
+  checked_at: "2026-12-26T14:55:00Z"
+  http_status: 200
+  notes: "Digital Policy Office (formerly OGCIO) Address Lookup Service (dataset hk-dpo-als_01-als). No API key or individual approval required. Send Accept: application/json. Returns bilingual EN/TC structured address + native WGS84 (Latitude/Longitude) + HK1980 (Easting/Northing) + ValidationInformation.Score. Attribution: Address Lookup Service, Digital Policy Office (DATA.GOV.HK). Rate guidance: client-initiated debounced (>=350ms) single queries only, bounded cache, no bulk scraping. Legacy host www.als.ogcio.gov.hk no longer resolves."
 
+- source_id: landsd_location_search
+  operator: LANDSD
+  data_type: place_search
+  url: https://www.map.gov.hk/gs/api/v1.0.0/locationSearch?q={q}
+  method: GET
+  licence_tier: A
+  licence_url: https://portal.csdi.gov.hk/csdi-webpage/doc/TNC
+  checked_at: "2026-12-26T14:55:00Z"
+  http_status: 200
+  notes: "Lands Department Location Search API (CSDI Portal apidoc LocationSearchAPI). No API key or individual approval required; free commercial and non-commercial use under CSDI Terms. Attribution: GeoInfo Map / CSDI Portal, Lands Department, HKSARG. Rate guidance: do not invoke with large amount of requests within a short period (debounced >=350ms, bounded cache). Returns JSON array with HK1980 Grid (x=Easting, y=Northing) converted client-side to WGS84. Live quirk: zero-match queries return HTTP 500 JSON error object (treated cleanly as empty). Legacy host geodata.gov.hk no longer resolves."

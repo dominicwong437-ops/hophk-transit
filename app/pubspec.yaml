@@ -1,0 +1,32 @@
+name: hophk_transit
+description: "HopHK Transit — Hong Kong Tier-A offline static transit DB + direct realtime ETA."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  cupertino_icons: ^1.0.8
+  sqflite: ^2.4.0
+  path: ^1.9.0
+  path_provider: ^2.1.5
+  http: ^1.2.2
+  crypto: ^3.0.6
+  cryptography: ^2.7.0
+  synchronized: ^3.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  sqflite_common_ffi: ^2.3.4
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/seed/hophk_seed.db
+    - assets/keys/public_keys.json

@@ -1,0 +1,108 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'data/database_manager.dart';
+import 'data/transit_repository.dart';
+import 'data/update_manager.dart';
+import 'eta/eta_coordinator.dart';
+import 'ui/route_search_screen.dart';
+import 'ui/theme.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const HopHkApp());
+}
+
+class HopHkApp extends StatefulWidget {
+  const HopHkApp({
+    super.key,
+    this.databaseManager,
+    this.updateManager,
+    this.etaCoordinator,
+  });
+
+  final DatabaseManager? databaseManager;
+  final UpdateManager? updateManager;
+  final EtaCoordinator? etaCoordinator;
+
+  @override
+  State<HopHkApp> createState() => _HopHkAppState();
+}
+
+class _HopHkAppState extends State<HopHkApp> {
+  late final DatabaseManager _dbManager;
+  late final UpdateManager _updateManager;
+  late final EtaCoordinator _etaCoordinator;
+  late final TransitRepository _repository;
+
+  bool _ready = false;
+  String? _bootError;
+
+  @override
+  void initState() {
+    super.initState();
+    _dbManager = widget.databaseManager ?? DatabaseManager();
+    _updateManager =
+        widget.updateManager ?? UpdateManager(databaseManager: _dbManager);
+    _etaCoordinator = widget.etaCoordinator ?? EtaCoordinator();
+    _repository = TransitRepository(_dbManager);
+    _bootstrap();
+  }
+
+  Future<void> _bootstrap() async {
+    try {
+      if (!_dbManager.isInitialized) {
+        await _dbManager.initialize();
+      }
+      if (!mounted) return;
+      setState(() => _ready = true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _bootError = 'Failed to initialize transit database: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    if (widget.updateManager == null) _updateManager.dispose();
+    if (widget.etaCoordinator == null) _etaCoordinator.dispose();
+    if (widget.databaseManager == null) _dbManager.close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'HopHK Transit',
+      debugShowCheckedModeBanner: false,
+      theme: HopHkTheme.lightTheme(),
+      home: _bootError != null
+          ? Scaffold(
+              body: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(_bootError!, textAlign: TextAlign.center),
+                ),
+              ),
+            )
+          : !_ready
+          ? const Scaffold(
+              body: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(),
+                    SizedBox(height: 14),
+                    Text('Preparing HopHK offline transit database...'),
+                  ],
+                ),
+              ),
+            )
+          : RouteSearchScreen(
+              databaseManager: _dbManager,
+              repository: _repository,
+              updateManager: _updateManager,
+              etaCoordinator: _etaCoordinator,
+            ),
+    );
+  }
+}

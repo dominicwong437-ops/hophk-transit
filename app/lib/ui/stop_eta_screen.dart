@@ -1,0 +1,467 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../data/models.dart';
+import '../eta/eta_coordinator.dart';
+import '../eta/eta_models.dart';
+import 'widgets/eta_status_chip.dart';
+import 'widgets/operator_badge.dart';
+
+/// Displays direct Tier-A realtime ETA (or explicit static-only schedule notice)
+/// for a single route stop.
+class StopEtaScreen extends StatefulWidget {
+  const StopEtaScreen({
+    super.key,
+    required this.route,
+    required this.stopEntry,
+    required this.etaCoordinator,
+    this.firstLast = const [],
+  });
+
+  final TransitRoute route;
+  final RouteStopEntry stopEntry;
+  final EtaCoordinator etaCoordinator;
+  final List<FirstLastInfo> firstLast;
+
+  @override
+  State<StopEtaScreen> createState() => _StopEtaScreenState();
+}
+
+class _StopEtaScreenState extends State<StopEtaScreen> {
+  EtaResult? _result;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadEta();
+  }
+
+  Future<void> _loadEta() async {
+    setState(() => _loading = true);
+    final query = EtaQuery(
+      operatorCode: widget.route.operatorCode,
+      routeCode: widget.route.routeCode,
+      bound: widget.route.bound,
+      stopCode: widget.stopEntry.stop.stopCode,
+      stopUid: widget.stopEntry.stop.stopUid,
+      svcType: widget.route.svcType,
+      hasEta: widget.stopEntry.hasEta && widget.route.supportsLiveEta,
+      seq: widget.stopEntry.seq,
+      origEn: widget.route.origEn,
+      destEn: widget.route.destEn,
+      origZh: widget.route.origZh,
+      destZh: widget.route.destZh,
+    );
+    final res = await widget.etaCoordinator.fetchEta(query);
+    if (!mounted) return;
+    setState(() {
+      _result = res;
+      _loading = false;
+    });
+  }
+
+  String _formatHktClock(DateTime? utcTime) {
+    if (utcTime == null) return '--:--';
+    final hkt = utcTime.toUtc().add(const Duration(hours: 8));
+    final hh = hkt.hour.toString().padLeft(2, '0');
+    final mm = hkt.minute.toString().padLeft(2, '0');
+    final ss = hkt.second.toString().padLeft(2, '0');
+    return '$hh:$mm:$ss HKT';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stop = widget.stopEntry.stop;
+    final route = widget.route;
+    final res = _result;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('${route.routeCode} · Stop #${widget.stopEntry.seq}'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh ETA',
+            onPressed: _loading ? null : _loadEta,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: _loadEta,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    OperatorRouteBadge(
+                      operatorCode: route.operatorCode,
+                      routeCode: route.routeCode,
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            stop.nameEn.isNotEmpty ? stop.nameEn : stop.nameZh,
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          if (stop.nameZh.isNotEmpty &&
+                              stop.nameZh != stop.nameEn) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              stop.nameZh,
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: Colors.grey.shade700,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 6),
+                          Text(
+                            'To ${route.destEn.isNotEmpty ? route.destEn : route.destZh} (${route.boundLabel})',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: Colors.grey.shade700,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Stop code: ${stop.stopCode}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.grey.shade600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 40),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (res != null) ...[
+              Row(
+                children: [
+                  EtaStatusChip(status: res.status),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Updated ${_formatHktClock(res.dataTimestamp ?? res.fetchedAt)}',
+                      textAlign: TextAlign.end,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (res.isStale) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF7ED),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFFDBA74)),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        color: Color(0xFF9A3412),
+                        size: 18,
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Operator timestamp is stale (>5 min old). Pull to refresh.',
+                          style: TextStyle(
+                            color: Color(0xFF9A3412),
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              if (res.status == EtaStatus.staticOnly)
+                _buildStaticOnlyCard(res)
+              else if (res.status == EtaStatus.error)
+                _buildErrorCard(res)
+              else if (res.entries.isEmpty)
+                _buildEmptyCard(res)
+              else
+                ...res.entries.asMap().entries.map(
+                  (kv) => Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _buildEtaEntryCard(kv.key + 1, kv.value, res.isStale),
+                  ),
+                ),
+            ],
+            if (widget.firstLast.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              _buildFirstLastCard(),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEtaEntryCard(int idx, EtaEntry entry, bool parentStale) {
+    final entryStatus = parentStale
+        ? EtaStatus.stale
+        : (entry.isScheduled ? EtaStatus.scheduled : EtaStatus.live);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 15,
+              backgroundColor: const Color(0xFFE2E8F0),
+              child: Text(
+                '$idx',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF0F2D46),
+                ),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          entry.destinationEn.isNotEmpty
+                              ? entry.destinationEn
+                              : entry.destinationZh,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      EtaStatusChip(status: entryStatus),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 4,
+                    children: [
+                      if (entry.etaTime != null)
+                        Text(
+                          _formatHktClock(entry.etaTime),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey.shade700,
+                          ),
+                        ),
+                      if (entry.platform != null)
+                        Text(
+                          'Platform ${entry.platform}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey.shade700,
+                          ),
+                        ),
+                      if (entry.trainLength != null)
+                        Text(
+                          '${entry.trainLength}-car',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey.shade700,
+                          ),
+                        ),
+                      if (entry.isDelayed)
+                        const Text(
+                          'Delayed',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFB91C1C),
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (entry.remarkEn != null && entry.remarkEn!.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      entry.remarkEn!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text(
+              entry.formattedCountdown,
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF0F2D46),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStaticOnlyCard(EtaResult res) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.info_outline, color: Color(0xFF334155)),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Static Schedule Only',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              res.message ??
+                  'Live ETA is not published under Tier-A open data for this route.',
+              style: TextStyle(color: Colors.grey.shade700),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorCard(EtaResult res) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.error_outline, color: Color(0xFF991B1B)),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Live ETA Unavailable',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF991B1B),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              res.message ?? 'Could not fetch live ETA.',
+              style: TextStyle(color: Colors.grey.shade800),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _loadEta,
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('Retry'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyCard(EtaResult res) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(
+          res.message ?? 'No upcoming departures reported.',
+          style: TextStyle(color: Colors.grey.shade700),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFirstLastCard() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'First / Last Scheduled Service',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 8),
+            ...widget.firstLast.map(
+              (fl) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      fl.dayType,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Colors.grey.shade700,
+                      ),
+                    ),
+                    Text(
+                      '${fl.firstTime} – ${fl.lastTime}',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

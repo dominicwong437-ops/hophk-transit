@@ -1,0 +1,179 @@
+// Domain models for HopHK Transit static SQLite records (DDL v2).
+
+class TransitRoute {
+  const TransitRoute({
+    required this.routeUid,
+    required this.operatorCode,
+    required this.mode,
+    required this.routeCode,
+    required this.bound,
+    required this.svcType,
+    required this.isJointOp,
+    required this.origZh,
+    required this.origEn,
+    required this.destZh,
+    required this.destEn,
+    this.gtfsId,
+    this.active = true,
+    this.sourceId,
+    this.matchedStopName,
+  });
+
+  final String routeUid;
+  final String operatorCode;
+  final String mode;
+  final String routeCode;
+  final String bound;
+  final String svcType;
+  final bool isJointOp;
+  final String origZh;
+  final String origEn;
+  final String destZh;
+  final String destEn;
+  final String? gtfsId;
+  final bool active;
+  final String? sourceId;
+
+  /// Optional stop name that matched during FTS5/alias search.
+  final String? matchedStopName;
+
+  bool get supportsLiveEta =>
+      operatorCode != 'TRAM' &&
+      operatorCode != 'FERRY' &&
+      operatorCode != 'LRTFeeder';
+
+  String get boundLabel => bound == 'I' ? 'Inbound' : 'Outbound';
+
+  factory TransitRoute.fromRow(Map<String, Object?> row) {
+    return TransitRoute(
+      routeUid: (row['route_uid'] as String?) ?? '',
+      operatorCode: (row['operator'] as String?) ?? '',
+      mode: (row['mode'] as String?) ?? '',
+      routeCode: (row['route_code'] as String?) ?? '',
+      bound: (row['bound'] as String?) ?? 'O',
+      svcType: (row['svc_type'] as String?) ?? '1',
+      isJointOp: (row['is_joint_op'] as int? ?? 0) == 1,
+      origZh: (row['orig_zh'] as String?) ?? '',
+      origEn: (row['orig_en'] as String?) ?? '',
+      destZh: (row['dest_zh'] as String?) ?? '',
+      destEn: (row['dest_en'] as String?) ?? '',
+      gtfsId: row['gtfs_id'] as String?,
+      active: (row['active'] as int? ?? 1) == 1,
+      sourceId: row['source_id'] as String?,
+      matchedStopName: row['matched_stop_name'] as String?,
+    );
+  }
+}
+
+class TransitStop {
+  const TransitStop({
+    required this.stopUid,
+    required this.operatorCode,
+    required this.mode,
+    required this.stopCode,
+    required this.nameZh,
+    required this.nameEn,
+    required this.lat,
+    required this.lon,
+    this.coordSource,
+  });
+
+  final String stopUid;
+  final String operatorCode;
+  final String mode;
+  final String stopCode;
+  final String nameZh;
+  final String nameEn;
+  final double lat;
+  final double lon;
+  final String? coordSource;
+
+  factory TransitStop.fromRow(Map<String, Object?> row) {
+    return TransitStop(
+      stopUid: (row['stop_uid'] as String?) ?? '',
+      operatorCode: (row['stop_operator'] as String?) ??
+          (row['operator'] as String?) ??
+          '',
+      mode: (row['stop_mode'] as String?) ?? (row['mode'] as String?) ?? '',
+      stopCode: (row['stop_code'] as String?) ?? '',
+      nameZh: (row['name_zh'] as String?) ?? '',
+      nameEn: (row['name_en'] as String?) ?? '',
+      lat: (row['lat'] as num?)?.toDouble() ?? 0.0,
+      lon: (row['lon'] as num?)?.toDouble() ?? 0.0,
+      coordSource: row['coord_source'] as String?,
+    );
+  }
+}
+
+class RouteStopEntry {
+  const RouteStopEntry({
+    required this.routeUid,
+    required this.seq,
+    required this.hasEta,
+    required this.stop,
+  });
+
+  final String routeUid;
+  final int seq;
+  final bool hasEta;
+  final TransitStop stop;
+}
+
+class FirstLastInfo {
+  const FirstLastInfo({
+    required this.dayType,
+    required this.firstTime,
+    required this.lastTime,
+  });
+
+  final String dayType;
+  final String firstTime;
+  final String lastTime;
+}
+
+class RouteDetail {
+  const RouteDetail({
+    required this.route,
+    required this.stops,
+    required this.siblingDirections,
+    this.minFareCents,
+    this.maxFareCents,
+    this.firstLast = const [],
+  });
+
+  final TransitRoute route;
+  final List<RouteStopEntry> stops;
+  final List<TransitRoute> siblingDirections;
+  final int? minFareCents;
+  final int? maxFareCents;
+  final List<FirstLastInfo> firstLast;
+
+  String? get formattedFareRange {
+    if (minFareCents == null) return null;
+    String fmt(int c) => 'HK\$${(c / 100).toStringAsFixed(1)}';
+    if (maxFareCents == null || maxFareCents == minFareCents) {
+      return fmt(minFareCents!);
+    }
+    return '${fmt(minFareCents!)} – ${fmt(maxFareCents!)}';
+  }
+}
+
+class DatabaseVersionInfo {
+  const DatabaseVersionInfo({
+    required this.dataVersion,
+    required this.path,
+    required this.sha256,
+    required this.isSeed,
+    required this.hasLastKnownGood,
+    this.previousDataVersion,
+    this.activatedAt,
+  });
+
+  final String dataVersion;
+  final String path;
+  final String sha256;
+  final bool isSeed;
+  final bool hasLastKnownGood;
+  final String? previousDataVersion;
+  final String? activatedAt;
+}

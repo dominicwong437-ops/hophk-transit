@@ -1,0 +1,110 @@
+import 'dart:convert';
+
+/// Central configuration for HopHK Transit (T11 + T12).
+///
+/// Pinned Ed25519 public keys mirror `pipeline/keys/public_keys.json` verbatim.
+/// Only Tier-A data sources are permitted in this application.
+class AppConfig {
+  AppConfig._();
+
+  static const String appVersion = '0.1.0';
+  static const int supportedSchemaVersion = 2;
+
+  static const String githubRepository = 'dominicwong437-ops/hophk-transit';
+  static const String defaultLatestUrl =
+      'https://dominicwong437-ops.github.io/hophk-transit/v1/latest.json';
+
+  static const String seedAssetPath = 'assets/seed/hophk_seed.db';
+  static const String publicKeysAssetPath = 'assets/keys/public_keys.json';
+  static const String seedDataVersion = 'seed-fixture-v2';
+
+  static const int maxRawDbBytes = 80 * 1024 * 1024; // 80 MiB
+  static const int maxGzDbBytes = 25 * 1024 * 1024; // 25 MiB
+  static const int maxHistoryVersions = 3;
+
+  static const Duration updateHttpTimeout = Duration(seconds: 20);
+  static const Duration etaHttpTimeout = Duration(seconds: 8);
+  static const Duration etaStaleThreshold = Duration(minutes: 5);
+
+  /// Exact pinned Ed25519 public key registry from `pipeline/keys/public_keys.json`.
+  static const Map<String, Object> pinnedPublicKeysJson = {
+    'version': 1,
+    'keys': {
+      'k1': {
+        'algorithm': 'ed25519',
+        'public_key_b64': '+llfsCFBBo44zYbVLTDkMD5GuKRP4+YZ6coJ77HuOSg=',
+        'role': 'active',
+        'status': 'active',
+      },
+      'k2': {
+        'algorithm': 'ed25519',
+        'public_key_b64': 'CIa//jlxNaXo3F89YoKMuFRboGh4lyF4FPj4cj6GkYs=',
+        'role': 'backup',
+        'status': 'active',
+      },
+    },
+  };
+
+  static PinnedKeyRegistry defaultPinnedKeyRegistry() {
+    return PinnedKeyRegistry.fromJson(
+      jsonDecode(jsonEncode(pinnedPublicKeysJson)) as Map<String, dynamic>,
+    );
+  }
+}
+
+class PinnedPublicKeyEntry {
+  const PinnedPublicKeyEntry({
+    required this.keyId,
+    required this.algorithm,
+    required this.publicKeyB64,
+    required this.role,
+    required this.status,
+  });
+
+  final String keyId;
+  final String algorithm;
+  final String publicKeyB64;
+  final String role;
+  final String status;
+
+  factory PinnedPublicKeyEntry.fromJson(
+    String keyId,
+    Map<String, dynamic> json,
+  ) {
+    return PinnedPublicKeyEntry(
+      keyId: keyId,
+      algorithm: json['algorithm'] is String ? json['algorithm'] as String : '',
+      publicKeyB64: json['public_key_b64'] is String
+          ? json['public_key_b64'] as String
+          : '',
+      role: json['role'] is String ? json['role'] as String : '',
+      status: json['status'] is String ? json['status'] as String : '',
+    );
+  }
+}
+
+class PinnedKeyRegistry {
+  const PinnedKeyRegistry({required this.version, required this.keys});
+
+  final int version;
+  final Map<String, PinnedPublicKeyEntry> keys;
+
+  factory PinnedKeyRegistry.fromJson(Map<String, dynamic> json) {
+    final rawKeys = json['keys'];
+    if (rawKeys is! Map<String, dynamic>) {
+      throw const FormatException('Invalid public_keys.json: missing keys map');
+    }
+    final parsed = <String, PinnedPublicKeyEntry>{};
+    for (final entry in rawKeys.entries) {
+      if (entry.value is Map<String, dynamic>) {
+        parsed[entry.key] = PinnedPublicKeyEntry.fromJson(
+          entry.key,
+          entry.value as Map<String, dynamic>,
+        );
+      }
+    }
+    final versionRaw = json['version'];
+    final version = versionRaw is int ? versionRaw : 1;
+    return PinnedKeyRegistry(version: version, keys: Map.unmodifiable(parsed));
+  }
+}

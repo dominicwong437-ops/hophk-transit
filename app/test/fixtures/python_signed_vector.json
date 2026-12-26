@@ -1,0 +1,27 @@
+{
+  "test_public_key_b64": "CDDLLiJdMfO51yoqeyP4uVQAS81XvsNx7dG118iprvk=",
+  "signed_manifest": {
+    "schema_version": 2,
+    "min_app_version": "0.1.0",
+    "data_version": "20261226T120000Z",
+    "dry_run": false,
+    "allow_quarantine": false,
+    "quarantine_allowed": false,
+    "unexpected_quarantine_count": 0,
+    "expected_excluded_count": 8,
+    "failed_gates": [],
+    "raw_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "raw_size_bytes": 208896,
+    "gz_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "gz_size_bytes": 23669,
+    "table_counts": {
+      "route": 26,
+      "stop": 53,
+      "route_stop": 60
+    },
+    "note_utf8": "香港交通 · 中環 → 尖沙咀 © ODbL",
+    "key_id": "k1",
+    "signature": "rjtvNAF1spbJ9moIvdvkKLZUg4jj581HDhL/etzMRnNW8YIyqDqhZ7IW0lil7gcwfZMbNr52MMA5qdAd4UuDDA=="
+  },
+  "canonical_json": "{\"allow_quarantine\":false,\"data_version\":\"20261226T120000Z\",\"dry_run\":false,\"expected_excluded_count\":8,\"failed_gates\":[],\"gz_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"gz_size_bytes\":23669,\"key_id\":\"k1\",\"min_app_version\":\"0.1.0\",\"note_utf8\":\"香港交通 · 中環 → 尖沙咀 © ODbL\",\"quarantine_allowed\":false,\"raw_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"raw_size_bytes\":208896,\"schema_version\":2,\"table_counts\":{\"route\":26,\"route_stop\":60,\"stop\":53},\"unexpected_quarantine_count\":0}"
+}

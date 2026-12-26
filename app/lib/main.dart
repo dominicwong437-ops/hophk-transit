@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'data/app_preferences.dart';
 import 'data/database_manager.dart';
 import 'data/models.dart';
 import 'data/transit_repository.dart';
@@ -26,6 +27,7 @@ class HopHkApp extends StatefulWidget {
     this.etaCoordinator,
     this.placeSearchService,
     this.disruptionCoordinator,
+    this.preferencesController,
   });
 
   final DatabaseManager? databaseManager;
@@ -33,6 +35,7 @@ class HopHkApp extends StatefulWidget {
   final EtaCoordinator? etaCoordinator;
   final PlaceSearchService? placeSearchService;
   final DisruptionCoordinator? disruptionCoordinator;
+  final AppPreferencesController? preferencesController;
 
   @override
   State<HopHkApp> createState() => _HopHkAppState();
@@ -44,6 +47,7 @@ class _HopHkAppState extends State<HopHkApp> {
   late final EtaCoordinator _etaCoordinator;
   late final PlaceSearchService _placeSearchService;
   late final DisruptionCoordinator _disruptionCoordinator;
+  late final AppPreferencesController _preferences;
   late final TransitRepository _repository;
 
   bool _ready = false;
@@ -65,12 +69,14 @@ class _HopHkAppState extends State<HopHkApp> {
     _placeSearchService = widget.placeSearchService ?? PlaceSearchService();
     _disruptionCoordinator =
         widget.disruptionCoordinator ?? DisruptionCoordinator();
+    _preferences = widget.preferencesController ?? AppPreferencesController();
     _repository = TransitRepository(_dbManager);
     _bootstrap();
   }
 
   Future<void> _bootstrap() async {
     try {
+      await _preferences.load();
       if (!_dbManager.isInitialized) {
         await _dbManager.initialize();
       }
@@ -128,6 +134,7 @@ class _HopHkAppState extends State<HopHkApp> {
 
   @override
   void dispose() {
+    if (widget.preferencesController == null) _preferences.dispose();
     if (widget.disruptionCoordinator == null) _disruptionCoordinator.dispose();
     if (widget.placeSearchService == null) _placeSearchService.dispose();
     if (widget.updateManager == null) _updateManager.dispose();
@@ -138,11 +145,31 @@ class _HopHkAppState extends State<HopHkApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'HopHK Transit',
-      debugShowCheckedModeBanner: false,
-      theme: HopHkTheme.lightTheme(),
-      home: _bootError != null
+    return AppPreferencesScope(
+      controller: _preferences,
+      child: AnimatedBuilder(
+        animation: _preferences,
+        builder: (context, _) {
+          final large = _preferences.largeTextMode;
+          return MaterialApp(
+            title: 'HopHK Transit',
+            debugShowCheckedModeBanner: false,
+            theme: large
+                ? HopHkTheme.highContrastLightTheme()
+                : HopHkTheme.lightTheme(),
+            builder: (context, child) {
+              if (!large || child == null) return child ?? const SizedBox.shrink();
+              final mq = MediaQuery.of(context);
+              return MediaQuery(
+                data: mq.copyWith(
+                  textScaler: const TextScaler.linear(
+                    AppPreferencesController.largeTextScaleFactor,
+                  ),
+                ),
+                child: child,
+              );
+            },
+            home: _bootError != null
           ? Scaffold(
               body: Center(
                 child: Padding(
@@ -219,6 +246,9 @@ class _HopHkAppState extends State<HopHkApp> {
                 ],
               ),
             ),
+          );
+        },
+      ),
     );
   }
 }

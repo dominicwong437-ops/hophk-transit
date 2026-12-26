@@ -2,6 +2,7 @@ import 'dart:isolate';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../data/app_preferences.dart';
 import '../data/database_manager.dart';
 import '../data/models.dart';
 import '../data/transit_repository.dart';
@@ -15,7 +16,6 @@ import '../places/place_search_service.dart';
 import '../routing/routing.dart';
 import '../routing/sqlite_routing_loader.dart';
 import 'theme.dart';
-import 'widgets/eta_status_chip.dart';
 import 'widgets/operator_badge.dart';
 import 'widgets/unified_place_stop_picker.dart';
 
@@ -105,6 +105,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
   double _walkSpeedMps = 1.2;
   bool _badWeather = false;
   FareProfile _fareProfile = FareProfile.adult;
+  bool _userOverrodeFareProfile = false;
+  bool _lastLargeTextMode = false;
 
   RoutingGraph? _cachedGraph;
   String? _cachedVersion;
@@ -143,6 +145,75 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
         }
       });
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final prefs = AppPreferencesScope.maybeOf(context);
+    final largeOn = prefs?.largeTextMode ?? false;
+    if (largeOn && !_lastLargeTextMode && !_userOverrodeFareProfile) {
+      _fareProfile = FareProfile.joyYou;
+    }
+    _lastLargeTextMode = largeOn;
+  }
+
+  bool get _isDepartNow {
+    if (widget.initialDepartureTime != null) {
+      final diff = DateTime.now().difference(_departureTime).abs();
+      return diff <= const Duration(minutes: 10);
+    }
+    return DateTime.now().difference(_departureTime).abs() <= const Duration(minutes: 10);
+  }
+
+  Future<void> _showInfoDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const Key('planner_info_dialog'),
+        title: const Text('Fare, BBI & ETA Notes'),
+        content: const SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Community BBI Attribution',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              SizedBox(height: 4),
+              Text(
+                'Community BBI data © Hong Kong Bus/Rail Wiki contributors (CC BY-SA). Primary operator BBI rules override wiki rules.',
+              ),
+              SizedBox(height: 12),
+              Text(
+                'Known BBI Gaps (Excluded)',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              SizedBox(height: 4),
+              Text(
+                'Includes known BBI discounts; unverified/expired/gap schemes excluded (NLB internal, MTR↔bus/AEL, kaito, Ferry).',
+              ),
+              SizedBox(height: 12),
+              Text(
+                'Alighting & ETA Semantics',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              SizedBox(height: 4),
+              Text(
+                'Estimated arrival (est. HH:MM) = catchable boarding ETA or departure + modelled in-vehicle time. Alighting-stop next-bus lists are never shown as your bus arrival. Stale ETAs are never used to filter departures.',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<DisruptionSnapshot?> _refreshDisruptions() async {
@@ -456,10 +527,44 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
     final evalNow = widget.disruptionCoordinator?.currentNow ?? DateTime.now().toUtc();
     final activeIncidents = _disruptionSnapshot?.activeAt(evalNow) ??
         const <TrafficIncident>[];
+    final prefs = AppPreferencesScope.maybeOf(context);
+    final activeGraph = _cachedGraph ?? widget.initialGraph;
+    final departNow = _isDepartNow;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Journey Planner'),
         actions: [
+          if (prefs != null)
+            IconButton(
+              key: const Key('planner_toggle_large_text_button'),
+              tooltip: prefs.largeTextMode
+                  ? 'Disable Large Text Mode'
+                  : 'Enable Large Text Mode (JoyYou default)',
+              onPressed: () async {
+                final next = !prefs.largeTextMode;
+                await prefs.setLargeTextMode(next);
+                if (!mounted) return;
+                if (next && !_userOverrodeFareProfile) {
+                  setState(() => _fareProfile = FareProfile.joyYou);
+                  if (_resolveEndpointAnchor(isOrigin: true) != null &&
+                      _resolveEndpointAnchor(isOrigin: false) != null) {
+                    _planJourney();
+                  }
+                }
+              },
+              icon: Icon(
+                prefs.largeTextMode ? Icons.format_size : Icons.text_fields,
+                color: prefs.largeTextMode
+                    ? const Color(0xFFFDE68A)
+                    : Colors.white,
+              ),
+            ),
+          IconButton(
+            key: const Key('planner_info_button'),
+            tooltip: 'Fare, BBI & ETA notes',
+            onPressed: _showInfoDialog,
+            icon: const Icon(Icons.info_outline),
+          ),
           if (_enrichingEta)
             const Padding(
               padding: EdgeInsets.only(right: 16),
@@ -523,15 +628,22 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
                 ),
               )
             else ...[
-              Text(
-                'Top Options (${result.itineraries.length}) · Estimated'
-                '${result.itineraries.any((i) => i.fareProfile == FareProfile.joyYou) ? ' · JoyYou (\$2/20%)' : ''}'
-                ' · ${(result.stats.elapsedMicros / 1000).toStringAsFixed(1)} ms',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF475569),
-                ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    'Top Options (${result.itineraries.length})'
+                    '${result.itineraries.any((i) => i.fareProfile == FareProfile.joyYou) ? ' · JoyYou (\$2/20%)' : ''}'
+                    ' · ${(result.stats.elapsedMicros / 1000).toStringAsFixed(1)} ms',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF475569),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 8),
               for (var i = 0; i < result.itineraries.length; i++) ...[
@@ -540,6 +652,11 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
                   itinerary: result.itineraries[i],
                   legEtas: _legEtas,
                   etaKeyFor: _etaKey,
+                  graph: activeGraph,
+                  departureTime: _departureTime,
+                  isPublicHoliday: _isPublicHoliday,
+                  isDepartNow: departNow,
+                  onShowInfo: _showInfoDialog,
                   initiallyExpanded: i == 0,
                 ),
                 const SizedBox(height: 10),
@@ -565,6 +682,11 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
                         itinerary: result.fallbackItineraries[i],
                         legEtas: _legEtas,
                         etaKeyFor: _etaKey,
+                        graph: activeGraph,
+                        departureTime: _departureTime,
+                        isPublicHoliday: _isPublicHoliday,
+                        isDepartNow: departNow,
+                        onShowInfo: _showInfoDialog,
                         isFallback: true,
                       ),
                       if (i + 1 < result.fallbackItineraries.length)
@@ -573,12 +695,16 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
                   ],
                 ),
               ),
-            const Padding(
-              padding: EdgeInsets.only(top: 6, left: 4, right: 4),
-              child: Text(
-                'Includes known BBI discounts; unverified/expired/gap schemes excluded (NLB internal, MTR↔bus/AEL, KMB↔GMB, kaito).',
-                key: Key('planner_bbi_footnote'),
-                style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: const Key('planner_bbi_info_link'),
+                  onPressed: _showInfoDialog,
+                  icon: const Icon(Icons.info_outline, size: 16),
+                  label: const Text('BBI, CC BY-SA & ETA notes'),
+                ),
               ),
             ),
           ],
@@ -684,9 +810,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
                       value: _walkSpeedMps,
                       isDense: true,
                       items: const [
-                        DropdownMenuItem(value: 1.0, child: Text('Walk 1.0 m/s')),
-                        DropdownMenuItem(value: 1.2, child: Text('Walk 1.2 m/s')),
-                        DropdownMenuItem(value: 1.5, child: Text('Walk 1.5 m/s')),
+                        DropdownMenuItem(value: 1.0, child: Text('1.0 m/s')),
+                        DropdownMenuItem(value: 1.2, child: Text('1.2 m/s')),
+                        DropdownMenuItem(value: 1.5, child: Text('1.5 m/s')),
                       ],
                       onChanged: (v) {
                         if (v != null) setState(() => _walkSpeedMps = v);
@@ -700,7 +826,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
                   selected: _fareProfile == FareProfile.adult,
                   onSelected: (selected) {
                     if (!selected || _fareProfile == FareProfile.adult) return;
-                    setState(() => _fareProfile = FareProfile.adult);
+                    setState(() {
+                      _fareProfile = FareProfile.adult;
+                      _userOverrodeFareProfile = true;
+                    });
                     if (_resolveEndpointAnchor(isOrigin: true) != null &&
                         _resolveEndpointAnchor(isOrigin: false) != null) {
                       _planJourney();
@@ -709,11 +838,17 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
                 ),
                 ChoiceChip(
                   key: const Key('planner_fare_joyyou_chip'),
-                  label: const Text('JoyYou (\$2/20%)'),
+                  label: Text(
+                    HopHkTheme.isLargeText(context) ? 'JoyYou\n(\$2/20%)' : 'JoyYou (\$2/20%)',
+                    textAlign: TextAlign.center,
+                  ),
                   selected: _fareProfile == FareProfile.joyYou,
                   onSelected: (selected) {
                     if (!selected || _fareProfile == FareProfile.joyYou) return;
-                    setState(() => _fareProfile = FareProfile.joyYou);
+                    setState(() {
+                      _fareProfile = FareProfile.joyYou;
+                      _userOverrodeFareProfile = true;
+                    });
                     if (_resolveEndpointAnchor(isOrigin: true) != null &&
                         _resolveEndpointAnchor(isOrigin: false) != null) {
                       _planJourney();
@@ -761,11 +896,15 @@ class _StopField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final large = HopHkTheme.isLargeText(context);
     return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        padding: EdgeInsets.symmetric(
+          horizontal: 10,
+          vertical: large ? 12 : 9,
+        ),
         decoration: BoxDecoration(
           border: Border.all(color: HopHkTheme.cardBorder),
           borderRadius: BorderRadius.circular(10),
@@ -785,8 +924,8 @@ class _StopField extends StatelessWidget {
                   ),
                   Text(
                     value,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    maxLines: large ? null : 1,
+                    overflow: large ? null : TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
@@ -809,6 +948,11 @@ class _ItineraryCard extends StatelessWidget {
     required this.itinerary,
     required this.legEtas,
     required this.etaKeyFor,
+    required this.departureTime,
+    required this.isPublicHoliday,
+    required this.isDepartNow,
+    required this.onShowInfo,
+    this.graph,
     this.initiallyExpanded = false,
     this.isFallback = false,
   });
@@ -817,6 +961,11 @@ class _ItineraryCard extends StatelessWidget {
   final JourneyItinerary itinerary;
   final Map<String, EtaResult> legEtas;
   final String Function(TransitLeg) etaKeyFor;
+  final DateTime departureTime;
+  final bool isPublicHoliday;
+  final bool isDepartNow;
+  final VoidCallback onShowInfo;
+  final RoutingGraph? graph;
   final bool initiallyExpanded;
   final bool isFallback;
 
@@ -827,22 +976,51 @@ class _ItineraryCard extends StatelessWidget {
         ? 'Unknown fare'
         : (isJoyYou ? 'JoyYou ${itinerary.formattedFareLabel}' : itinerary.formattedFareLabel);
     final walkM = itinerary.totalWalkMeters.round();
-    final xferLabel = itinerary.transfers == 0
-        ? 'Direct'
-        : '${itinerary.transfers} transfer${itinerary.transfers == 1 ? '' : 's'}';
+    final transitLegs = itinerary.transitLegs;
 
-    final statusTags = <String>[
-      if (itinerary.isDisruptionDemoted) 'Service Suspended',
-      if (itinerary.isHigherFareFallback) 'Higher-fare fallback',
-      if (itinerary.isShortWalkDominated) 'Walk may be faster',
-      if (itinerary.isWalkRadiusFallback) 'Extended walk',
-    ];
+    final etaEvals = evaluateItineraryEtas(
+      itinerary: itinerary,
+      legEtas: legEtas,
+      etaKeyFor: etaKeyFor,
+      departureTime: departureTime,
+      isPublicHoliday: isPublicHoliday,
+      isDepartNow: isDepartNow,
+      graph: graph,
+    );
+
+    // At most 1 collapsed alert indicator (colour never alone: icon + Tooltip/label).
+    final hasRedAlert = itinerary.isDisruptionDemoted ||
+        itinerary.disruptionWarnings.isNotEmpty ||
+        etaEvals.values.any((e) => e.serviceDot == ServiceDotStatus.disrupted);
+    final hasAmberAlert = !hasRedAlert &&
+        (itinerary.cautionBadges.isNotEmpty ||
+            itinerary.isHigherFareFallback ||
+            itinerary.isShortWalkDominated ||
+            itinerary.isWalkRadiusFallback ||
+            etaEvals.values.any((e) => e.isTight || e.serviceDot == ServiceDotStatus.nearLastService));
+    final hasEndedAlert = !hasRedAlert &&
+        !hasAmberAlert &&
+        etaEvals.values.any((e) => e.serviceDot == ServiceDotStatus.ended);
+
+    final alertTooltip = hasRedAlert
+        ? (itinerary.disruptionWarnings.isNotEmpty
+            ? itinerary.disruptionWarnings.first
+            : 'Service disrupted / suspended')
+        : hasAmberAlert
+            ? (etaEvals.values.any((e) => e.isTight)
+                ? 'Tight connection (<2 min)'
+                : itinerary.cautionBadges.isNotEmpty
+                    ? itinerary.cautionBadges.first
+                    : 'Caution / near last service')
+            : hasEndedAlert
+                ? 'Outside service hours'
+                : null;
 
     return Card(
       color: isFallback ? const Color(0xFFF8FAFC) : Colors.white,
       child: ExpansionTile(
         initiallyExpanded: initiallyExpanded,
-        tilePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        tilePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         title: Wrap(
           spacing: 8,
@@ -857,88 +1035,146 @@ class _ItineraryCard extends StatelessWidget {
                 color: HopHkTheme.primaryInk,
               ),
             ),
-            const _MiniTag(label: 'Estimated', bg: Color(0xFFE0F2FE), fg: Color(0xFF0369A1)),
             _MiniTag(
               label: fareText,
               bg: itinerary.totalFareCents == null ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5),
               fg: itinerary.totalFareCents == null ? const Color(0xFF92400E) : const Color(0xFF065F46),
             ),
             if (itinerary.usesCommunityBbi)
-              const _MiniTag(
-                label: 'Community BBI',
-                bg: Color(0xFFEDE9FE),
-                fg: Color(0xFF5B21B6),
+              InkWell(
+                key: const Key('itinerary_wiki_bbi_chip'),
+                onTap: onShowInfo,
+                borderRadius: BorderRadius.circular(6),
+                child: const _MiniTag(
+                  label: 'Wiki BBI ⓘ',
+                  bg: Color(0xFFEDE9FE),
+                  fg: Color(0xFF5B21B6),
+                ),
               ),
           ],
         ),
         subtitle: Padding(
-          padding: const EdgeInsets.only(top: 4),
+          padding: const EdgeInsets.only(top: 6),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                '$xferLabel · Walk ${walkM}m',
-                style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
-              ),
-              if (statusTags.isNotEmpty ||
-                  itinerary.cautionBadges.isNotEmpty ||
-                  itinerary.disruptionWarnings.isNotEmpty) ...[
-                const SizedBox(height: 5),
-                Wrap(
-                  spacing: 5,
-                  runSpacing: 4,
-                  children: [
-                    for (final w in itinerary.disruptionWarnings)
-                      _MiniTag(label: w, bg: const Color(0xFFFEE2E2), fg: const Color(0xFF991B1B)),
-                    for (final t in statusTags)
-                      _MiniTag(label: t, bg: const Color(0xFFFEE2E2), fg: const Color(0xFF991B1B)),
-                    for (final b in itinerary.cautionBadges)
-                      _MiniTag(label: b, bg: const Color(0xFFFFEDD5), fg: const Color(0xFF9A3412)),
+              // Compact route-badge chain (wraps cleanly at 360dp large-text).
+              Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  for (var i = 0; i < transitLegs.length; i++) ...[
+                    OperatorRouteBadge(
+                      operatorCode: transitLegs[i].operatorCode,
+                      routeCode: transitLegs[i].routeCode,
+                      compact: true,
+                    ),
+                    if (i + 1 < transitLegs.length)
+                      const Icon(Icons.chevron_right, size: 16, color: Color(0xFF64748B)),
                   ],
-                ),
-              ],
+                ],
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 10,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Semantics(
+                    label: 'Walk $walkM meters',
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.directions_walk, size: 15, color: Color(0xFF475569)),
+                        const SizedBox(width: 2),
+                        Text(
+                          '${walkM}m',
+                          style: const TextStyle(fontSize: 12, color: Color(0xFF475569), fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (itinerary.transfers > 0)
+                    Semantics(
+                      label: '${itinerary.transfers} transfers',
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.swap_horiz, size: 15, color: Color(0xFF475569)),
+                          const SizedBox(width: 2),
+                          Text(
+                            '${itinerary.transfers}',
+                            style: const TextStyle(fontSize: 12, color: Color(0xFF475569), fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (alertTooltip != null)
+                    Tooltip(
+                      message: alertTooltip,
+                      child: Semantics(
+                        label: alertTooltip,
+                        child: Icon(
+                          hasRedAlert
+                              ? Icons.error_outline
+                              : hasAmberAlert
+                                  ? Icons.warning_amber_rounded
+                                  : Icons.schedule_outlined,
+                          key: const Key('itinerary_alert_icon'),
+                          size: 16,
+                          color: hasRedAlert
+                              ? const Color(0xFFB91C1C)
+                              : hasAmberAlert
+                                  ? const Color(0xFFB45309)
+                                  : const Color(0xFF475569),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ],
           ),
         ),
         children: [
           const Divider(height: 12),
-          for (final leg in itinerary.legs) _buildLegRow(leg),
-          if (itinerary.usesCommunityBbi)
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  'Community BBI data © Hong Kong Bus/Rail Wiki contributors (CC BY-SA) — estimated.',
-                  key: Key('itinerary_community_bbi_attribution'),
-                  style: TextStyle(fontSize: 10, color: Color(0xFF5B21B6)),
-                ),
-              ),
+          for (var i = 0; i < itinerary.legs.length; i++)
+            _buildTimelineLeg(
+              context,
+              itinerary.legs[i],
+              etaEvals: etaEvals,
+              isLast: i + 1 == itinerary.legs.length,
             ),
         ],
       ),
     );
   }
 
-  Widget _buildLegRow(JourneyLeg leg) {
+  Widget _buildTimelineLeg(
+    BuildContext context,
+    JourneyLeg leg, {
+    required Map<String, LegEtaEvaluation> etaEvals,
+    required bool isLast,
+  }) {
     if (leg is WalkLeg) {
-      final tags = <String>[
-        leg.distanceSource == WalkDistanceSource.verified ? 'verified' : 'est.',
-        if (leg.isMtrInterchange) 'MTR interchange',
-        if (leg.isSameStopGroup) 'same stop group',
-        if (leg.hardSlope) 'steep slope',
-        if (leg.badWeatherApplied) 'bad weather',
-        if (leg.isCentroidFallback) 'centroid',
-      ];
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(
-              leg.isMtrInterchange ? Icons.transfer_within_a_station : Icons.directions_walk,
-              size: 18,
-              color: const Color(0xFF64748B),
+            SizedBox(
+              width: 28,
+              child: Column(
+                children: [
+                  Icon(
+                    leg.isMtrInterchange
+                        ? Icons.transfer_within_a_station
+                        : Icons.directions_walk,
+                    size: 18,
+                    color: const Color(0xFF475569),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -949,9 +1185,40 @@ class _ItineraryCard extends StatelessWidget {
                     '${leg.fromLabel} → ${leg.toLabel}',
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                   ),
-                  Text(
-                    '${leg.distanceMeters.round()}m · ${_fmtDuration(leg.durationSec)} (${tags.join(', ')})',
-                    style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        '${leg.distanceMeters.round()}m · ${_fmtDuration(leg.durationSec)}',
+                        style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
+                      ),
+                      if (leg.hardSlope)
+                        const Tooltip(
+                          message: 'Steep slope',
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.terrain, size: 14, color: Color(0xFF9A3412)),
+                              SizedBox(width: 2),
+                              Text('Steep', style: TextStyle(fontSize: 11, color: Color(0xFF9A3412))),
+                            ],
+                          ),
+                        ),
+                      if (leg.badWeatherApplied)
+                        const Tooltip(
+                          message: 'Wet weather walk factor',
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.umbrella, size: 14, color: Color(0xFF0369A1)),
+                              SizedBox(width: 2),
+                              Text('Rain', style: TextStyle(fontSize: 11, color: Color(0xFF0369A1))),
+                            ],
+                          ),
+                        ),
+                    ],
                   ),
                 ],
               ),
@@ -962,7 +1229,18 @@ class _ItineraryCard extends StatelessWidget {
     }
 
     final tLeg = leg as TransitLeg;
-    final eta = legEtas[etaKeyFor(tLeg)];
+    final eval = etaEvals[etaKeyFor(tLeg)];
+    final fromStop = graph?.stops[tLeg.fromStopUid];
+    final toStop = graph?.stops[tLeg.toStopUid];
+    final fromCode = (fromStop != null && fromStop.stopCode.isNotEmpty)
+        ? ' (${fromStop.stopCode})'
+        : '';
+    final toCode = (toStop != null && toStop.stopCode.isNotEmpty)
+        ? ' (${toStop.stopCode})'
+        : '';
+    final modeTag = tLeg.mode.isNotEmpty ? ' · ${tLeg.mode}' : '';
+    final stopsCount = legStopCount(tLeg);
+
     final fareLabel = tLeg.fareKnown && tLeg.fareCents != null
         ? 'HK\$${(tLeg.fareCents! / 100).toStringAsFixed(1)}'
         : 'Unknown fare';
@@ -973,51 +1251,170 @@ class _ItineraryCard extends StatelessWidget {
         ? ' (adult HK\$${(tLeg.adultFareCents! / 100).toStringAsFixed(1)})'
         : '';
     final bbiLabel = tLeg.bbiAppliedCents > 0
-        ? ' (BBI -HK\$${(tLeg.bbiAppliedCents / 100).toStringAsFixed(1)})'
-        : (tLeg.bbiRuleId != null && tLeg.fareCents == 0 ? ' (BBI free)' : '');
-    final isCommunityBbi =
-        tLeg.bbiConfidence == 'community_wiki' && tLeg.bbiRuleId != null;
+        ? ' -HK\$${(tLeg.bbiAppliedCents / 100).toStringAsFixed(1)}'
+        : (tLeg.bbiRuleId != null && tLeg.fareCents == 0 ? ' free' : '');
+
+    final dotStatus = eval?.serviceDot ?? ServiceDotStatus.inService;
+    final usingLive = eval?.usingLiveEta ?? false;
+    final estArrivalText = eval != null
+        ? 'est. arrival ${formatHktHhMm(eval.estArrivalTimeUtc)}'
+        : 'Ride ~${(tLeg.inVehicleSec / 60).ceil()}m';
+    final estWaitMin = ((eval?.waitSec ?? tLeg.waitSec) / 60).ceil();
+
+    final liveCountdown = (eval != null && eval.catchableEntries.isNotEmpty)
+        ? eval.catchableEntries.take(2).map((e) => e.formattedCountdown).join(', ')
+        : null;
+
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          OperatorRouteBadge(
-            operatorCode: tLeg.operatorCode,
-            routeCode: tLeg.routeCode,
-            compact: true,
+          Column(
+            children: [
+              OperatorRouteBadge(
+                operatorCode: tLeg.operatorCode,
+                routeCode: tLeg.routeCode,
+                compact: true,
+              ),
+              if (!isLast)
+                Container(
+                  width: 3,
+                  height: 28,
+                  margin: const EdgeInsets.only(top: 4),
+                  decoration: BoxDecoration(
+                    color: HopHkTheme.operatorColor(tLeg.operatorCode).withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+            ],
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '${tLeg.fromStopName} → ${tLeg.toStopName}',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 3,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _ServiceStatusDot(status: dotStatus),
+                    Text(
+                      '$stopsCount stop${stopsCount == 1 ? '' : 's'}$modeTag',
+                      style: const TextStyle(fontSize: 11, color: Color(0xFF475569), fontWeight: FontWeight.w600),
+                    ),
+                  ],
                 ),
+                const SizedBox(height: 3),
                 Text(
-                  'Wait ~${(tLeg.waitSec / 60).ceil()}m · Ride ~${(tLeg.inVehicleSec / 60).ceil()}m · $fareLabel$adultRef$bbiLabel',
-                  style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
+                  '${tLeg.fromStopName}$fromCode → ${tLeg.toStopName}$toCode',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                 ),
-                if (eta != null) ...[
+                const SizedBox(height: 3),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 3,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Semantics(
+                      label: usingLive ? 'Live ETA' : 'Static headway estimate',
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            usingLive ? Icons.sensors : Icons.schedule,
+                            key: Key(usingLive ? 'leg_icon_live' : 'leg_icon_static'),
+                            size: 14,
+                            color: usingLive ? const Color(0xFF047857) : const Color(0xFF475569),
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            usingLive && liveCountdown != null
+                                ? liveCountdown
+                                : '~$estWaitMin min wait',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: usingLive ? const Color(0xFF065F46) : const Color(0xFF475569),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      estArrivalText,
+                      key: Key('leg_est_arrival_${tLeg.routeCode}'),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: HopHkTheme.primaryInk,
+                      ),
+                    ),
+                    Text(
+                      '$fareLabel$adultRef$bbiLabel',
+                      style: const TextStyle(fontSize: 11, color: Color(0xFF334155)),
+                    ),
+                  ],
+                ),
+                if (eval != null && eval.isTight) ...[
                   const SizedBox(height: 4),
                   Wrap(
                     spacing: 6,
-                    runSpacing: 4,
+                    runSpacing: 3,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      EtaStatusChip(status: eta.status),
-                      if (eta.entries.isNotEmpty)
+                      Container(
+                        key: const Key('leg_tight_badge'),
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFEDD5),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: const Color(0xFFFDBA74)),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.directions_run, size: 13, color: Color(0xFF9A3412)),
+                            SizedBox(width: 3),
+                            Text(
+                              'Tight · 時間緊迫',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF9A3412),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (eval.nextComfortableEntry != null)
                         Text(
-                          eta.entries.take(2).map((e) => e.formattedCountdown).join(', '),
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                          'Next: ${eval.nextComfortableEntry!.formattedCountdown}',
+                          style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
                         ),
                     ],
                   ),
                 ],
-                if (isCommunityBbi ||
-                    tLeg.concessionExcluded ||
+                if (eval != null && eval.fellBackToStatic)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 4),
+                    child: Text(
+                      'Live ETAs earlier than arrival; using scheduled headway',
+                      key: Key('leg_fallback_headway'),
+                      style: TextStyle(fontSize: 11, color: Color(0xFF92400E)),
+                    ),
+                  ),
+                if (eval != null && eval.isStaleData)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 3),
+                    child: Text(
+                      'Stale ETA (unfiltered)',
+                      key: Key('leg_stale_eta_note'),
+                      style: TextStyle(fontSize: 11, color: Color(0xFF9A3412)),
+                    ),
+                  ),
+                if (tLeg.concessionExcluded ||
                     tLeg.cautionBadges.isNotEmpty ||
                     tLeg.disruptionWarnings.isNotEmpty) ...[
                   const SizedBox(height: 4),
@@ -1025,12 +1422,6 @@ class _ItineraryCard extends StatelessWidget {
                     spacing: 4,
                     runSpacing: 3,
                     children: [
-                      if (isCommunityBbi)
-                        const _MiniTag(
-                          label: 'Community BBI',
-                          bg: Color(0xFFEDE9FE),
-                          fg: Color(0xFF5B21B6),
-                        ),
                       if (tLeg.concessionExcluded)
                         const _MiniTag(
                           label: 'Full fare (excluded)',
@@ -1048,6 +1439,47 @@ class _ItineraryCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ServiceStatusDot extends StatelessWidget {
+  const _ServiceStatusDot({required this.status});
+
+  final ServiceDotStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final (color, label) = switch (status) {
+      ServiceDotStatus.inService => (const Color(0xFF15803D), 'In service'),
+      ServiceDotStatus.nearLastService => (const Color(0xFFD97706), 'Near last'),
+      ServiceDotStatus.ended => (const Color(0xFF64748B), 'Ended'),
+      ServiceDotStatus.disrupted => (const Color(0xFFB91C1C), 'Disrupted'),
+    };
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        label: 'Service status: $label',
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 9,
+              height: 9,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

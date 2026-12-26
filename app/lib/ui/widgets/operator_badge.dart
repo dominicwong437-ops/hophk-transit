@@ -19,6 +19,7 @@ class OperatorRouteBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final bg = HopHkTheme.operatorColor(operatorCode);
     final fg = HopHkTheme.operatorForeground(operatorCode);
+    final large = HopHkTheme.isLargeText(context);
     return Container(
       constraints: BoxConstraints(minWidth: compact ? 64 : 76),
       padding: EdgeInsets.symmetric(
@@ -34,8 +35,9 @@ class OperatorRouteBadge extends StatelessWidget {
         children: [
           Text(
             routeCode,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            maxLines: large ? null : 1,
+            overflow: large ? null : TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
             style: TextStyle(
               color: fg,
               fontWeight: FontWeight.w800,
@@ -46,8 +48,9 @@ class OperatorRouteBadge extends StatelessWidget {
           const SizedBox(height: 1),
           Text(
             operatorCode,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            maxLines: large ? null : 1,
+            overflow: large ? null : TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
             style: TextStyle(
               color: fg.withValues(alpha: 0.9),
               fontWeight: FontWeight.w600,

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../data/app_preferences.dart';
 import '../data/database_manager.dart';
 import '../data/models.dart';
 import '../data/transit_repository.dart';
@@ -7,6 +8,7 @@ import '../data/update_manager.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
 import 'route_detail_screen.dart';
+import 'theme.dart';
 import 'widgets/eta_status_chip.dart';
 import 'widgets/operator_badge.dart';
 
@@ -149,6 +151,22 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
           ],
         ),
         actions: [
+          if (AppPreferencesScope.maybeOf(context) case final prefs?)
+            IconButton(
+              key: const Key('toggle_large_text_button'),
+              tooltip: prefs.largeTextMode
+                  ? 'Disable Large Text Mode'
+                  : 'Enable Large Text Mode (JoyYou default)',
+              onPressed: prefs.toggleLargeTextMode,
+              icon: Icon(
+                prefs.largeTextMode
+                    ? Icons.format_size
+                    : Icons.text_fields,
+                color: prefs.largeTextMode
+                    ? const Color(0xFFFDE68A)
+                    : Colors.white,
+              ),
+            ),
           if (ver.hasLastKnownGood)
             IconButton(
               tooltip: 'Rollback to last-known-good DB',
@@ -203,7 +221,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                 ),
                 const SizedBox(height: 10),
                 SizedBox(
-                  height: 36,
+                  height: HopHkTheme.isLargeText(context) ? 52 : 36,
                   child: ListView.separated(
                     key: const Key('operator_filter_list'),
                     scrollDirection: Axis.horizontal,
@@ -216,7 +234,9 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                         key: Key('op_filter_$op'),
                         selected: selected,
                         label: Text(op, style: const TextStyle(fontSize: 12)),
-                        visualDensity: VisualDensity.compact,
+                        visualDensity: HopHkTheme.isLargeText(context)
+                            ? VisualDensity.standard
+                            : VisualDensity.compact,
                         onSelected: (_) {
                           setState(() => _selectedOperator = op);
                           _runSearch();
@@ -237,8 +257,10 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                     Expanded(
                       child: Text(
                         'DB: ${ver.dataVersion}${ver.isSeed ? ' (bundled seed)' : ' (verified)'}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: HopHkTheme.isLargeText(context) ? null : 1,
+                        overflow: HopHkTheme.isLargeText(context)
+                            ? null
+                            : TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 11,
                           color: Colors.grey.shade700,
@@ -327,74 +349,96 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
         },
         child: Padding(
           padding: const EdgeInsets.all(12),
-          child: Row(
-            children: [
-              OperatorRouteBadge(
+          child: Builder(
+            builder: (context) {
+              final large = HopHkTheme.isLargeText(context);
+              final routeDetails = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${route.origEn} → ${route.destEn}',
+                    maxLines: large ? null : 1,
+                    overflow: large ? null : TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (route.origZh.isNotEmpty || route.destZh.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      '${route.origZh} → ${route.destZh}',
+                      maxLines: large ? null : 1,
+                      overflow: large ? null : TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade700,
+                      ),
+                    ),
+                  ],
+                  if (route.matchedStopName != null &&
+                      route.matchedStopName!.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Stop match: ${route.matchedStopName}',
+                      maxLines: large ? null : 1,
+                      overflow: large ? null : TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF00796B),
+                      ),
+                    ),
+                  ],
+                ],
+              );
+              final badge = OperatorRouteBadge(
                 operatorCode: route.operatorCode,
                 routeCode: route.routeCode,
                 compact: true,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
+              );
+              final etaChip = EtaStatusChip(
+                status: route.supportsLiveEta
+                    ? EtaStatus.live
+                    : EtaStatus.staticOnly,
+                labelOverride: route.supportsLiveEta ? 'ETA' : 'Static',
+              );
+              final boundText = Text(
+                route.boundLabel,
+                style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+              );
+              if (large) {
+                return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      '${route.origEn} → ${route.destEn}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                      ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [badge, etaChip, boundText],
                     ),
-                    if (route.origZh.isNotEmpty || route.destZh.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        '${route.origZh} → ${route.destZh}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey.shade700,
-                        ),
-                      ),
-                    ],
-                    if (route.matchedStopName != null &&
-                        route.matchedStopName!.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        'Stop match: ${route.matchedStopName}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF00796B),
-                        ),
-                      ),
-                    ],
+                    const SizedBox(height: 8),
+                    routeDetails,
                   ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
+                );
+              }
+              return Row(
                 children: [
-                  EtaStatusChip(
-                    status: route.supportsLiveEta
-                        ? EtaStatus.live
-                        : EtaStatus.staticOnly,
-                    labelOverride: route.supportsLiveEta ? 'ETA' : 'Static',
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    route.boundLabel,
-                    style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                  badge,
+                  const SizedBox(width: 12),
+                  Expanded(child: routeDetails),
+                  const SizedBox(width: 8),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      etaChip,
+                      const SizedBox(height: 4),
+                      boundText,
+                    ],
                   ),
                 ],
-              ),
-            ],
+              );
+            },
           ),
         ),
       ),

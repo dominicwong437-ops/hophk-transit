@@ -1,6 +1,6 @@
 # HopHK Transit — Project State
 
-- **last_seq:** 74 (room `UtflIiO0IsYI`; prior rooms `66YxwAI1DENA` closed at seq 54, `8KuLXDDOrzyh` closed at seq 40)
+- **last_seq:** 6 (room `BkdeeBU6RLb1`; prior rooms `UtflIiO0IsYI` handover-archived at seq 85, `66YxwAI1DENA` closed at seq 54, `8KuLXDDOrzyh` closed at seq 40)
 - **updated_at:** 2026-12-26
 
 ## Locked Decisions
@@ -51,5 +51,7 @@
 | T18b | P3: Optional JoyYou (`兩蚊兩折`, `$2/20%`, eff. 2026-04-03) fare mode toggle, exclusions, `BbiDiscountOrder` hook (`beforeConcession`/`afterConcession`), Planner UI chip & footnote (no DDL v3, no BBI scraping) | PASS (`2e712f8`, dual PASS) |
 | T19a | P3: BBI pipeline ETL + DDL v3 `bbi_rule` (`docs/BBI_DESIGN.md` §1b all-op matrix, KMB/CTB primary + hkbus/hkrail Fandom CC BY-SA gap-fillers under Option 2 `B_bbi_exception`, `unknown_discount_order` quarantine, precedence/expiry/degrade/delta gate; no live publish) | PASS (`818d7d0`, dual PASS `seq 53–55`) |
 | T19b | P3: Flutter DDL v3 support (v2 LKG compat, v4+ reject), v3 seed DB, pure-Dart `bbi_engine.dart` (6 types, unknown safety, JoyYou ordering, expiry, precedence, no stacking, window, opposite-bound, max 3), Planner Community BBI badge/attribution/footnote | PASS (`d766718`, P3 SIGNED OFF `seq 66`) |
-| T20 | Tram & Ferry ETA (`docs/TRAM_FERRY_ETA_AUDIT.md`, `T20-fix1`: `HK Tramways` `B_eta_exception` `117/117` poles + `Sun Ferry` Tier-A `8/104` + `HKKF` Tier-A `8/104` pier-guarded = `16/104` directed `FERRY`; Fortune Cloudflare 403 & Sun Ferry inter-island 404 PDF `gap`; Star/kaito `audited-none`) | IN REVIEW (pending Muse+Gemini dual PASS) |
-| T19c | v3 BBI slimming (`bbi_source_meta`+`bbi_text`+slim `bbi_rule`), KMB legacy-code/joint-op/`stop_group` resolution (`99.71%`), live Fandom parsers (`4,110` cross-op rows), re-dry-run (`61.65 MB`, `73.5%` of 80 MiB cap; NO publish) | IN REVIEW (pending Muse+Gemini dual PASS + Doll publish gate) |
+| T20 | Tram & Ferry ETA (`docs/TRAM_FERRY_ETA_AUDIT.md`, `T20-fix1`: `HK Tramways` `B_eta_exception` `117/117` poles + `Sun Ferry` Tier-A `8/104` + `HKKF` Tier-A `8/104` pier-guarded = `16/104` directed `FERRY`; Fortune Cloudflare 403 & Sun Ferry inter-island 404 PDF `gap`; Star/kaito `audited-none`) | PASS (`23b83d4` + `669648b`, dual PASS `UtflIiO0IsYI seq 84–85`) |
+| T19c | v3 BBI slimming (`bbi_source_meta`+`bbi_text`+slim `bbi_rule`), KMB legacy-code/joint-op/`stop_group` resolution (`99.71%`), live Fandom parsers (`4,110` cross-op rows), re-dry-run (`61.65 MB`, `73.5%` of 80 MiB cap; NO publish) | PASS / CLOSED (`669648b`, dual PASS `UtflIiO0IsYI seq 84–85`; live v3 publish held for Doll gate) |
+| T21 | Planner Alighting (`est. arrival HH:MM`, stop count, transfer pole), Uncatchable ETA Filter (`30s` buffer, stale unfiltered, `Tight · 時間緊迫` `0..119s` + next comfortable, interval re-query fallback & leg-1 cascade), Icon UI declutter (`ⓘ` dialog w/ CC BY-SA & gap list, HKT service dots incl. post-midnight, `Icons.sensors`/`Icons.schedule`) | IN REVIEW (Batch 1, `BkdeeBU6RLb1`) |
+| T23 | Elderly Large-Text Mode (persisted `1.4x` toggle, high-contrast theme, `JoyYou` default overridable, anti-truncation `Wrap`/vertical reflow verified at 360dp × `1.45x`) | IN REVIEW (Batch 1, `BkdeeBU6RLb1`; Batch 2 `T22`/`T24` held) |

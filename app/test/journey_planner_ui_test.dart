@@ -158,11 +158,11 @@ void main() {
     );
     await _settle(tester);
 
-    // Offline Pareto card renders cleanly with Estimated & fare labels even when ETA returns HTTP 500!
-    expect(find.text('Estimated'), findsWidgets);
+    // Offline Pareto card renders cleanly with fare & est. arrival even when ETA returns HTTP 500 (no redundant Estimated chip per T21)!
+    expect(find.text('Estimated'), findsNothing);
     expect(find.textContaining('HK\$11.0'), findsWidgets);
-    // Error status chip shown from fault-isolated ETA enrichment.
-    expect(find.text('Error'), findsWidgets);
+    expect(find.textContaining('est. arrival '), findsWidgets);
+    expect(find.byKey(const Key('leg_icon_static')), findsWidgets);
 
     await expectLater(
       find.byType(JourneyPlannerScreen),

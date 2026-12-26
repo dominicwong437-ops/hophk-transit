@@ -311,18 +311,18 @@ void main() {
       await tester.tap(find.byKey(const Key('planner_go_button')));
       await tester.pumpAndSettle();
 
-      // Default Adult shows HK$11.0 and BBI footnote.
+      // Default Adult shows HK$11.0; BBI gap notes live inside the ⓘ info dialog per T21.
       expect(find.text('HK\$11.0'), findsWidgets);
       expect(find.textContaining('JoyYou HK\$'), findsNothing);
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('planner_bbi_footnote')),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
+      await tester.tap(find.byKey(const Key('planner_info_button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('planner_info_dialog')), findsOneWidget);
       expect(
-        find.text('Includes known BBI discounts; unverified/expired/gap schemes excluded (NLB internal, MTR↔bus/AEL, KMB↔GMB, kaito).'),
+        find.textContaining('unverified/expired/gap schemes excluded'),
         findsOneWidget,
       );
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
 
       // Scroll back up to toggle JoyYou ($2/20%) -> auto re-plans.
       await tester.scrollUntilVisible(

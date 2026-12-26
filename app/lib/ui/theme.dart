@@ -57,6 +57,79 @@ class HopHkTheme {
     );
   }
 
+  /// High-contrast theme used in T23 Elderly / Large-Text Mode (larger tap targets, stronger borders).
+  static ThemeData highContrastLightTheme() {
+    const hcScheme = ColorScheme.light(
+      primary: Color(0xFF071B2E),
+      onPrimary: Colors.white,
+      secondary: Color(0xFF005248),
+      onSecondary: Colors.white,
+      surface: Colors.white,
+      onSurface: Color(0xFF0B1220),
+      error: Color(0xFF8C0D0D),
+      onError: Colors.white,
+      outline: Color(0xFF334155),
+    );
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: hcScheme,
+      scaffoldBackgroundColor: const Color(0xFFF1F5F9),
+      visualDensity: VisualDensity.standard,
+      materialTapTargetSize: MaterialTapTargetSize.padded,
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Color(0xFF071B2E),
+        foregroundColor: Colors.white,
+        elevation: 0,
+        centerTitle: false,
+      ),
+      cardTheme: CardThemeData(
+        color: Colors.white,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: const BorderSide(color: Color(0xFF475569), width: 1.5),
+        ),
+        margin: EdgeInsets.zero,
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(48, 52),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        ),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(
+          minimumSize: const Size(48, 48),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFF334155), width: 1.5),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFF334155), width: 1.5),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFF071B2E), width: 2.2),
+        ),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 14,
+        ),
+      ),
+    );
+  }
+
+  /// True when effective text scaling is in Elderly / Large-Text range (>= ~1.3x).
+  static bool isLargeText(BuildContext context) {
+    return MediaQuery.textScalerOf(context).scale(14) >= 18.0;
+  }
+
   static Color operatorColor(String op) {
     switch (op.toUpperCase()) {
       case 'KMB':

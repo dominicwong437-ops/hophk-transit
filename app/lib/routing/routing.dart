@@ -4,6 +4,7 @@
 export 'bbi_engine.dart';
 export 'disruption_overlay.dart';
 export 'journey_router.dart';
+export 'live_eta_filter.dart';
 export 'routing_graph.dart';
 export 'routing_models.dart';
 export 'schedule_and_fare.dart';

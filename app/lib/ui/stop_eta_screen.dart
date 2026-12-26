@@ -157,20 +157,18 @@ class _StopEtaScreenState extends State<StopEtaScreen> {
                 child: Center(child: CircularProgressIndicator()),
               )
             else if (res != null) ...[
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
                 children: [
                   EtaStatusChip(status: res.status),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Updated ${_formatHktClock(res.dataTimestamp ?? res.fetchedAt)}',
-                      textAlign: TextAlign.end,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.grey.shade600,
-                      ),
+                  Text(
+                    'Updated ${_formatHktClock(res.dataTimestamp ?? res.fetchedAt)}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.grey.shade600,
                     ),
                   ),
                 ],

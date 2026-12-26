@@ -6,6 +6,7 @@ import 'data/models.dart';
 import 'data/transit_repository.dart';
 import 'data/update_manager.dart';
 import 'disruptions/disruption_coordinator.dart';
+import 'disruptions/typhoon_warning_service.dart';
 import 'eta/eta_coordinator.dart';
 import 'places/place_models.dart';
 import 'places/place_search_service.dart';
@@ -27,6 +28,7 @@ class HopHkApp extends StatefulWidget {
     this.etaCoordinator,
     this.placeSearchService,
     this.disruptionCoordinator,
+    this.typhoonWarningService,
     this.preferencesController,
   });
 
@@ -35,6 +37,7 @@ class HopHkApp extends StatefulWidget {
   final EtaCoordinator? etaCoordinator;
   final PlaceSearchService? placeSearchService;
   final DisruptionCoordinator? disruptionCoordinator;
+  final TyphoonWarningService? typhoonWarningService;
   final AppPreferencesController? preferencesController;
 
   @override
@@ -47,6 +50,7 @@ class _HopHkAppState extends State<HopHkApp> {
   late final EtaCoordinator _etaCoordinator;
   late final PlaceSearchService _placeSearchService;
   late final DisruptionCoordinator _disruptionCoordinator;
+  late final TyphoonWarningService _typhoonWarningService;
   late final AppPreferencesController _preferences;
   late final TransitRepository _repository;
 
@@ -69,6 +73,8 @@ class _HopHkAppState extends State<HopHkApp> {
     _placeSearchService = widget.placeSearchService ?? PlaceSearchService();
     _disruptionCoordinator =
         widget.disruptionCoordinator ?? DisruptionCoordinator();
+    _typhoonWarningService =
+        widget.typhoonWarningService ?? TyphoonWarningService();
     _preferences = widget.preferencesController ?? AppPreferencesController();
     _repository = TransitRepository(_dbManager);
     _bootstrap();
@@ -209,6 +215,7 @@ class _HopHkAppState extends State<HopHkApp> {
                     etaCoordinator: _etaCoordinator,
                     placeSearchService: _placeSearchService,
                     disruptionCoordinator: _disruptionCoordinator,
+                    typhoonWarningService: _typhoonWarningService,
                     externalOrigin: _plannerExternalOrigin,
                     externalDestination: _plannerExternalDestination,
                     externalOriginPlace: _plannerExternalOriginPlace,

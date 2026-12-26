@@ -90,6 +90,8 @@ class _StopEtaScreenState extends State<StopEtaScreen> {
       operatorCode: stop.operatorCode,
       mode: stop.mode,
       stopCode: stop.stopCode,
+      lat: stop.lat,
+      lon: stop.lon,
     );
 
     return Scaffold(

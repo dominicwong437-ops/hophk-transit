@@ -550,10 +550,23 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
       final rows = graph.firstLastByRoute[leg.routeUid];
       if (rows == null || rows.isEmpty) continue;
       for (final r in rows) {
-        if (r.lastTime.isNotEmpty) {
-          final hhmm = r.lastTime.length >= 5 ? r.lastTime.substring(0, 5) : r.lastTime;
-          return '$hhmm HKT';
+        final raw = r.lastTime.trim();
+        if (raw.isEmpty) continue;
+        final parts = raw.split(':');
+        if (parts.length >= 2) {
+          final h = int.tryParse(parts[0]);
+          final m = int.tryParse(parts[1]);
+          if (h != null && m != null) {
+            if (h >= 24) {
+              final nh = (h % 24).toString().padLeft(2, '0');
+              final nm = m.toString().padLeft(2, '0');
+              return '$nh:$nm (+1d) HKT';
+            }
+            return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')} HKT';
+          }
         }
+        final hhmm = raw.length >= 5 ? raw.substring(0, 5) : raw;
+        return '$hhmm HKT';
       }
     }
     return null;
@@ -585,8 +598,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
               stopCode: fav.stopCode ?? '',
               nameZh: fav.nameZh,
               nameEn: fav.nameEn,
-              lat: 0,
-              lon: 0,
+              lat: fav.lat ?? 0,
+              lon: fav.lon ?? 0,
             );
       setState(() {
         _destination = stop;
@@ -805,21 +818,26 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
               ),
               const SizedBox(height: 8),
               ...(() {
-                final entries = result.itineraries
-                    .map(
-                      (itin) => (
-                        itin: itin,
-                        adv: evaluateTyphoonReturn(
-                          itinerary: itin,
-                          warning: _typhoonWarning,
-                          lastSailingTime: _deriveLastSailingTime(activeGraph, itin),
+                final entries = [
+                  for (var idx = 0; idx < result.itineraries.length; idx++)
+                    (
+                      idx: idx,
+                      itin: result.itineraries[idx],
+                      adv: evaluateTyphoonReturn(
+                        itinerary: result.itineraries[idx],
+                        warning: _typhoonWarning,
+                        lastSailingTime: _deriveLastSailingTime(
+                          activeGraph,
+                          result.itineraries[idx],
                         ),
                       ),
-                    )
-                    .toList();
+                    ),
+                ];
                 if (_typhoonWarning.isT8OrAbove) {
                   entries.sort((a, b) {
-                    if (a.adv.isDemoted == b.adv.isDemoted) return 0;
+                    if (a.adv.isDemoted == b.adv.isDemoted) {
+                      return a.idx.compareTo(b.idx);
+                    }
                     return a.adv.isDemoted ? 1 : -1;
                   });
                 }

@@ -192,6 +192,38 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
       ),
       body: Column(
         children: [
+          if (AppPreferencesScope.maybeOf(context) case final prefs?
+              when prefs.favouriteRoutes.isNotEmpty)
+            Container(
+              key: const Key('search_fav_routes_bar'),
+              width: double.infinity,
+              color: const Color(0xFFF8FAFC),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Icon(Icons.star, size: 16, color: Color(0xFFB45309)),
+                  for (final r in prefs.favouriteRoutes)
+                    ActionChip(
+                      key: Key('search_fav_route_${r.routeUid}'),
+                      label: Text('${r.operatorCode} ${r.routeCode}'),
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => RouteDetailScreen(
+                              initialRouteUid: r.routeUid,
+                              repository: widget.repository,
+                              etaCoordinator: widget.etaCoordinator,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ),
           Container(
             color: Colors.white,
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),

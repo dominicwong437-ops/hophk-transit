@@ -162,6 +162,8 @@ class FavouriteStop {
     required this.operatorCode,
     required this.mode,
     this.stopCode,
+    this.lat,
+    this.lon,
   });
 
   final String stopUid;
@@ -170,6 +172,8 @@ class FavouriteStop {
   final String operatorCode;
   final String mode;
   final String? stopCode;
+  final double? lat;
+  final double? lon;
 
   String get displayName => nameEn.isNotEmpty ? nameEn : nameZh;
 
@@ -180,6 +184,8 @@ class FavouriteStop {
         'operatorCode': operatorCode,
         'mode': mode,
         'stopCode': stopCode,
+        if (lat != null) 'lat': lat,
+        if (lon != null) 'lon': lon,
       };
 
   static FavouriteStop fromJson(Map<String, dynamic> json) => FavouriteStop(
@@ -189,6 +195,8 @@ class FavouriteStop {
         operatorCode: (json['operatorCode'] as String?) ?? '',
         mode: (json['mode'] as String?) ?? '',
         stopCode: json['stopCode'] as String?,
+        lat: (json['lat'] as num?)?.toDouble(),
+        lon: (json['lon'] as num?)?.toDouble(),
       );
 }
 

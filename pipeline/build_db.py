@@ -1,0 +1,1146 @@
+"""Offline SQLite builder, stop-group/alias builder, quality gates, and dry-run manifest.
+
+T9 scope:
+- Loads all 7 ETL modules in order from local fixtures into a single SQLite DB (DDL v2)
+  via an atomic temp file.
+- Builds deterministic stop groups (poles remain unmerged!) with strict normalization,
+  <=100m chain-link clustering, <=300m cluster diameter cap (deterministic split), and
+  optional curated cross-name overrides.
+- Builds stop_alias rows (source zh/en + search-only variant fold incl. 邨/村 + curated
+  overrides; NEVER folds 美/尾/督/篤).
+- Rebuilds stop_rowid_map, stop_fts, stop_rtree; runs VACUUM, ANALYZE, journal_mode=DELETE;
+  produces deterministic gzip copy.
+- Evaluates fail-closed quality gates returning named failures; writes NO partial output
+  on any gate failure.
+- Emits unsigned dry-run manifest (dry_run=true, signature=null) with SHA-256 + sizes for
+  both raw and gzipped DBs. Downstream prod consumers MUST fail closed on unsigned/dry-run
+  manifests via validate_manifest_for_prod().
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import json
+import math
+import os
+import re
+import sqlite3
+import tempfile
+import unicodedata
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from pipeline.etl.ctb import load_ctb_to_sqlite
+from pipeline.etl.gmb import load_gmb_to_sqlite
+from pipeline.etl.kmb_lwb import load_kmb_lwb_to_sqlite
+from pipeline.etl.mtr import load_mtr_x4_to_sqlite
+from pipeline.etl.nlb import load_nlb_to_sqlite
+from pipeline.etl.td_gtfs import load_gtfs_to_sqlite
+from pipeline.etl.tram_ferry import load_tram_ferry_to_sqlite
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_REGISTER_PATH = REPO_ROOT / "pipeline" / "source_register.yaml"
+DEFAULT_DDL_PATH = REPO_ROOT / "pipeline" / "schema" / "ddl.sql"
+DEFAULT_FIXTURES_DIR = REPO_ROOT / "pipeline" / "fixtures"
+
+EXPECTED_SCHEMA_VERSION = 2
+DEFAULT_MIN_APP_VERSION = "0.1.0"
+
+HK_LAT_MIN, HK_LAT_MAX = 22.1, 22.6
+HK_LON_MIN, HK_LON_MAX = 113.8, 114.5
+
+CHAIN_LINK_MAX_M = 100.0
+CLUSTER_DIAMETER_MAX_M = 300.0
+
+RAW_MAX_BYTES = 80 * 1024 * 1024
+GZ_MAX_BYTES = 25 * 1024 * 1024
+
+FARE_CENTS_MIN = 0
+FARE_CENTS_MAX = 50000
+
+DEFAULT_OPERATOR_FLOORS: dict[str, int] = {
+    "KMB": 1,
+    "LWB": 1,
+    "CTB": 1,
+    "NLB": 1,
+    "GMB": 1,
+    "TRAM": 1,
+    "FERRY": 1,
+    "MTR": 1,
+    "AEL": 1,
+    "LRT": 1,
+    "MTR_BUS": 1,
+}
+
+# Strict CJK character folds allowed for automatic stop_group matching.
+# NEVER fold 美/尾 or 督/篤 (handled via curated alias/override only).
+# NEVER fold 邨/村 in strict stop_group matching (search-only below).
+STRICT_VARIANT_TRANS = str.maketrans({
+    "巿": "市",
+    "臺": "台",
+})
+
+# Search-only variant folds applied to stop_alias.alias_norm (source display preserved).
+SEARCH_VARIANT_TRANS = str.maketrans({
+    "巿": "市",
+    "臺": "台",
+    "邨": "村",
+})
+
+EN_ABBREV_MAP: dict[str, str] = {
+    "rd": "road",
+    "st": "street",
+    "ave": "avenue",
+    "blvd": "boulevard",
+    "est": "estate",
+    "stn": "station",
+    "ctr": "centre",
+}
+
+_PUNCT_WS_RE = re.compile(r"[\s\-_/.,;:()\[\]{}'\"`~!@#$%^&*+=<>?\\|]+")
+_EN_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+
+def normalize_strict(text: str | None) -> str:
+    """Strict normalization for stop_group auto-matching: NFKC + 巿/市 + 臺/台 only."""
+    if not text:
+        return ""
+    s = unicodedata.normalize("NFKC", text).translate(STRICT_VARIANT_TRANS).lower()
+    return _PUNCT_WS_RE.sub("", s)
+
+
+def apply_search_variants(text: str) -> str:
+    """Apply NFKC + search-only CJK variants (incl. 邨/村) preserving readability."""
+    return unicodedata.normalize("NFKC", text).translate(SEARCH_VARIANT_TRANS).strip()
+
+
+def normalize_search(text: str | None) -> str:
+    """Search normalization for stop_alias.alias_norm: NFKC + 巿/市 + 臺/台 + 邨/村 + EN abbrev."""
+    if not text:
+        return ""
+    s = unicodedata.normalize("NFKC", text).translate(SEARCH_VARIANT_TRANS).lower()
+    # Expand standalone ASCII word abbreviations before removing separators.
+    parts = re.split(r"([a-z0-9]+)", s)
+    expanded: list[str] = []
+    for part in parts:
+        if part and _EN_TOKEN_RE.fullmatch(part):
+            expanded.append(EN_ABBREV_MAP.get(part, part))
+        else:
+            expanded.append(part)
+    s = "".join(expanded)
+    return _PUNCT_WS_RE.sub("", s)
+
+
+def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Great-circle distance between two WGS-84 coordinates in meters."""
+    r = 6371000.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
+    return 2.0 * r * math.asin(min(1.0, math.sqrt(a)))
+
+
+def cluster_diameter_m(members: list[dict[str, Any]]) -> float:
+    """Max pairwise haversine distance among members in meters."""
+    if len(members) <= 1:
+        return 0.0
+    best = 0.0
+    for i in range(len(members)):
+        mi = members[i]
+        for j in range(i + 1, len(members)):
+            mj = members[j]
+            d = haversine_m(mi["lat"], mi["lon"], mj["lat"], mj["lon"])
+            if d > best:
+                best = d
+    return best
+
+
+def _connected_components(nodes: list[dict[str, Any]], max_edge_m: float) -> list[list[dict[str, Any]]]:
+    n = len(nodes)
+    visited = [False] * n
+    comps: list[list[dict[str, Any]]] = []
+    for start in range(n):
+        if visited[start]:
+            continue
+        stack = [start]
+        visited[start] = True
+        comp: list[dict[str, Any]] = []
+        while stack:
+            u = stack.pop()
+            comp.append(nodes[u])
+            nu = nodes[u]
+            for v in range(n):
+                if not visited[v]:
+                    nv = nodes[v]
+                    if haversine_m(nu["lat"], nu["lon"], nv["lat"], nv["lon"]) <= max_edge_m:
+                        visited[v] = True
+                        stack.append(v)
+        comp.sort(key=lambda s: s["stop_uid"])
+        comps.append(comp)
+    comps.sort(key=lambda c: c[0]["stop_uid"])
+    return comps
+
+
+def _split_component_by_diameter(
+    comp: list[dict[str, Any]],
+    max_edge_m: float = CHAIN_LINK_MAX_M,
+    max_diam_m: float = CLUSTER_DIAMETER_MAX_M,
+) -> list[list[dict[str, Any]]]:
+    """Deterministically split a connected component so every sub-cluster has diameter <= max_diam_m."""
+    remaining = sorted(comp, key=lambda s: s["stop_uid"])
+    clusters: list[list[dict[str, Any]]] = []
+    while remaining:
+        seed = remaining.pop(0)
+        cluster = [seed]
+        changed = True
+        while changed:
+            changed = False
+            next_remaining: list[dict[str, Any]] = []
+            for cand in remaining:
+                within_link = any(
+                    haversine_m(cand["lat"], cand["lon"], m["lat"], m["lon"]) <= max_edge_m
+                    for m in cluster
+                )
+                within_diam = all(
+                    haversine_m(cand["lat"], cand["lon"], m["lat"], m["lon"]) <= max_diam_m
+                    for m in cluster
+                )
+                if within_link and within_diam:
+                    cluster.append(cand)
+                    changed = True
+                else:
+                    next_remaining.append(cand)
+            remaining = next_remaining
+        cluster.sort(key=lambda s: s["stop_uid"])
+        clusters.append(cluster)
+    clusters.sort(key=lambda c: c[0]["stop_uid"])
+    return clusters
+
+
+def _make_group_id(group_type: str, stop_uids: list[str]) -> str:
+    payload = f"{group_type}:" + ",".join(sorted(stop_uids))
+    return "grp_" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
+
+
+def _group_disambiguator(members: list[dict[str, Any]]) -> str:
+    modes = sorted({str(m["mode"]) for m in members if m.get("mode")})
+    return "/".join(modes) if modes else "UNKNOWN"
+
+
+def _load_tier_a_source_ids(register_path: Path) -> set[str]:
+    entries = yaml.safe_load(register_path.read_text(encoding="utf-8"))
+    if not isinstance(entries, list):
+        raise ValueError("source_register.yaml must be a list")
+    return {str(e["source_id"]) for e in entries if e.get("licence_tier") == "A"}
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _gzip_deterministic(src_path: Path, dst_path: Path) -> None:
+    with src_path.open("rb") as f_in, dst_path.open("wb") as raw_out:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0, compresslevel=9) as f_out:
+            for chunk in iter(lambda: f_in.read(65536), b""):
+                f_out.write(chunk)
+
+
+def run_fts5_trigram_probe() -> dict[str, Any]:
+    """Probe SQLite FTS5 trigram tokenizer for CJK substring support."""
+    result: dict[str, Any] = {
+        "sqlite_version": sqlite3.sqlite_version,
+        "trigram_supported": False,
+        "cjk_3char_pass": False,
+        "cjk_2char_pass": False,
+        "en_3char_pass": False,
+        "recommendation": "Use stop_alias(alias_norm) LIKE search; do not rely on FTS5 for CJK substrings.",
+    }
+    probe = sqlite3.connect(":memory:")
+    try:
+        probe.execute("CREATE VIRTUAL TABLE _t USING fts5(x, tokenize='trigram')")
+        result["trigram_supported"] = True
+        probe.execute("INSERT INTO _t VALUES (?)", ("大尾督總站",))
+        probe.execute("INSERT INTO _t VALUES (?)", ("Tsim Sha Tsui Pier",))
+        result["cjk_3char_pass"] = len(
+            probe.execute("SELECT x FROM _t WHERE _t MATCH ?", ("大尾督",)).fetchall()
+        ) == 1
+        result["cjk_2char_pass"] = len(
+            probe.execute("SELECT x FROM _t WHERE _t MATCH ?", ("尾督",)).fetchall()
+        ) == 1
+        result["en_3char_pass"] = len(
+            probe.execute("SELECT x FROM _t WHERE _t MATCH ?", ("Tsi",)).fetchall()
+        ) == 1
+        if result["cjk_3char_pass"] and result["cjk_2char_pass"]:
+            result["recommendation"] = "FTS5 trigram handles both 2-char and 3-char CJK substrings."
+        elif result["cjk_3char_pass"] and not result["cjk_2char_pass"]:
+            result["recommendation"] = (
+                "FTS5 trigram passes 3-char CJK but fails 2-char CJK; "
+                "use stop_alias(alias_norm) LIKE index for portable CJK substring search."
+            )
+    except sqlite3.OperationalError as exc:
+        result["error"] = str(exc)
+    finally:
+        probe.close()
+    return result
+
+
+def build_stop_groups_and_aliases(
+    conn: sqlite3.Connection,
+    curated_overrides: dict[str, Any] | None = None,
+    max_link_m: float = CHAIN_LINK_MAX_M,
+    max_diam_m: float = CLUSTER_DIAMETER_MAX_M,
+) -> dict[str, Any]:
+    """Deterministically populate stop_group, physical_stop_group, and stop_alias.
+
+    Physical stop poles are never merged: every active stop keeps its own stop row
+    and is linked to exactly one stop_group via physical_stop_group.
+    """
+    rows = conn.execute(
+        """
+        SELECT stop_uid, operator, mode, name_zh, name_en, lat, lon, source_id
+        FROM stop
+        WHERE active = 1
+        ORDER BY stop_uid
+        """
+    ).fetchall()
+    stops: list[dict[str, Any]] = [
+        {
+            "stop_uid": r[0],
+            "operator": r[1],
+            "mode": r[2],
+            "name_zh": r[3] or "",
+            "name_en": r[4] or "",
+            "lat": float(r[5]) if r[5] is not None else float("nan"),
+            "lon": float(r[6]) if r[6] is not None else float("nan"),
+            "source_id": r[7] or "",
+        }
+        for r in rows
+    ]
+    stops_by_uid = {s["stop_uid"]: s for s in stops}
+
+    conn.execute("DELETE FROM physical_stop_group")
+    conn.execute("DELETE FROM stop_group")
+    conn.execute("DELETE FROM stop_alias")
+
+    assigned: set[str] = set()
+    groups_out: list[tuple[Any, ...]] = []
+    members_out: list[tuple[str, str, str]] = []
+    curated_alias_rows: list[tuple[str, str, str, str, str, str]] = []
+    split_cluster_count = 0
+    curated_group_count = 0
+
+    # Step 1: Curated cross-name overrides
+    override_groups = (curated_overrides or {}).get("cross_name_groups", [])
+    for spec in sorted(override_groups, key=lambda g: str(g.get("group_id", ""))):
+        member_uids: set[str] = set()
+        for uid in spec.get("stop_uids", []):
+            if uid in stops_by_uid:
+                member_uids.add(uid)
+        match_names = {normalize_strict(n) for n in spec.get("match_names", []) if n}
+        if match_names:
+            for s in stops:
+                if (
+                    normalize_strict(s["name_zh"]) in match_names
+                    or normalize_strict(s["name_en"]) in match_names
+                ):
+                    member_uids.add(s["stop_uid"])
+        member_uids -= assigned
+        if not member_uids:
+            continue
+        members = [stops_by_uid[uid] for uid in sorted(member_uids)]
+        group_id = str(spec.get("group_id") or _make_group_id("curated", sorted(member_uids)))
+        src_id = str(spec.get("source_id") or "curated_override")
+        c_lat = sum(m["lat"] for m in members) / len(members)
+        c_lon = sum(m["lon"] for m in members) / len(members)
+        disambig = _group_disambiguator(members)
+        groups_out.append((
+            group_id,
+            "curated",
+            str(spec.get("name_zh") or members[0]["name_zh"]),
+            str(spec.get("name_en") or members[0]["name_en"]),
+            c_lat,
+            c_lon,
+            "curated_override",
+            1.0,
+            disambig,
+            disambig,
+        ))
+        curated_group_count += 1
+        for m in members:
+            assigned.add(m["stop_uid"])
+            members_out.append((group_id, m["stop_uid"], src_id))
+            for a in spec.get("aliases", []):
+                alias_str = str(a.get("alias", "")).strip()
+                if not alias_str:
+                    continue
+                curated_alias_rows.append((
+                    m["stop_uid"],
+                    alias_str,
+                    normalize_search(alias_str),
+                    str(a.get("lang") or "zh"),
+                    "curated",
+                    src_id,
+                ))
+            for nm, lng in ((spec.get("name_zh"), "zh"), (spec.get("name_en"), "en")):
+                nm_s = str(nm or "").strip()
+                if nm_s:
+                    curated_alias_rows.append((
+                        m["stop_uid"],
+                        nm_s,
+                        normalize_search(nm_s),
+                        lng,
+                        "curated",
+                        src_id,
+                    ))
+
+    # Step 2: Strict-normalized name + <=100m chain-link + <=300m diameter cap
+    buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    unnamed_singletons: list[dict[str, Any]] = []
+    for s in stops:
+        if s["stop_uid"] in assigned:
+            continue
+        key = normalize_strict(s["name_zh"]) or normalize_strict(s["name_en"])
+        if not key or math.isnan(s["lat"]) or math.isnan(s["lon"]):
+            unnamed_singletons.append(s)
+        else:
+            buckets[key].append(s)
+
+    final_clusters: list[tuple[str, str, float, list[dict[str, Any]]]] = []
+    for s in unnamed_singletons:
+        final_clusters.append(("singleton", "singleton", 1.0, [s]))
+
+    for key in sorted(buckets.keys()):
+        comps = _connected_components(buckets[key], max_link_m)
+        for comp in comps:
+            if len(comp) == 1:
+                final_clusters.append(("singleton", "singleton", 1.0, comp))
+                continue
+            diam = cluster_diameter_m(comp)
+            if diam <= max_diam_m:
+                final_clusters.append(("cluster", "name_chain_100m", 0.9, comp))
+            else:
+                sub_clusters = _split_component_by_diameter(comp, max_link_m, max_diam_m)
+                split_cluster_count += 1
+                for sub in sub_clusters:
+                    if len(sub) == 1:
+                        final_clusters.append(("singleton", "name_chain_100m_split_300m", 0.75, sub))
+                    else:
+                        final_clusters.append(("cluster", "name_chain_100m_split_300m", 0.75, sub))
+
+    for group_type, method, confidence, members in sorted(
+        final_clusters, key=lambda item: item[3][0]["stop_uid"]
+    ):
+        uids = [m["stop_uid"] for m in members]
+        group_id = _make_group_id(group_type, uids)
+        c_lat = sum(m["lat"] for m in members) / len(members)
+        c_lon = sum(m["lon"] for m in members) / len(members)
+        disambig = _group_disambiguator(members)
+        groups_out.append((
+            group_id,
+            group_type,
+            members[0]["name_zh"],
+            members[0]["name_en"],
+            c_lat,
+            c_lon,
+            method,
+            confidence,
+            disambig,
+            disambig,
+        ))
+        assign_src = f"grouping:{method}"
+        for m in members:
+            members_out.append((group_id, m["stop_uid"], assign_src))
+
+    conn.executemany(
+        """
+        INSERT INTO stop_group (
+            group_id, group_type, name_zh, name_en, centroid_lat, centroid_lon,
+            method, confidence, disambiguator_zh, disambiguator_en
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        groups_out,
+    )
+    conn.executemany(
+        "INSERT INTO physical_stop_group (group_id, stop_uid, source_id) VALUES (?, ?, ?)",
+        members_out,
+    )
+
+    # Step 3: Populate stop_alias (source first so source wins on PK collision)
+    source_alias_rows: list[tuple[str, str, str, str, str, str]] = []
+    variant_alias_rows: list[tuple[str, str, str, str, str, str]] = []
+    for s in stops:
+        uid = s["stop_uid"]
+        src_id = s["source_id"]
+        if s["name_zh"].strip():
+            zh = s["name_zh"].strip()
+            zh_norm = normalize_search(zh)
+            source_alias_rows.append((uid, zh, zh_norm, "zh", "source", src_id))
+            zh_var = apply_search_variants(zh)
+            if zh_var != zh:
+                variant_alias_rows.append((uid, zh_var, zh_norm, "zh", "variant", src_id))
+        if s["name_en"].strip():
+            en = s["name_en"].strip()
+            en_norm = normalize_search(en)
+            source_alias_rows.append((uid, en, en_norm, "en", "source", src_id))
+            en_var = apply_search_variants(en)
+            if en_var != en:
+                variant_alias_rows.append((uid, en_var, en_norm, "en", "variant", src_id))
+
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO stop_alias (stop_uid, alias, alias_norm, lang, kind, source_id)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        source_alias_rows,
+    )
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO stop_alias (stop_uid, alias, alias_norm, lang, kind, source_id)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        variant_alias_rows,
+    )
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO stop_alias (stop_uid, alias, alias_norm, lang, kind, source_id)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        curated_alias_rows,
+    )
+
+    return {
+        "stop_group_count": len(groups_out),
+        "physical_stop_group_count": len(members_out),
+        "curated_group_count": curated_group_count,
+        "split_component_count": split_cluster_count,
+        "stop_alias_count": conn.execute("SELECT COUNT(*) FROM stop_alias").fetchone()[0],
+    }
+
+
+def rebuild_search_and_spatial_indexes(conn: sqlite3.Connection) -> None:
+    """Rebuild stop_rowid_map, stop_fts, and stop_rtree."""
+    conn.execute("DELETE FROM stop_rowid_map")
+    conn.execute("DELETE FROM stop_rtree")
+    rows = conn.execute("SELECT rowid, stop_uid, lat, lon FROM stop ORDER BY rowid").fetchall()
+    conn.executemany(
+        "INSERT INTO stop_rowid_map (rowid, stop_uid) VALUES (?, ?)",
+        [(r[0], r[1]) for r in rows],
+    )
+    rtree_rows = [
+        (r[0], float(r[2]), float(r[2]), float(r[3]), float(r[3]))
+        for r in rows
+        if r[2] is not None and r[3] is not None
+    ]
+    conn.executemany(
+        "INSERT INTO stop_rtree (id, min_lat, max_lat, min_lon, max_lon) VALUES (?, ?, ?, ?, ?)",
+        rtree_rows,
+    )
+    conn.execute("INSERT INTO stop_fts(stop_fts) VALUES ('rebuild')")
+
+
+def search_stops_by_alias(conn: sqlite3.Connection, query: str) -> list[tuple[str, str | None]]:
+    """Portable substring search using normalized stop_alias index (no FTS5 CJK reliance)."""
+    q_norm = normalize_search(query)
+    if not q_norm:
+        return []
+    return conn.execute(
+        """
+        SELECT DISTINCT a.stop_uid, p.group_id
+        FROM stop_alias a
+        LEFT JOIN physical_stop_group p ON p.stop_uid = a.stop_uid
+        WHERE a.alias_norm LIKE '%' || ? || '%'
+        ORDER BY a.stop_uid
+        """,
+        (q_norm,),
+    ).fetchall()
+
+
+def _in_hk_bbox(lat: Any, lon: Any) -> bool:
+    if lat is None or lon is None or isinstance(lat, bool) or isinstance(lon, bool):
+        return False
+    try:
+        lat_f = float(lat)
+        lon_f = float(lon)
+    except (TypeError, ValueError):
+        return False
+    if math.isnan(lat_f) or math.isnan(lon_f):
+        return False
+    return HK_LAT_MIN <= lat_f <= HK_LAT_MAX and HK_LON_MIN <= lon_f <= HK_LON_MAX
+
+
+def evaluate_gates(
+    conn: sqlite3.Connection,
+    quarantine: list[dict[str, Any]],
+    *,
+    register_path: Path = DEFAULT_REGISTER_PATH,
+    raw_size_bytes: int = 0,
+    gz_size_bytes: int = 0,
+    operator_floors: dict[str, int] | None = None,
+    allow_quarantine: bool = False,
+    raw_max_bytes: int = RAW_MAX_BYTES,
+    gz_max_bytes: int = GZ_MAX_BYTES,
+    max_cluster_diam_m: float = CLUSTER_DIAMETER_MAX_M,
+) -> list[dict[str, Any]]:
+    """Run all fail-closed T9 quality gates and return structured results."""
+    gates: list[dict[str, Any]] = []
+    floors = DEFAULT_OPERATOR_FLOORS if operator_floors is None else operator_floors
+
+    def record(name: str, passed: bool, detail: Any = None) -> None:
+        gates.append({"name": name, "passed": bool(passed), "detail": detail})
+
+    # 1. user_version
+    uv = conn.execute("PRAGMA user_version;").fetchone()[0]
+    record("user_version_check", uv == EXPECTED_SCHEMA_VERSION, {"user_version": uv})
+
+    # 2. integrity_check
+    ic_rows = [r[0] for r in conn.execute("PRAGMA integrity_check;").fetchall()]
+    record("integrity_check", ic_rows == ["ok"], {"result": ic_rows[:5]})
+
+    # 3. foreign_key_check
+    fk_rows = conn.execute("PRAGMA foreign_key_check;").fetchall()
+    record("foreign_key_check", len(fk_rows) == 0, {"violations": fk_rows[:10]})
+
+    # 4. tier_a_only_provenance
+    tier_a_ids = _load_tier_a_source_ids(register_path)
+    bad_prov = conn.execute(
+        "SELECT source_id, licence_tier FROM source_provenance"
+    ).fetchall()
+    prov_violations = [
+        {"source_id": sid, "licence_tier": tier}
+        for sid, tier in bad_prov
+        if tier != "A" or sid not in tier_a_ids
+    ]
+    used_source_violations: list[dict[str, str]] = []
+    for tbl in ("route", "stop", "fare_stage", "fare_matrix"):
+        for (sid,) in conn.execute(f"SELECT DISTINCT source_id FROM {tbl} WHERE source_id IS NOT NULL").fetchall():
+            parts = [p.strip() for p in str(sid).split("+")]
+            if not parts or any(p not in tier_a_ids for p in parts):
+                used_source_violations.append({"table": tbl, "source_id": str(sid)})
+    record(
+        "tier_a_only_provenance",
+        len(prov_violations) == 0 and len(used_source_violations) == 0,
+        {"provenance_violations": prov_violations, "table_violations": used_source_violations},
+    )
+
+    # 5. operator_fixture_floors
+    op_counts = dict(
+        conn.execute("SELECT operator, COUNT(*) FROM route GROUP BY operator").fetchall()
+    )
+    floor_failures = {
+        op: {"count": op_counts.get(op, 0), "min_required": min_cnt}
+        for op, min_cnt in sorted(floors.items())
+        if op_counts.get(op, 0) < min_cnt
+    }
+    record("operator_fixture_floors", len(floor_failures) == 0, {"failures": floor_failures})
+
+    # 6. hk_bbox
+    bad_stops = [
+        r[0]
+        for r in conn.execute("SELECT stop_uid, lat, lon FROM stop").fetchall()
+        if not _in_hk_bbox(r[1], r[2])
+    ]
+    bad_groups = [
+        r[0]
+        for r in conn.execute("SELECT group_id, centroid_lat, centroid_lon FROM stop_group").fetchall()
+        if not _in_hk_bbox(r[1], r[2])
+    ]
+    record(
+        "hk_bbox",
+        len(bad_stops) == 0 and len(bad_groups) == 0,
+        {"bad_stops": bad_stops[:10], "bad_groups": bad_groups[:10]},
+    )
+
+    # 7. null_and_orphan_keys
+    null_issues: dict[str, int] = {}
+    null_checks = {
+        "route": "route_uid IS NULL OR route_uid='' OR operator IS NULL OR operator='' OR mode IS NULL OR mode='' OR route_code IS NULL OR route_code=''",
+        "stop": "stop_uid IS NULL OR stop_uid='' OR operator IS NULL OR operator='' OR mode IS NULL OR mode=''",
+        "route_stop": "route_uid IS NULL OR route_uid='' OR seq IS NULL OR stop_uid IS NULL OR stop_uid=''",
+        "stop_group": "group_id IS NULL OR group_id=''",
+        "physical_stop_group": "group_id IS NULL OR group_id='' OR stop_uid IS NULL OR stop_uid=''",
+        "stop_alias": "stop_uid IS NULL OR stop_uid='' OR alias IS NULL OR alias='' OR alias_norm IS NULL",
+    }
+    for tbl, cond in null_checks.items():
+        cnt = conn.execute(f"SELECT COUNT(*) FROM {tbl} WHERE {cond}").fetchone()[0]
+        if cnt:
+            null_issues[tbl] = cnt
+
+    orphan_checks = {
+        "route_stop.route_uid": "SELECT COUNT(*) FROM route_stop rs LEFT JOIN route r ON r.route_uid=rs.route_uid WHERE r.route_uid IS NULL",
+        "route_stop.stop_uid": "SELECT COUNT(*) FROM route_stop rs LEFT JOIN stop s ON s.stop_uid=rs.stop_uid WHERE s.stop_uid IS NULL",
+        "fare_stage.route_uid": "SELECT COUNT(*) FROM fare_stage fs LEFT JOIN route r ON r.route_uid=fs.route_uid WHERE r.route_uid IS NULL",
+        "fare_matrix.from_stop_uid": "SELECT COUNT(*) FROM fare_matrix fm LEFT JOIN stop s ON s.stop_uid=fm.from_stop_uid WHERE s.stop_uid IS NULL",
+        "fare_matrix.to_stop_uid": "SELECT COUNT(*) FROM fare_matrix fm LEFT JOIN stop s ON s.stop_uid=fm.to_stop_uid WHERE s.stop_uid IS NULL",
+        "physical_stop_group.group_id": "SELECT COUNT(*) FROM physical_stop_group p LEFT JOIN stop_group g ON g.group_id=p.group_id WHERE g.group_id IS NULL",
+        "physical_stop_group.stop_uid": "SELECT COUNT(*) FROM physical_stop_group p LEFT JOIN stop s ON s.stop_uid=p.stop_uid WHERE s.stop_uid IS NULL",
+    }
+    orphan_issues: dict[str, int] = {}
+    for label, sql in orphan_checks.items():
+        cnt = conn.execute(sql).fetchone()[0]
+        if cnt:
+            orphan_issues[label] = cnt
+
+    record(
+        "null_and_orphan_keys",
+        len(null_issues) == 0 and len(orphan_issues) == 0,
+        {"null_issues": null_issues, "orphan_issues": orphan_issues},
+    )
+
+    # 8. route_stop_contiguous_seq
+    bad_seqs: list[dict[str, Any]] = []
+    for (ruid,) in conn.execute("SELECT DISTINCT route_uid FROM route_stop ORDER BY route_uid").fetchall():
+        seqs = [
+            r[0]
+            for r in conn.execute(
+                "SELECT seq FROM route_stop WHERE route_uid=? ORDER BY seq", (ruid,)
+            ).fetchall()
+        ]
+        if seqs != list(range(1, len(seqs) + 1)):
+            bad_seqs.append({"route_uid": ruid, "seqs": seqs})
+    record("route_stop_contiguous_seq", len(bad_seqs) == 0, {"bad_routes": bad_seqs[:10]})
+
+    # 9. fare_cents_sane
+    bad_fare_stage = conn.execute(
+        """
+        SELECT COUNT(*) FROM fare_stage
+        WHERE fare_full_cents IS NULL
+           OR typeof(fare_full_cents) != 'integer'
+           OR fare_full_cents < ? OR fare_full_cents > ?
+           OR (fare_half_cents IS NOT NULL AND (typeof(fare_half_cents) != 'integer' OR fare_half_cents < ? OR fare_half_cents > ?))
+        """,
+        (FARE_CENTS_MIN, FARE_CENTS_MAX, FARE_CENTS_MIN, FARE_CENTS_MAX),
+    ).fetchone()[0]
+    bad_fare_matrix = conn.execute(
+        """
+        SELECT COUNT(*) FROM fare_matrix
+        WHERE cents IS NULL
+           OR typeof(cents) != 'integer'
+           OR cents < ? OR cents > ?
+        """,
+        (FARE_CENTS_MIN, FARE_CENTS_MAX),
+    ).fetchone()[0]
+    record(
+        "fare_cents_sane",
+        bad_fare_stage == 0 and bad_fare_matrix == 0,
+        {"bad_fare_stage": bad_fare_stage, "bad_fare_matrix": bad_fare_matrix},
+    )
+
+    # 10. gmb_svc_type_positive_int
+    bad_gmb: list[dict[str, Any]] = []
+    for ruid, svc_type in conn.execute(
+        "SELECT route_uid, svc_type FROM route WHERE operator='GMB' ORDER BY route_uid"
+    ).fetchall():
+        s = str(svc_type).strip() if svc_type is not None else ""
+        if not (s and s.isascii() and s.isdigit() and int(s) > 0):
+            bad_gmb.append({"route_uid": ruid, "svc_type": svc_type})
+    record("gmb_svc_type_positive_int", len(bad_gmb) == 0, {"bad_gmb_routes": bad_gmb})
+
+    # 11. stop_group_coverage & diameter cap
+    active_stops = {
+        r[0] for r in conn.execute("SELECT stop_uid FROM stop WHERE active = 1").fetchall()
+    }
+    group_counts = dict(
+        conn.execute(
+            "SELECT stop_uid, COUNT(*) FROM physical_stop_group GROUP BY stop_uid"
+        ).fetchall()
+    )
+    uncovered = sorted(active_stops - set(group_counts.keys()))
+    multi_grouped = sorted(uid for uid in active_stops if group_counts.get(uid, 0) != 1)
+    empty_groups = [
+        r[0]
+        for r in conn.execute(
+            """
+            SELECT g.group_id FROM stop_group g
+            LEFT JOIN physical_stop_group p ON p.group_id = g.group_id
+            WHERE p.group_id IS NULL
+            """
+        ).fetchall()
+    ]
+    oversized_clusters: list[dict[str, Any]] = []
+    for (gid, gtype) in conn.execute("SELECT group_id, group_type FROM stop_group").fetchall():
+        if gtype == "curated":
+            continue
+        m_rows = conn.execute(
+            """
+            SELECT s.stop_uid, s.lat, s.lon
+            FROM physical_stop_group p
+            JOIN stop s ON s.stop_uid = p.stop_uid
+            WHERE p.group_id = ?
+            """,
+            (gid,),
+        ).fetchall()
+        members = [{"stop_uid": r[0], "lat": r[1], "lon": r[2]} for r in m_rows if r[1] is not None and r[2] is not None]
+        if len(members) > 1:
+            diam = cluster_diameter_m(members)
+            if diam > max_cluster_diam_m:
+                oversized_clusters.append({"group_id": gid, "diameter_m": round(diam, 2)})
+    record(
+        "stop_group_coverage",
+        not uncovered and not multi_grouped and not empty_groups and not oversized_clusters,
+        {
+            "uncovered_count": len(uncovered),
+            "uncovered_sample": uncovered[:10],
+            "multi_grouped": multi_grouped[:10],
+            "empty_groups": empty_groups[:10],
+            "oversized_clusters": oversized_clusters[:10],
+        },
+    )
+
+    # 12. quarantine_empty
+    q_ok = len(quarantine) == 0 or allow_quarantine
+    record(
+        "quarantine_empty",
+        q_ok,
+        {
+            "quarantine_count": len(quarantine),
+            "overridden": bool(allow_quarantine and len(quarantine) > 0),
+        },
+    )
+
+    # 13. size_limits
+    size_ok = raw_size_bytes <= raw_max_bytes and gz_size_bytes <= gz_max_bytes
+    record(
+        "size_limits",
+        size_ok,
+        {
+            "raw_size_bytes": raw_size_bytes,
+            "raw_max_bytes": raw_max_bytes,
+            "gz_size_bytes": gz_size_bytes,
+            "gz_max_bytes": gz_max_bytes,
+        },
+    )
+
+    # 14. ferry_has_eta_zero
+    bad_ferry = conn.execute(
+        """
+        SELECT COUNT(*) FROM route_stop rs
+        JOIN route r ON r.route_uid = rs.route_uid
+        WHERE (r.operator = 'FERRY' OR r.mode = 'FERRY') AND rs.has_eta != 0
+        """
+    ).fetchone()[0]
+    record("ferry_has_eta_zero", bad_ferry == 0, {"bad_ferry_route_stops": bad_ferry})
+
+    # 15. ael_domestic_fare_guard
+    mtr_pairs = {
+        (r[0].split(":", 1)[1], r[1].split(":", 1)[1])
+        for r in conn.execute(
+            "SELECT DISTINCT from_stop_uid, to_stop_uid FROM fare_matrix WHERE operator = 'MTR'"
+        ).fetchall()
+        if ":" in r[0] and ":" in r[1]
+    }
+    ael_pairs = {
+        (r[0].split(":", 1)[1], r[1].split(":", 1)[1])
+        for r in conn.execute(
+            "SELECT DISTINCT from_stop_uid, to_stop_uid FROM fare_matrix WHERE operator = 'AEL'"
+        ).fetchall()
+        if ":" in r[0] and ":" in r[1]
+    }
+    overlap = sorted(mtr_pairs & ael_pairs)
+    record("ael_domestic_fare_guard", len(overlap) == 0, {"ael_domestic_overlap": overlap})
+
+    return gates
+
+
+def validate_manifest_for_prod(manifest: dict[str, Any]) -> None:
+    """Fail-closed check for downstream consumers: unsigned/dry-run manifests are rejected."""
+    if manifest.get("dry_run") is not False:
+        raise ValueError("Manifest rejected: dry_run must be false for production")
+    sig = manifest.get("signature")
+    if not isinstance(sig, str) or not sig.strip():
+        raise ValueError("Manifest rejected: missing signature (unsigned manifest)")
+    if manifest.get("failed_gates"):
+        raise ValueError(f"Manifest rejected: failed gates {manifest['failed_gates']}")
+
+
+def _collect_table_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    tables = (
+        "build_meta",
+        "source_provenance",
+        "route",
+        "route_alias",
+        "stop",
+        "stop_alias",
+        "stop_group",
+        "physical_stop_group",
+        "route_stop",
+        "fare_stage",
+        "fare_matrix",
+        "service_calendar",
+        "calendar_date",
+        "frequency",
+        "first_last",
+        "stop_rowid_map",
+    )
+    return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables}
+
+
+def build_database(
+    out_path: Path,
+    manifest_path: Path,
+    *,
+    data_version: str | None = None,
+    min_app_version: str = DEFAULT_MIN_APP_VERSION,
+    fixtures_dir: Path = DEFAULT_FIXTURES_DIR,
+    register_path: Path = DEFAULT_REGISTER_PATH,
+    ddl_path: Path = DEFAULT_DDL_PATH,
+    curated_overrides: dict[str, Any] | None = None,
+    gz_out_path: Path | None = None,
+    allow_quarantine: bool = False,
+    operator_floors: dict[str, int] | None = None,
+    raw_max_bytes: int = RAW_MAX_BYTES,
+    gz_max_bytes: int = GZ_MAX_BYTES,
+) -> dict[str, Any]:
+    """Build SQLite DB atomically, run gates, write gzip + unsigned dry-run manifest."""
+    out_path = Path(out_path)
+    manifest_path = Path(manifest_path)
+    gz_path = Path(gz_out_path) if gz_out_path is not None else out_path.with_name(out_path.name + ".gz")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    gz_path.parent.mkdir(parents=True, exist_ok=True)
+
+    built_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    dv = data_version or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+    tmp_db_fd, tmp_db_name = tempfile.mkstemp(dir=out_path.parent, prefix=".hophk_build_", suffix=".db.tmp")
+    os.close(tmp_db_fd)
+    tmp_db = Path(tmp_db_name)
+
+    tmp_gz_fd, tmp_gz_name = tempfile.mkstemp(dir=gz_path.parent, prefix=".hophk_build_", suffix=".gz.tmp")
+    os.close(tmp_gz_fd)
+    tmp_gz = Path(tmp_gz_name)
+
+    tmp_mf_fd, tmp_mf_name = tempfile.mkstemp(dir=manifest_path.parent, prefix=".hophk_mf_", suffix=".json.tmp")
+    os.close(tmp_mf_fd)
+    tmp_mf = Path(tmp_mf_name)
+
+    conn: sqlite3.Connection | None = None
+    committed = False
+    try:
+        conn = sqlite3.connect(str(tmp_db))
+        conn.execute("PRAGMA foreign_keys = ON;")
+        conn.executescript(ddl_path.read_text(encoding="utf-8"))
+
+        # Strict load order required by T9 dispatch.
+        loaders = [
+            ("td_gtfs", lambda c: load_gtfs_to_sqlite(
+                c,
+                gtfs_en_dir=fixtures_dir / "gtfs_en",
+                gtfs_tc_dir=fixtures_dir / "gtfs_tc",
+                register_path=register_path,
+                ddl_path=ddl_path,
+            )),
+            ("kmb_lwb", lambda c: load_kmb_lwb_to_sqlite(
+                c,
+                kmb_dir=fixtures_dir / "kmb",
+                gtfs_en_dir=fixtures_dir / "gtfs_en",
+                register_path=register_path,
+                ddl_path=ddl_path,
+            )),
+            ("ctb", lambda c: load_ctb_to_sqlite(
+                c,
+                ctb_dir=fixtures_dir / "ctb",
+                gtfs_en_dir=fixtures_dir / "gtfs_en",
+                register_path=register_path,
+                ddl_path=ddl_path,
+            )),
+            ("nlb", lambda c: load_nlb_to_sqlite(
+                c,
+                nlb_dir=fixtures_dir / "nlb",
+                register_path=register_path,
+                ddl_path=ddl_path,
+            )),
+            ("gmb", lambda c: load_gmb_to_sqlite(
+                c,
+                gmb_dir=fixtures_dir / "gmb",
+                register_path=register_path,
+                ddl_path=ddl_path,
+            )),
+            ("tram_ferry", lambda c: load_tram_ferry_to_sqlite(
+                c,
+                gtfs_en_dir=fixtures_dir / "gtfs_en",
+                gtfs_tc_dir=fixtures_dir / "gtfs_tc",
+                register_path=register_path,
+                ddl_path=ddl_path,
+            )),
+            ("mtr_x4", lambda c: load_mtr_x4_to_sqlite(
+                c,
+                mtr_dir=fixtures_dir / "mtr_x4",
+                register_path=register_path,
+                ddl_path=ddl_path,
+            )),
+        ]
+
+        quarantine: list[dict[str, Any]] = []
+        quarantine_by_module: Counter[str] = Counter()
+        for mod_name, fn in loaders:
+            rep = fn(conn)
+            q_items = rep.get("quarantine") or []
+            for item in q_items:
+                entry = dict(item)
+                entry["module"] = mod_name
+                quarantine.append(entry)
+                quarantine_by_module[mod_name] += 1
+            rc = int((rep.get("table_counts") or {}).get("route", 0))
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+                VALUES (?, ?, ?, ?, 0)
+                """,
+                (mod_name, dv, built_at, rc),
+            )
+
+        group_summary = build_stop_groups_and_aliases(conn, curated_overrides=curated_overrides)
+        rebuild_search_and_spatial_indexes(conn)
+        conn.execute("PRAGMA journal_mode = DELETE;")
+        conn.commit()
+        conn.execute("VACUUM;")
+        conn.execute("ANALYZE;")
+        conn.commit()
+        conn.close()
+        conn = None
+
+        raw_size_bytes = tmp_db.stat().st_size
+        raw_sha256 = _sha256_file(tmp_db)
+        _gzip_deterministic(tmp_db, tmp_gz)
+        gz_size_bytes = tmp_gz.stat().st_size
+        gz_sha256 = _sha256_file(tmp_gz)
+
+        # Re-open read-only to evaluate gates on final vacuumed artifact.
+        check_conn = sqlite3.connect(f"file:{tmp_db}?mode=ro", uri=True)
+        try:
+            gates = evaluate_gates(
+                check_conn,
+                quarantine,
+                register_path=register_path,
+                raw_size_bytes=raw_size_bytes,
+                gz_size_bytes=gz_size_bytes,
+                operator_floors=operator_floors,
+                allow_quarantine=allow_quarantine,
+                raw_max_bytes=raw_max_bytes,
+                gz_max_bytes=gz_max_bytes,
+            )
+            table_counts = _collect_table_counts(check_conn)
+            op_route_counts = dict(
+                check_conn.execute(
+                    "SELECT operator, COUNT(*) FROM route GROUP BY operator ORDER BY operator"
+                ).fetchall()
+            )
+            op_stop_counts = dict(
+                check_conn.execute(
+                    "SELECT operator, COUNT(*) FROM stop GROUP BY operator ORDER BY operator"
+                ).fetchall()
+            )
+        finally:
+            check_conn.close()
+
+        fts5_probe = run_fts5_trigram_probe()
+        failed_gates = [g["name"] for g in gates if not g["passed"]]
+
+        manifest: dict[str, Any] = {
+            "schema_version": EXPECTED_SCHEMA_VERSION,
+            "min_app_version": min_app_version,
+            "data_version": dv,
+            "dry_run": True,
+            "signature": None,
+            "raw_sha256": raw_sha256,
+            "raw_size_bytes": raw_size_bytes,
+            "gz_sha256": gz_sha256,
+            "gz_size_bytes": gz_size_bytes,
+            "table_counts": table_counts,
+            "operator_route_counts": op_route_counts,
+            "operator_stop_counts": op_stop_counts,
+            "group_summary": group_summary,
+            "quarantine_count": len(quarantine),
+            "quarantine_by_module": dict(sorted(quarantine_by_module.items())),
+            "quarantine_allowed": bool(allow_quarantine),
+            "fts5_trigram_check": fts5_probe,
+            "gates": gates,
+            "failed_gates": failed_gates,
+        }
+
+        if failed_gates:
+            return manifest
+
+        tmp_mf.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp_db, out_path)
+        os.replace(tmp_gz, gz_path)
+        os.replace(tmp_mf, manifest_path)
+        committed = True
+        return manifest
+    finally:
+        if conn is not None:
+            conn.close()
+        if not committed:
+            for p in (tmp_db, tmp_gz, tmp_mf):
+                try:
+                    if p.exists():
+                        p.unlink()
+                except OSError:
+                    pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Build offline HopHK SQLite DB with gates and dry-run manifest.")
+    parser.add_argument("--out", required=True, type=Path, help="Output SQLite DB path.")
+    parser.add_argument("--manifest", required=True, type=Path, help="Output manifest JSON path.")
+    parser.add_argument("--gz-out", type=Path, default=None, help="Optional output gzip path (default: <out>.gz).")
+    parser.add_argument("--data-version", default=None, help="Explicit data_version string.")
+    parser.add_argument("--min-app-version", default=DEFAULT_MIN_APP_VERSION, help="Minimum app version.")
+    parser.add_argument("--fixtures-dir", type=Path, default=DEFAULT_FIXTURES_DIR, help="Fixtures root directory.")
+    parser.add_argument("--curated-overrides", type=Path, default=None, help="Optional curated override JSON file.")
+    parser.add_argument(
+        "--allow-quarantine",
+        action="store_true",
+        help="Dry-run only: allow non-empty quarantine list (recorded in manifest).",
+    )
+    args = parser.parse_args(argv)
+
+    overrides = None
+    if args.curated_overrides is not None:
+        overrides = json.loads(args.curated_overrides.read_text(encoding="utf-8"))
+
+    manifest = build_database(
+        args.out,
+        args.manifest,
+        data_version=args.data_version,
+        min_app_version=args.min_app_version,
+        fixtures_dir=args.fixtures_dir,
+        curated_overrides=overrides,
+        gz_out_path=args.gz_out,
+        allow_quarantine=args.allow_quarantine,
+    )
+    summary = {
+        "schema_version": manifest["schema_version"],
+        "data_version": manifest["data_version"],
+        "dry_run": manifest["dry_run"],
+        "signature": manifest["signature"],
+        "raw_size_bytes": manifest["raw_size_bytes"],
+        "gz_size_bytes": manifest["gz_size_bytes"],
+        "raw_sha256": manifest["raw_sha256"],
+        "gz_sha256": manifest["gz_sha256"],
+        "table_counts": manifest["table_counts"],
+        "operator_route_counts": manifest["operator_route_counts"],
+        "quarantine_count": manifest["quarantine_count"],
+        "quarantine_by_module": manifest["quarantine_by_module"],
+        "fts5_trigram_check": manifest["fts5_trigram_check"],
+        "failed_gates": manifest["failed_gates"],
+    }
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0 if not manifest["failed_gates"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

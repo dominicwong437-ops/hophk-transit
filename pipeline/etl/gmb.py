@@ -4,8 +4,8 @@ Enforces:
 - Strict licence_tier == "A" gate from pipeline/source_register.yaml for
   gmb_route, gmb_route_detail, gmb_route_stop, gmb_stop.
 - Regions restricted to HKI, KLN, NT (missing/unknown region quarantined).
-- Strict ASCII-digit int validation on route_id (same helper as seq; rejects
-  missing/None/empty/bool/float/'²' -> quarantine invalid_route_id).
+- Strict ASCII-digit positive int (route_id > 0) validation on route_id (rejects
+  missing/None/empty/bool/float/0/negative/'²' -> quarantine invalid_route_id).
 - Canonical route_uid = "GMB:{route_code}:{bound}:{route_id}" with
   svc_type = str(route_id) and gtfs_id = str(route_id) on insert (exact 1:1
   match with td_gtfs.py). Stores route.route_code = "{region}-{route_code}" to
@@ -218,7 +218,7 @@ def load_gmb_to_sqlite(
             continue
 
         route_id_int = _parse_strict_int(d.get("route_id"))
-        if route_id_int is None:
+        if route_id_int is None or route_id_int <= 0:
             quarantine.append(
                 {
                     "entity": "route_detail",
@@ -370,7 +370,9 @@ def load_gmb_to_sqlite(
         code = code_s.upper() if code_s is not None else ""
         stop_id = _clean_required_str(rs.get("stop_id"))
         route_id_int = _parse_strict_int(rs.get("route_id"))
-        route_id_str = str(route_id_int) if route_id_int is not None else None
+        route_id_str = (
+            str(route_id_int) if (route_id_int is not None and route_id_int > 0) else None
+        )
 
         if region not in VALID_REGIONS:
             quarantine.append(

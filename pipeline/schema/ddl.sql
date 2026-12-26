@@ -1,4 +1,4 @@
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 PRAGMA page_size = 4096;
 PRAGMA journal_mode = DELETE;
 
@@ -65,8 +65,13 @@ CREATE TABLE IF NOT EXISTS stop (
 CREATE TABLE IF NOT EXISTS stop_alias (
     stop_uid TEXT,
     alias TEXT,
+    alias_norm TEXT,
+    lang TEXT,
+    kind TEXT NOT NULL DEFAULT 'source' CHECK (kind IN ('variant', 'curated', 'source')),
+    source_id TEXT,
     PRIMARY KEY (stop_uid, alias)
 );
+CREATE INDEX IF NOT EXISTS idx_stop_alias_norm ON stop_alias(alias_norm);
 
 CREATE TABLE IF NOT EXISTS stop_group (
     group_id TEXT PRIMARY KEY,
@@ -86,8 +91,10 @@ CREATE TABLE IF NOT EXISTS physical_stop_group (
     stop_uid TEXT,
     source_id TEXT,
     PRIMARY KEY (group_id, stop_uid),
-    FOREIGN KEY (group_id) REFERENCES stop_group(group_id)
+    FOREIGN KEY (group_id) REFERENCES stop_group(group_id),
+    FOREIGN KEY (stop_uid) REFERENCES stop(stop_uid)
 );
+CREATE INDEX IF NOT EXISTS idx_physical_stop_group_stop_uid ON physical_stop_group(stop_uid);
 
 CREATE TABLE IF NOT EXISTS route_stop (
     route_uid TEXT,

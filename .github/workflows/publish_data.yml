@@ -81,6 +81,7 @@ jobs:
   publish_live:
     name: Live Fetch, Strict Build, Sign, Release & Pages Flip
     if: ${{ inputs.dry_run == false }}
+    timeout-minutes: 45
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

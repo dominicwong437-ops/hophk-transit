@@ -640,7 +640,9 @@ def test_fetch_live_gzip_403_retry_diag_and_kmb_fallback(tmp_path: Path):
         clock=lambda: now[0],
         sleeper=lambda s: (sleeps.append(s), now.__setitem__(0, now[0] + s)),
     )
-    assert f_ok.min_interval_sec == 1.0
+    assert f_ok.min_interval_sec == 0.2
+    assert f_ok.interval_for_host("data.etabus.gov.hk") == 1.0
+    assert f_ok.interval_for_host("rt.data.gov.hk") == 0.2
     rec = f_ok.fetch_one("kmb_route", "kmb/routes.json")
     assert rec["cached"] is False
     assert attempts[0] == 2
@@ -730,6 +732,170 @@ def test_fetch_live_gzip_403_retry_diag_and_kmb_fallback(tmp_path: Path):
     assert raw_mf["kmb_route_stop_quarantined_count"] == 1
     combined = json.loads((tmp_path / "kmb_fb" / "snapshots" / "kmb" / "route_stops.json").read_text(encoding="utf-8"))
     assert len(combined["data"]) == 1 and combined["data"][0]["route"] == "1A"
+
+
+def test_fetch_live_per_host_pacing_parallel_failfast_and_progress(tmp_path: Path):
+    import threading
+    import time as _time
+
+    # 1. Workflow publish_live timeout-minutes: 45
+    wf = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    assert wf["jobs"]["publish_live"]["timeout-minutes"] == 45
+
+    # 2. Per-host pacing: data.etabus.gov.hk=1.0s, other hosts=0.2s, independent across hosts
+    now = [0.0]
+    sleeps: list[tuple[str, float]] = []
+    cur_host = [""]
+
+    def pacing_transport(url: str, _m: str, _b: bytes | None, _t: float):
+        return 200, b'{"data":[]}', {}
+
+    f_pace = LiveFetcher(
+        tmp_path / "pace",
+        transport=pacing_transport,
+        clock=lambda: now[0],
+        sleeper=lambda s: (sleeps.append((cur_host[0], round(s, 4))), now.__setitem__(0, now[0] + s)),
+    )
+    assert f_pace.min_interval_sec == 0.2
+    assert f_pace.interval_for_host("data.etabus.gov.hk") == 1.0
+    assert f_pace.interval_for_host("data.etagmb.gov.hk") == 0.2
+
+    cur_host[0] = "kmb1"
+    f_pace.fetch_one("kmb_route", "kmb/r.json", use_cache=False)
+    cur_host[0] = "rt1"
+    f_pace.fetch_one("ctb_route", "ctb/r.json", use_cache=False)
+    # Different host right after KMB MUST NOT sleep
+    assert not [s for h, s in sleeps if h == "rt1"]
+    cur_host[0] = "rt2"
+    f_pace.fetch_one("nlb_route", "nlb/r.json", use_cache=False)
+    # Same host rt.data.gov.hk sleeps 0.2s (NOT 1.0s!)
+    assert [s for h, s in sleeps if h == "rt2"] == [0.2]
+    cur_host[0] = "kmb2"
+    f_pace.fetch_one("kmb_stop", "kmb/s.json", use_cache=False)
+    # KMB waited 1.0s since kmb1 (already elapsed 0.2s on rt2 -> sleeps 0.8s)
+    assert [s for h, s in sleeps if h == "kmb2"] == [0.8]
+
+    # 3. Bounded parallelism (<=8) + deterministic output order
+    active = 0
+    max_active = 0
+    act_lock = threading.Lock()
+    items = [f"S{i:02d}" for i in range(12)]
+
+    def parallel_transport(url: str, _m: str, _b: bytes | None, _t: float):
+        nonlocal active, max_active
+        with act_lock:
+            active += 1
+            if active > max_active:
+                max_active = active
+        try:
+            # Make early items slower so completion order != submission order
+            if url.endswith("S00") or url.endswith("S01"):
+                _time.sleep(0.05)
+            else:
+                _time.sleep(0.005)
+            return 200, f'{{"id":"{url.rsplit("/", 1)[-1]}"}}'.encode("utf-8"), {}
+        finally:
+            with act_lock:
+                active -= 1
+
+    f_par = LiveFetcher(
+        tmp_path / "par",
+        min_interval_sec=0.0,
+        host_min_intervals={},
+        transport=parallel_transport,
+    )
+    recs = f_par.fetch_fanout(
+        "ctb_stop",
+        items,
+        lambda sid: f"https://rt.data.gov.hk/v2/transport/citybus/stop/{sid}",
+        lambda sid: f"ctb/{sid}.json",
+        max_workers=20,  # MUST be clamped to <= 8
+    )
+    assert max_active <= 8
+    assert [r["file"] for r in recs] == [f"ctb/{sid}.json" for sid in items]
+
+    # 4. Fail-fast in fetch_fanout: first FetchError aborts remaining work
+    ff_calls: list[str] = []
+    ff_lock = threading.Lock()
+
+    def ff_transport(url: str, _m: str, _b: bytes | None, _t: float):
+        with ff_lock:
+            ff_calls.append(url)
+        if url.endswith("S00"):
+            return 404, b"missing", {}
+        _time.sleep(0.02)
+        return 200, b"{}", {}
+
+    f_ff = LiveFetcher(
+        tmp_path / "ff",
+        min_interval_sec=0.0,
+        host_min_intervals={},
+        max_retries=0,
+        transport=ff_transport,
+    )
+    with pytest.raises(FetchError):
+        f_ff.fetch_fanout(
+            "ctb_stop",
+            [f"S{i:02d}" for i in range(16)],
+            lambda sid: f"https://rt.data.gov.hk/v2/transport/citybus/stop/{sid}",
+            lambda sid: f"ctb/{sid}.json",
+            max_workers=2,
+        )
+    assert len(ff_calls) < 16
+
+    # 5. Progress logs + fail-fast in fetch_all_tier_a_snapshots (no raw_manifest.json on error)
+    gtfs_en_zip = _make_gtfs_zip(FIXTURES_DIR / "gtfs_en")
+    gtfs_tc_zip = _make_gtfs_zip(FIXTURES_DIR / "gtfs_tc")
+    ig_url = "https://data.gov.hk/en-data/dataset/hk-landsd-openmap-development-hkms-digital-geocom/igeocom.json"
+    ok_routes = {
+        "https://static.data.gov.hk/td/pt-headway-en/gtfs.zip": gtfs_en_zip,
+        "https://static.data.gov.hk/td/pt-headway-tc/gtfs.zip": gtfs_tc_zip,
+        "https://data.etabus.gov.hk/v1/transport/kmb/route/": b'{"data":[]}',
+        "https://data.etabus.gov.hk/v1/transport/kmb/stop": b'{"data":[]}',
+        "https://data.etabus.gov.hk/v1/transport/kmb/route-stop": b'{"data":[]}',
+        "https://rt.data.gov.hk/v2/transport/citybus/route/CTB": b'{"data":[]}',
+        "https://rt.data.gov.hk/v2/transport/nlb/route.php?action=list": b'{"routes":[]}',
+        "https://data.etagmb.gov.hk/route": b'{"data":{"routes":{}}}',
+        "https://opendata.mtr.com.hk/data/mtr_lines_and_stations.csv": (FIXTURES_DIR / "mtr_x4" / "mtr_lines_and_stations.csv").read_bytes(),
+        "https://opendata.mtr.com.hk/data/mtr_lines_fares.csv": (FIXTURES_DIR / "mtr_x4" / "mtr_lines_fares.csv").read_bytes(),
+        "https://opendata.mtr.com.hk/data/light_rail_routes_and_stops.csv": (FIXTURES_DIR / "mtr_x4" / "lrt_routes_and_stops.csv").read_bytes(),
+        "https://opendata.mtr.com.hk/data/light_rail_fares.csv": (FIXTURES_DIR / "mtr_x4" / "lrt_fares.csv").read_bytes(),
+        "https://opendata.mtr.com.hk/data/mtr_bus_routes.csv": (FIXTURES_DIR / "mtr_x4" / "mtr_bus_routes.csv").read_bytes(),
+        "https://opendata.mtr.com.hk/data/mtr_bus_stops.csv": (FIXTURES_DIR / "mtr_x4" / "mtr_bus_stops.csv").read_bytes(),
+        ig_url: (FIXTURES_DIR / "mtr_x4" / "landsd_igeocom.json").read_bytes(),
+    }
+    logs: list[str] = []
+
+    def ok_transport(url: str, _m: str, _b: bytes | None, _t: float):
+        if url in ok_routes:
+            return 200, ok_routes[url], {}
+        if "portal.csdi.gov.hk/" in url:
+            return 200, (FIXTURES_DIR / "mtr_x4" / "csdi_mtr_mst.geojson").read_bytes(), {}
+        return 404, b"not found", {}
+
+    f_log = LiveFetcher(
+        tmp_path / "logs_ok",
+        min_interval_sec=0.0,
+        host_min_intervals={},
+        transport=ok_transport,
+    )
+    raw_mf = fetch_all_tier_a_snapshots(
+        f_log,
+        igeocom_url=ig_url,
+        max_workers=8,
+        log_fn=logs.append,
+        progress_every=1,
+    )
+    joined = "\n".join(logs)
+    assert "stage=gtfs start" in joined and "stage=gtfs done" in joined
+    assert "stage=kmb start" in joined and "stage=mtr_x4 done" in joined
+    assert "progress source=" in joined and "retries=" in joined
+    assert "[fetch_live] summary files=" in joined
+    # Deterministic stage ordering in raw_manifest.json
+    sids = [r["source_id"] for r in raw_mf["files"]]
+    assert sids[0] == "td_gtfs_en" and sids[1] == "td_gtfs_tc"
+    assert sids.index("kmb_route") < sids.index("ctb_route") < sids.index("nlb_route") < sids.index("gmb_route") < sids.index("mtr_lines_and_stations")
+
 
 
 

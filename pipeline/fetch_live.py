@@ -16,6 +16,7 @@ Design rules:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import gzip
 import hashlib
 import io
@@ -24,6 +25,7 @@ import os
 import random
 import stat
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -43,6 +45,14 @@ RETRYABLE_HTTP_STATUS = frozenset({403, 429, 500, 502, 503, 504})
 MAX_GTFS_FILES = 100
 MAX_GTFS_UNCOMPRESSED_BYTES = 250 * 1024 * 1024
 MAX_DECOMPRESSED_BYTES = 250 * 1024 * 1024
+DEFAULT_MIN_INTERVAL_SEC = 0.2
+DEFAULT_HOST_MIN_INTERVALS: dict[str, float] = {
+    "data.etabus.gov.hk": 1.0,
+}
+DEFAULT_MAX_WORKERS = 8
+MAX_WORKERS = 8
+PROGRESS_EVERY_FETCHES = 100
+PROGRESS_INTERVAL_SEC = 30.0
 DIAGNOSTIC_HEADERS = ("server", "cf-ray", "x-cache", "via")
 USER_AGENT = "HopHK-Pipeline/1.0 (+https://github.com/dominicwong437-ops/hophk-transit)"
 
@@ -274,7 +284,8 @@ class LiveFetcher:
         out_dir: Path,
         *,
         register_path: Path = DEFAULT_REGISTER_PATH,
-        min_interval_sec: float = 1.0,
+        min_interval_sec: float = DEFAULT_MIN_INTERVAL_SEC,
+        host_min_intervals: dict[str, float] | None = None,
         timeout_sec: float = 30.0,
         max_retries: int = 3,
         backoff_base_sec: float = 0.5,
@@ -287,7 +298,9 @@ class LiveFetcher:
         self.out_dir.mkdir(parents=True, exist_ok=True)
         self._out_dir_resolved = self.out_dir.resolve()
         self.register_path = Path(register_path)
-        self.min_interval_sec = min_interval_sec
+        self.min_interval_sec = float(min_interval_sec)
+        overrides = DEFAULT_HOST_MIN_INTERVALS if host_min_intervals is None else host_min_intervals
+        self.host_min_intervals: dict[str, float] = {k.lower(): float(v) for k, v in overrides.items()}
         self.timeout_sec = timeout_sec
         self.max_retries = max_retries
         self.backoff_base_sec = backoff_base_sec
@@ -296,6 +309,10 @@ class LiveFetcher:
         self.clock = clock
         self.sleeper = sleeper
 
+        self._locks_guard = threading.Lock()
+        self._host_locks: dict[str, threading.Lock] = {}
+        self._state_lock = threading.Lock()
+        self._stats_lock = threading.Lock()
         self._last_host_call: dict[str, float] = {}
         self.state_path = self.out_dir / "resume_state.json"
         self._state: dict[str, dict[str, Any]] = self._load_state()
@@ -305,14 +322,18 @@ class LiveFetcher:
         self.retry_count = 0
         self.bytes_fetched = 0
 
+    def interval_for_host(self, host: str) -> float:
+        return self.host_min_intervals.get(host.lower(), self.min_interval_sec)
+
     def stats(self) -> dict[str, Any]:
-        return {
-            "request_count": self.request_count,
-            "cache_hits": self.cache_hits,
-            "retry_count": self.retry_count,
-            "bytes_fetched": self.bytes_fetched,
-            "elapsed_sec": round(max(0.0, self.clock() - self._start_time), 3),
-        }
+        with self._stats_lock:
+            return {
+                "request_count": self.request_count,
+                "cache_hits": self.cache_hits,
+                "retry_count": self.retry_count,
+                "bytes_fetched": self.bytes_fetched,
+                "elapsed_sec": round(max(0.0, self.clock() - self._start_time), 3),
+            }
 
     def _safe_resolve_path(self, rel_path: str) -> Path:
         if not isinstance(rel_path, str) or not rel_path or "\x00" in rel_path:
@@ -337,18 +358,28 @@ class LiveFetcher:
         _write_json_atomic(self.state_path, self._state)
 
     def _throttle(self, url: str) -> None:
-        host = urllib.parse.urlparse(url).netloc.lower()
-        now = self.clock()
-        last = self._last_host_call.get(host)
-        if last is not None:
-            wait = self.min_interval_sec - (now - last)
-            if wait > 0:
-                self.sleeper(wait)
-        self._last_host_call[host] = self.clock()
+        parsed = urllib.parse.urlparse(url)
+        host = (parsed.hostname or parsed.netloc).lower()
+        with self._locks_guard:
+            hlock = self._host_locks.get(host)
+            if hlock is None:
+                hlock = threading.Lock()
+                self._host_locks[host] = hlock
+        interval = self.interval_for_host(host)
+        with hlock:
+            now = self.clock()
+            last = self._last_host_call.get(host)
+            if last is not None:
+                wait = interval - (now - last)
+                if wait > 0:
+                    self.sleeper(wait)
+            self._last_host_call[host] = self.clock()
 
     def _try_cache(self, cache_key: str) -> dict[str, Any] | None:
-        rec = self._state.get(cache_key)
-        if not isinstance(rec, dict):
+        with self._state_lock:
+            rec = self._state.get(cache_key)
+            rec = dict(rec) if isinstance(rec, dict) else None
+        if rec is None:
             return None
         rel_file = rec.get("file")
         expected_sha = rec.get("sha256")
@@ -360,7 +391,8 @@ class LiveFetcher:
         if _sha256_file(path) != expected_sha:
             # Corrupted cache entry: invalidate and re-fetch.
             return None
-        self.cache_hits += 1
+        with self._stats_lock:
+            self.cache_hits += 1
         return {**rec, "cached": True}
 
     def fetch_one(
@@ -373,8 +405,11 @@ class LiveFetcher:
         body: bytes | None = None,
         cache_key: str | None = None,
         use_cache: bool = True,
+        abort_event: threading.Event | None = None,
     ) -> dict[str, Any]:
         """Fetch a single Tier-A snapshot atomically with retry/backoff/cache/resume."""
+        if abort_event is not None and abort_event.is_set():
+            raise FetchError(f"Aborted before fetching {source_id}")
         meta = require_tier_a_source(source_id, self.register_path)
         registered_url = str(meta["url"])
         url = validate_source_url(url_override or registered_url, registered_url, source_id)
@@ -389,10 +424,13 @@ class LiveFetcher:
 
         last_err: str | None = None
         for attempt in range(self.max_retries + 1):
+            if abort_event is not None and abort_event.is_set():
+                raise FetchError(f"Aborted while fetching {source_id}")
             self._throttle(url)
-            self.request_count += 1
-            if attempt > 0:
-                self.retry_count += 1
+            with self._stats_lock:
+                self.request_count += 1
+                if attempt > 0:
+                    self.retry_count += 1
             try:
                 status, data, headers = self.transport(url, http_method, body, self.timeout_sec)
             except Exception as exc:
@@ -405,7 +443,8 @@ class LiveFetcher:
 
             if 200 <= status < 300:
                 _write_bytes_atomic(dst, data)
-                self.bytes_fetched += len(data)
+                with self._stats_lock:
+                    self.bytes_fetched += len(data)
                 sha = _sha256_bytes(data)
                 rec = {
                     "source_id": source_id,
@@ -417,8 +456,9 @@ class LiveFetcher:
                     "fetched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
                     "cached": False,
                 }
-                self._state[key] = {k: v for k, v in rec.items() if k != "cached"}
-                self._save_state()
+                with self._state_lock:
+                    self._state[key] = {k: v for k, v in rec.items() if k != "cached"}
+                    self._save_state()
                 return rec
 
             last_err = _format_http_error_diag(status, data, headers)
@@ -447,22 +487,61 @@ class LiveFetcher:
         rel_path_builder: Callable[[str], str],
         *,
         use_cache: bool = True,
+        max_workers: int = 1,
+        abort_event: threading.Event | None = None,
     ) -> list[dict[str, Any]]:
-        """Fail-closed per-route/stop fanout using rate-limiting, retry, and resume."""
+        """Fail-closed per-route/stop fanout with bounded parallelism, deterministic order, and resume."""
         require_tier_a_source(source_id, self.register_path)
-        records: list[dict[str, Any]] = []
-        for item in items:
-            url = url_builder(item)
-            rel_path = rel_path_builder(item)
+        if not items:
+            return []
+        workers = max(1, min(int(max_workers), MAX_WORKERS))
+        if workers == 1 or len(items) == 1:
+            records: list[dict[str, Any]] = []
+            for item in items:
+                url = url_builder(item)
+                rel_path = rel_path_builder(item)
+                records.append(self.fetch_one(
+                    source_id,
+                    rel_path,
+                    url_override=url,
+                    cache_key=f"{source_id}:{item}",
+                    use_cache=use_cache,
+                    abort_event=abort_event,
+                ))
+            return records
+
+        local_abort = abort_event or threading.Event()
+        results: list[dict[str, Any] | None] = [None] * len(items)
+
+        def _worker(idx: int, item: str) -> tuple[int, dict[str, Any]]:
+            if local_abort.is_set():
+                raise FetchError(f"Aborted fanout for {source_id}")
             rec = self.fetch_one(
                 source_id,
-                rel_path,
-                url_override=url,
+                rel_path_builder(item),
+                url_override=url_builder(item),
                 cache_key=f"{source_id}:{item}",
                 use_cache=use_cache,
+                abort_event=local_abort,
             )
-            records.append(rec)
-        return records
+            return idx, rec
+
+        first_exc: BaseException | None = None
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+            futures = [ex.submit(_worker, i, item) for i, item in enumerate(items)]
+            for fut in concurrent.futures.as_completed(futures):
+                try:
+                    idx, rec = fut.result()
+                    results[idx] = rec
+                except BaseException as exc:
+                    if first_exc is None:
+                        first_exc = exc
+                        local_abort.set()
+                        for other in futures:
+                            other.cancel()
+        if first_exc is not None:
+            raise first_exc
+        return [r for r in results if r is not None]
 
     def write_raw_manifest(
         self,
@@ -507,196 +586,354 @@ def _read_json_rel(fetcher: LiveFetcher, rel_path: str) -> Any:
         raise FetchError(f"Invalid JSON in fetched snapshot '{rel_path}': {exc}") from exc
 
 
+class _ProgressLogger:
+    """Thread-safe flushed progress logger for stage start/done, periodic ticks, and summary."""
+
+    def __init__(
+        self,
+        fetcher: LiveFetcher,
+        *,
+        log_fn: Callable[[str], None] | None = None,
+        every_n: int = PROGRESS_EVERY_FETCHES,
+        every_sec: float = PROGRESS_INTERVAL_SEC,
+    ) -> None:
+        self._fetcher = fetcher
+        self._log_fn = log_fn or (lambda msg: print(msg, flush=True))
+        self._every_n = max(1, int(every_n))
+        self._every_sec = max(0.0, float(every_sec))
+        self._lock = threading.Lock()
+        self._start = fetcher.clock()
+        self._last_emit = self._start
+
+    def _stats_suffix(self) -> tuple[float, int]:
+        elapsed = round(max(0.0, self._fetcher.clock() - self._start), 2)
+        with self._fetcher._stats_lock:
+            retries = self._fetcher.retry_count
+        return elapsed, retries
+
+    def stage_start(self, stage: str) -> None:
+        with self._lock:
+            elapsed, retries = self._stats_suffix()
+            self._last_emit = self._fetcher.clock()
+            self._log_fn(f"[fetch_live] stage={stage} start elapsed={elapsed}s retries={retries}")
+
+    def stage_done(self, stage: str, files: int) -> None:
+        with self._lock:
+            elapsed, retries = self._stats_suffix()
+            self._last_emit = self._fetcher.clock()
+            self._log_fn(f"[fetch_live] stage={stage} done files={files} elapsed={elapsed}s retries={retries}")
+
+    def tick(self, source_id: str, host: str, done: int, total: int | None = None) -> None:
+        with self._lock:
+            now = self._fetcher.clock()
+            due_count = done > 0 and done % self._every_n == 0
+            due_time = (now - self._last_emit) >= self._every_sec
+            if not (due_count or due_time):
+                return
+            self._last_emit = now
+            elapsed = round(max(0.0, now - self._start), 2)
+            with self._fetcher._stats_lock:
+                retries = self._fetcher.retry_count
+            total_s = str(total) if total is not None else "?"
+            self._log_fn(
+                f"[fetch_live] progress source={source_id} host={host} done={done}/{total_s} "
+                f"elapsed={elapsed}s retries={retries}"
+            )
+
+    def summary(self, file_count: int, stats: dict[str, Any]) -> None:
+        with self._lock:
+            self._log_fn(
+                f"[fetch_live] summary files={file_count} requests={stats['request_count']} "
+                f"cache_hits={stats['cache_hits']} retries={stats['retry_count']} "
+                f"bytes={stats['bytes_fetched']} elapsed={stats['elapsed_sec']}s"
+            )
+
+
 def fetch_all_tier_a_snapshots(
     fetcher: LiveFetcher,
     *,
     igeocom_url: str | None = None,
     use_cache: bool = True,
+    max_workers: int = DEFAULT_MAX_WORKERS,
+    log_fn: Callable[[str], None] | None = None,
+    progress_every: int = PROGRESS_EVERY_FETCHES,
+    progress_interval_sec: float = PROGRESS_INTERVAL_SEC,
 ) -> dict[str, Any]:
     """Fetch all Tier-A sources and materialize exact snapshot layout for all 7 ETL loaders.
 
-    Layout under fetcher.out_dir / "snapshots":
-      gtfs_en/*.txt, gtfs_tc/*.txt, kmb/{routes,stops,route_stops}.json,
-      ctb/{routes,stops,route_stops}.json, nlb/{routes,stops}.json,
-      gmb/{routes,route_details,route_stops,stops}.json,
-      mtr_x4/{mtr_lines_and_stations.csv,mtr_lines_fares.csv,lrt_routes_and_stops.csv,
-              lrt_fares.csv,mtr_bus_routes.csv,mtr_bus_stops.csv,
-              csdi_mtr_mst.geojson,landsd_igeocom.json}
+    Runs the 6 operator stages across a bounded thread pool (<= 8 workers) with strict
+    per-host pacing locks, fail-fast cancellation on the first error, deterministic
+    record/manifest ordering, and flushed progress logging.
     Fails closed on any fetch/parse/zip error without writing raw_manifest.json.
     """
-    records: list[dict[str, Any]] = []
     snap_dir = fetcher.out_dir / "snapshots"
+    workers = max(1, min(int(max_workers), MAX_WORKERS))
+    abort_event = threading.Event()
+    progress = _ProgressLogger(
+        fetcher,
+        log_fn=log_fn,
+        every_n=progress_every,
+        every_sec=progress_interval_sec,
+    )
 
-    # 1. TD GTFS EN & TC (safe unzip with zip-slip guard)
-    for sid, sub in (("td_gtfs_en", "gtfs_en"), ("td_gtfs_tc", "gtfs_tc")):
-        rec = fetcher.fetch_one(sid, f"raw/{sid}.zip", use_cache=use_cache)
-        records.append(rec)
-        zip_bytes = fetcher._safe_resolve_path(rec["file"]).read_bytes()
-        safe_unzip_gtfs(zip_bytes, snap_dir / sub)
-
-    # 2. KMB/LWB bulk JSON (with per-route fallback if bulk route-stop returns 403)
-    kmb_route_rec = fetcher.fetch_one("kmb_route", "snapshots/kmb/routes.json", use_cache=use_cache)
-    records.append(kmb_route_rec)
-    kmb_stop_rec = fetcher.fetch_one("kmb_stop", "snapshots/kmb/stops.json", use_cache=use_cache)
-    records.append(kmb_stop_rec)
     kmb_fallback_meta: dict[str, Any] = {}
-    try:
-        kmb_rs_rec = fetcher.fetch_one("kmb_route_stop", "snapshots/kmb/route_stops.json", use_cache=use_cache)
-        records.append(kmb_rs_rec)
-    except FetchError as exc:
-        if "http_403" not in str(exc):
-            raise
-        kmb_routes_raw = _read_json_rel(fetcher, kmb_route_rec["file"]).get("data", [])
-        kmb_rs_combined: list[dict[str, Any]] = []
-        kmb_rs_quarantined: list[dict[str, Any]] = []
-        kmb_rs_routes_ok = 0
-        for r in kmb_routes_raw if isinstance(kmb_routes_raw, list) else []:
-            rcode = str(r.get("route", "")).strip().upper()
-            bound = str(r.get("bound", "")).strip().upper()
-            svc = str(r.get("service_type", "")).strip()
-            direction = "outbound" if bound == "O" else "inbound" if bound == "I" else ""
-            if not rcode or not direction or not svc.isdigit():
-                kmb_rs_quarantined.append({
-                    "route": rcode,
-                    "bound": bound,
-                    "service_type": svc,
-                    "reason": "invalid_kmb_route_key",
-                })
-                continue
-            r_q = urllib.parse.quote(rcode, safe="")
-            s_q = urllib.parse.quote(svc, safe="")
-            rs_rec = fetcher.fetch_one(
-                "kmb_route_stop",
-                f"raw/kmb_rs/{r_q}_{bound}_{s_q}.json",
-                url_override=f"https://data.etabus.gov.hk/v1/transport/kmb/route-stop/{r_q}/{direction}/{s_q}",
-                cache_key=f"kmb_route_stop:{r_q}:{bound}:{s_q}",
-                use_cache=use_cache,
-            )
-            records.append(rs_rec)
-            rs_rows = _read_json_rel(fetcher, rs_rec["file"]).get("data", [])
-            if isinstance(rs_rows, list):
-                kmb_rs_combined.extend(rs_rows)
-            kmb_rs_routes_ok += 1
-        rs_bytes = (json.dumps({"type": "RouteStopList", "data": kmb_rs_combined}, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-        rs_dst = fetcher._safe_resolve_path("snapshots/kmb/route_stops.json")
-        _write_bytes_atomic(rs_dst, rs_bytes)
-        kmb_fallback_meta = {
-            "kmb_route_stop_fallback": True,
-            "kmb_route_stop_fallback_routes": kmb_rs_routes_ok,
-            "kmb_route_stop_quarantined_count": len(kmb_rs_quarantined),
-        }
-        if kmb_rs_quarantined:
-            _write_json_atomic(fetcher.out_dir / "raw" / "kmb_route_stop_quarantined.json", kmb_rs_quarantined)
-            kmb_fallback_meta["kmb_route_stop_quarantined"] = kmb_rs_quarantined
-
-    # 3. CTB route list -> per-(route, direction) route-stops -> per-stop metadata
-    ctb_route_rec = fetcher.fetch_one("ctb_route", "raw/ctb_routes.json", use_cache=use_cache)
-    records.append(ctb_route_rec)
-    ctb_routes_raw = _read_json_rel(fetcher, ctb_route_rec["file"]).get("data", [])
-    ctb_route_entries: list[dict[str, Any]] = []
-    ctb_route_stops: list[dict[str, Any]] = []
-    ctb_stop_ids: set[str] = set()
-    for r in ctb_routes_raw:
-        rcode = str(r.get("route", "")).strip().upper()
-        if not rcode:
-            continue
-        for direction, bound_code in (("outbound", "O"), ("inbound", "I")):
-            rs_rec = fetcher.fetch_one(
-                "ctb_route_stop",
-                f"raw/ctb_rs/{rcode}_{bound_code}.json",
-                url_override=f"https://rt.data.gov.hk/v2/transport/citybus/route-stop/CTB/{urllib.parse.quote(rcode, safe='')}/{direction}",
-                cache_key=f"ctb_route_stop:{rcode}:{direction}",
-                use_cache=use_cache,
-            )
-            records.append(rs_rec)
-            rs_data = _read_json_rel(fetcher, rs_rec["file"]).get("data", [])
-            if rs_data:
-                ctb_route_entries.append({
-                    **r,
-                    "co": "CTB",
-                    "route": rcode,
-                    "bound": r.get("bound") or bound_code,
-                })
-                for row in rs_data:
-                    ctb_route_stops.append(row)
-                    sid_val = str(row.get("stop", "")).strip()
-                    if sid_val:
-                        ctb_stop_ids.add(sid_val)
-    ctb_stops: list[dict[str, Any]] = []
-    for sid_val in sorted(ctb_stop_ids):
-        s_rec = fetcher.fetch_one(
-            "ctb_stop",
-            f"raw/ctb_stop/{sid_val}.json",
-            url_override=f"https://rt.data.gov.hk/v2/transport/citybus/stop/{urllib.parse.quote(sid_val, safe='')}",
-            cache_key=f"ctb_stop:{sid_val}",
-            use_cache=use_cache,
-        )
-        records.append(s_rec)
-        s_payload = _read_json_rel(fetcher, s_rec["file"]).get("data")
-        if isinstance(s_payload, dict) and s_payload:
-            ctb_stops.append(s_payload)
-    _write_json_atomic(snap_dir / "ctb" / "routes.json", {"type": "RouteList", "version": "2.0", "data": ctb_route_entries})
-    _write_json_atomic(snap_dir / "ctb" / "route_stops.json", {"type": "RouteStop", "version": "2.0", "data": ctb_route_stops})
-    _write_json_atomic(snap_dir / "ctb" / "stops.json", {"type": "StopList", "version": "2.0", "data": ctb_stops})
-
-    # 4. NLB route list -> per-route stops
-    nlb_route_rec = fetcher.fetch_one("nlb_route", "snapshots/nlb/routes.json", use_cache=use_cache)
-    records.append(nlb_route_rec)
-    nlb_routes = _read_json_rel(fetcher, nlb_route_rec["file"]).get("routes", [])
-    nlb_route_stops: dict[str, list[dict[str, Any]]] = {}
-    for r in nlb_routes:
-        rid = str(r.get("routeId", "")).strip()
-        if not rid:
-            continue
-        ns_rec = fetcher.fetch_one(
-            "nlb_stop",
-            f"raw/nlb_stop/{rid}.json",
-            url_override=f"https://rt.data.gov.hk/v2/transport/nlb/stop.php?action=list&routeId={urllib.parse.quote(rid, safe='')}",
-            cache_key=f"nlb_stop:{rid}",
-            use_cache=use_cache,
-        )
-        records.append(ns_rec)
-        nlb_route_stops[rid] = _read_json_rel(fetcher, ns_rec["file"]).get("stops", [])
-    _write_json_atomic(snap_dir / "nlb" / "stops.json", {"routeStops": nlb_route_stops})
-
-    # 5. GMB route list -> per-(region, route_code) detail -> per-(route_id, route_seq) route-stops -> per-stop
-    gmb_route_rec = fetcher.fetch_one("gmb_route", "raw/gmb_routes.json", use_cache=use_cache)
-    records.append(gmb_route_rec)
-    gmb_raw_data = _read_json_rel(fetcher, gmb_route_rec["file"]).get("data", {})
-    gmb_route_pairs: list[tuple[str, str]] = []
-    if isinstance(gmb_raw_data, dict) and isinstance(gmb_raw_data.get("routes"), dict):
-        for reg, codes in sorted(gmb_raw_data["routes"].items()):
-            for code in codes:
-                gmb_route_pairs.append((str(reg).upper(), str(code).upper()))
-    elif isinstance(gmb_raw_data, list):
-        for item in gmb_raw_data:
-            gmb_route_pairs.append((str(item.get("region", "")).upper(), str(item.get("route_code", "")).upper()))
-    gmb_routes_norm = [{"region": reg, "route_code": code} for reg, code in gmb_route_pairs if reg and code]
-    gmb_details: list[dict[str, Any]] = []
-    gmb_route_stops: list[dict[str, Any]] = []
-    gmb_stop_ids: set[str] = set()
     gmb_quarantined: list[dict[str, Any]] = []
-    for r_item in gmb_routes_norm:
-        reg, code = r_item["region"], r_item["route_code"]
-        d_rec = fetcher.fetch_one(
-            "gmb_route_detail",
-            f"raw/gmb_detail/{urllib.parse.quote(reg, safe='')}_{urllib.parse.quote(code, safe='')}.json",
-            url_override=f"https://data.etagmb.gov.hk/route/{urllib.parse.quote(reg, safe='')}/{urllib.parse.quote(code, safe='')}",
-            cache_key=f"gmb_route_detail:{reg}:{code}",
-            use_cache=use_cache,
-        )
-        records.append(d_rec)
-        d_data = _read_json_rel(fetcher, d_rec["file"]).get("data", [])
-        for d in d_data if isinstance(d_data, list) else []:
-            raw_rid = d.get("route_id")
-            rid_int = _parse_positive_int(raw_rid)
-            dirs = d.get("directions")
-            if isinstance(dirs, list):
-                for dr in dirs:
-                    raw_rseq = dr.get("route_seq")
+    meta_lock = threading.Lock()
+
+    def _stage_gtfs() -> list[dict[str, Any]]:
+        progress.stage_start("gtfs")
+        recs: list[dict[str, Any]] = []
+        items = (("td_gtfs_en", "gtfs_en"), ("td_gtfs_tc", "gtfs_tc"))
+        for idx, (sid, sub) in enumerate(items, 1):
+            rec = fetcher.fetch_one(sid, f"raw/{sid}.zip", use_cache=use_cache, abort_event=abort_event)
+            recs.append(rec)
+            host = (urllib.parse.urlparse(rec["url"]).hostname or "").lower()
+            progress.tick(sid, host, idx, len(items))
+            zip_bytes = fetcher._safe_resolve_path(rec["file"]).read_bytes()
+            safe_unzip_gtfs(zip_bytes, snap_dir / sub)
+        progress.stage_done("gtfs", len(recs))
+        return recs
+
+    def _stage_kmb() -> list[dict[str, Any]]:
+        nonlocal kmb_fallback_meta
+        progress.stage_start("kmb")
+        recs: list[dict[str, Any]] = []
+        kmb_route_rec = fetcher.fetch_one("kmb_route", "snapshots/kmb/routes.json", use_cache=use_cache, abort_event=abort_event)
+        recs.append(kmb_route_rec)
+        kmb_stop_rec = fetcher.fetch_one("kmb_stop", "snapshots/kmb/stops.json", use_cache=use_cache, abort_event=abort_event)
+        recs.append(kmb_stop_rec)
+        try:
+            kmb_rs_rec = fetcher.fetch_one("kmb_route_stop", "snapshots/kmb/route_stops.json", use_cache=use_cache, abort_event=abort_event)
+            recs.append(kmb_rs_rec)
+        except FetchError as exc:
+            if abort_event.is_set() or "http_403" not in str(exc):
+                raise
+            kmb_routes_raw = _read_json_rel(fetcher, kmb_route_rec["file"]).get("data", [])
+            kmb_rs_combined: list[dict[str, Any]] = []
+            kmb_rs_quarantined: list[dict[str, Any]] = []
+            kmb_rs_routes_ok = 0
+            total_kmb = len(kmb_routes_raw) if isinstance(kmb_routes_raw, list) else 0
+            for idx, r in enumerate(kmb_routes_raw if isinstance(kmb_routes_raw, list) else [], 1):
+                rcode = str(r.get("route", "")).strip().upper()
+                bound = str(r.get("bound", "")).strip().upper()
+                svc = str(r.get("service_type", "")).strip()
+                direction = "outbound" if bound == "O" else "inbound" if bound == "I" else ""
+                if not rcode or not direction or not svc.isdigit():
+                    kmb_rs_quarantined.append({
+                        "route": rcode,
+                        "bound": bound,
+                        "service_type": svc,
+                        "reason": "invalid_kmb_route_key",
+                    })
+                    continue
+                r_q = urllib.parse.quote(rcode, safe="")
+                s_q = urllib.parse.quote(svc, safe="")
+                rs_rec = fetcher.fetch_one(
+                    "kmb_route_stop",
+                    f"raw/kmb_rs/{r_q}_{bound}_{s_q}.json",
+                    url_override=f"https://data.etabus.gov.hk/v1/transport/kmb/route-stop/{r_q}/{direction}/{s_q}",
+                    cache_key=f"kmb_route_stop:{r_q}:{bound}:{s_q}",
+                    use_cache=use_cache,
+                    abort_event=abort_event,
+                )
+                recs.append(rs_rec)
+                progress.tick("kmb_route_stop", "data.etabus.gov.hk", idx, total_kmb)
+                rs_rows = _read_json_rel(fetcher, rs_rec["file"]).get("data", [])
+                if isinstance(rs_rows, list):
+                    kmb_rs_combined.extend(rs_rows)
+                kmb_rs_routes_ok += 1
+            rs_bytes = (json.dumps({"type": "RouteStopList", "data": kmb_rs_combined}, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+            rs_dst = fetcher._safe_resolve_path("snapshots/kmb/route_stops.json")
+            _write_bytes_atomic(rs_dst, rs_bytes)
+            fb_meta: dict[str, Any] = {
+                "kmb_route_stop_fallback": True,
+                "kmb_route_stop_fallback_routes": kmb_rs_routes_ok,
+                "kmb_route_stop_quarantined_count": len(kmb_rs_quarantined),
+            }
+            if kmb_rs_quarantined:
+                _write_json_atomic(fetcher.out_dir / "raw" / "kmb_route_stop_quarantined.json", kmb_rs_quarantined)
+                fb_meta["kmb_route_stop_quarantined"] = kmb_rs_quarantined
+            with meta_lock:
+                kmb_fallback_meta = fb_meta
+        progress.stage_done("kmb", len(recs))
+        return recs
+
+    def _stage_ctb() -> list[dict[str, Any]]:
+        progress.stage_start("ctb")
+        recs: list[dict[str, Any]] = []
+        ctb_route_rec = fetcher.fetch_one("ctb_route", "raw/ctb_routes.json", use_cache=use_cache, abort_event=abort_event)
+        recs.append(ctb_route_rec)
+        ctb_routes_raw = _read_json_rel(fetcher, ctb_route_rec["file"]).get("data", [])
+        ctb_route_entries: list[dict[str, Any]] = []
+        ctb_route_stops: list[dict[str, Any]] = []
+        ctb_stop_ids: set[str] = set()
+        rs_total = len(ctb_routes_raw) * 2
+        rs_done = 0
+        for r in ctb_routes_raw:
+            rcode = str(r.get("route", "")).strip().upper()
+            if not rcode:
+                continue
+            for direction, bound_code in (("outbound", "O"), ("inbound", "I")):
+                rs_rec = fetcher.fetch_one(
+                    "ctb_route_stop",
+                    f"raw/ctb_rs/{rcode}_{bound_code}.json",
+                    url_override=f"https://rt.data.gov.hk/v2/transport/citybus/route-stop/CTB/{urllib.parse.quote(rcode, safe='')}/{direction}",
+                    cache_key=f"ctb_route_stop:{rcode}:{direction}",
+                    use_cache=use_cache,
+                    abort_event=abort_event,
+                )
+                recs.append(rs_rec)
+                rs_done += 1
+                progress.tick("ctb_route_stop", "rt.data.gov.hk", rs_done, rs_total)
+                rs_data = _read_json_rel(fetcher, rs_rec["file"]).get("data", [])
+                if rs_data:
+                    ctb_route_entries.append({
+                        **r,
+                        "co": "CTB",
+                        "route": rcode,
+                        "bound": r.get("bound") or bound_code,
+                    })
+                    for row in rs_data:
+                        ctb_route_stops.append(row)
+                        sid_val = str(row.get("stop", "")).strip()
+                        if sid_val:
+                            ctb_stop_ids.add(sid_val)
+        ctb_stops: list[dict[str, Any]] = []
+        sorted_stops = sorted(ctb_stop_ids)
+        for idx, sid_val in enumerate(sorted_stops, 1):
+            s_rec = fetcher.fetch_one(
+                "ctb_stop",
+                f"raw/ctb_stop/{sid_val}.json",
+                url_override=f"https://rt.data.gov.hk/v2/transport/citybus/stop/{urllib.parse.quote(sid_val, safe='')}",
+                cache_key=f"ctb_stop:{sid_val}",
+                use_cache=use_cache,
+                abort_event=abort_event,
+            )
+            recs.append(s_rec)
+            progress.tick("ctb_stop", "rt.data.gov.hk", idx, len(sorted_stops))
+            s_payload = _read_json_rel(fetcher, s_rec["file"]).get("data")
+            if isinstance(s_payload, dict) and s_payload:
+                ctb_stops.append(s_payload)
+        _write_json_atomic(snap_dir / "ctb" / "routes.json", {"type": "RouteList", "version": "2.0", "data": ctb_route_entries})
+        _write_json_atomic(snap_dir / "ctb" / "route_stops.json", {"type": "RouteStop", "version": "2.0", "data": ctb_route_stops})
+        _write_json_atomic(snap_dir / "ctb" / "stops.json", {"type": "StopList", "version": "2.0", "data": ctb_stops})
+        progress.stage_done("ctb", len(recs))
+        return recs
+
+    def _stage_nlb() -> list[dict[str, Any]]:
+        progress.stage_start("nlb")
+        recs: list[dict[str, Any]] = []
+        nlb_route_rec = fetcher.fetch_one("nlb_route", "snapshots/nlb/routes.json", use_cache=use_cache, abort_event=abort_event)
+        recs.append(nlb_route_rec)
+        nlb_routes = _read_json_rel(fetcher, nlb_route_rec["file"]).get("routes", [])
+        nlb_route_stops: dict[str, list[dict[str, Any]]] = {}
+        for idx, r in enumerate(nlb_routes, 1):
+            rid = str(r.get("routeId", "")).strip()
+            if not rid:
+                continue
+            ns_rec = fetcher.fetch_one(
+                "nlb_stop",
+                f"raw/nlb_stop/{rid}.json",
+                url_override=f"https://rt.data.gov.hk/v2/transport/nlb/stop.php?action=list&routeId={urllib.parse.quote(rid, safe='')}",
+                cache_key=f"nlb_stop:{rid}",
+                use_cache=use_cache,
+                abort_event=abort_event,
+            )
+            recs.append(ns_rec)
+            progress.tick("nlb_stop", "rt.data.gov.hk", idx, len(nlb_routes))
+            nlb_route_stops[rid] = _read_json_rel(fetcher, ns_rec["file"]).get("stops", [])
+        _write_json_atomic(snap_dir / "nlb" / "stops.json", {"routeStops": nlb_route_stops})
+        progress.stage_done("nlb", len(recs))
+        return recs
+
+    def _stage_gmb() -> list[dict[str, Any]]:
+        nonlocal gmb_quarantined
+        progress.stage_start("gmb")
+        recs: list[dict[str, Any]] = []
+        gmb_route_rec = fetcher.fetch_one("gmb_route", "raw/gmb_routes.json", use_cache=use_cache, abort_event=abort_event)
+        recs.append(gmb_route_rec)
+        gmb_raw_data = _read_json_rel(fetcher, gmb_route_rec["file"]).get("data", {})
+        gmb_route_pairs: list[tuple[str, str]] = []
+        if isinstance(gmb_raw_data, dict) and isinstance(gmb_raw_data.get("routes"), dict):
+            for reg, codes in sorted(gmb_raw_data["routes"].items()):
+                for code in codes:
+                    gmb_route_pairs.append((str(reg).upper(), str(code).upper()))
+        elif isinstance(gmb_raw_data, list):
+            for item in gmb_raw_data:
+                gmb_route_pairs.append((str(item.get("region", "")).upper(), str(item.get("route_code", "")).upper()))
+        gmb_routes_norm = [{"region": reg, "route_code": code} for reg, code in gmb_route_pairs if reg and code]
+        gmb_details: list[dict[str, Any]] = []
+        gmb_route_stops: list[dict[str, Any]] = []
+        gmb_stop_ids: set[str] = set()
+        local_quarantined: list[dict[str, Any]] = []
+        for idx, r_item in enumerate(gmb_routes_norm, 1):
+            reg, code = r_item["region"], r_item["route_code"]
+            d_rec = fetcher.fetch_one(
+                "gmb_route_detail",
+                f"raw/gmb_detail/{urllib.parse.quote(reg, safe='')}_{urllib.parse.quote(code, safe='')}.json",
+                url_override=f"https://data.etagmb.gov.hk/route/{urllib.parse.quote(reg, safe='')}/{urllib.parse.quote(code, safe='')}",
+                cache_key=f"gmb_route_detail:{reg}:{code}",
+                use_cache=use_cache,
+                abort_event=abort_event,
+            )
+            recs.append(d_rec)
+            progress.tick("gmb_route_detail", "data.etagmb.gov.hk", idx, len(gmb_routes_norm))
+            d_data = _read_json_rel(fetcher, d_rec["file"]).get("data", [])
+            for d in d_data if isinstance(d_data, list) else []:
+                raw_rid = d.get("route_id")
+                rid_int = _parse_positive_int(raw_rid)
+                dirs = d.get("directions")
+                if isinstance(dirs, list):
+                    for dr in dirs:
+                        raw_rseq = dr.get("route_seq")
+                        rseq_int = _parse_positive_int(raw_rseq)
+                        if rid_int is None or rseq_int is None:
+                            local_quarantined.append({
+                                "region": reg,
+                                "route_code": code,
+                                "route_id": raw_rid,
+                                "route_seq": raw_rseq,
+                                "reason": "invalid_gmb_route_id_or_seq",
+                            })
+                            continue
+                        rid_q = urllib.parse.quote(str(rid_int), safe="")
+                        rseq_q = urllib.parse.quote(str(rseq_int), safe="")
+                        gmb_details.append({
+                            "route_id": rid_int,
+                            "region": reg,
+                            "route_code": code,
+                            "route_seq": rseq_int,
+                            "orig_tc": dr.get("orig_tc", ""),
+                            "orig_en": dr.get("orig_en", ""),
+                            "dest_tc": dr.get("dest_tc", ""),
+                            "dest_en": dr.get("dest_en", ""),
+                        })
+                        rs_rec = fetcher.fetch_one(
+                            "gmb_route_stop",
+                            f"raw/gmb_rs/{rid_q}_{rseq_q}.json",
+                            url_override=f"https://data.etagmb.gov.hk/route-stop/{rid_q}/{rseq_q}",
+                            cache_key=f"gmb_route_stop:{rid_q}:{rseq_q}",
+                            use_cache=use_cache,
+                            abort_event=abort_event,
+                        )
+                        recs.append(rs_rec)
+                        rs_list = _read_json_rel(fetcher, rs_rec["file"]).get("data", {}).get("route_stops", [])
+                        for rs in rs_list:
+                            gmb_route_stops.append({
+                                "route_id": rid_int,
+                                "region": reg,
+                                "route_code": code,
+                                "route_seq": rseq_int,
+                                "stop_seq": rs.get("stop_seq"),
+                                "stop_id": rs.get("stop_id"),
+                            })
+                            if rs.get("stop_id") is not None:
+                                gmb_stop_ids.add(str(rs["stop_id"]))
+                else:
+                    raw_rseq = d.get("route_seq")
                     rseq_int = _parse_positive_int(raw_rseq)
                     if rid_int is None or rseq_int is None:
-                        gmb_quarantined.append({
+                        local_quarantined.append({
                             "region": reg,
                             "route_code": code,
                             "route_id": raw_rid,
@@ -706,25 +943,18 @@ def fetch_all_tier_a_snapshots(
                         continue
                     rid_q = urllib.parse.quote(str(rid_int), safe="")
                     rseq_q = urllib.parse.quote(str(rseq_int), safe="")
-                    gmb_details.append({
-                        "route_id": rid_int,
-                        "region": reg,
-                        "route_code": code,
-                        "route_seq": rseq_int,
-                        "orig_tc": dr.get("orig_tc", ""),
-                        "orig_en": dr.get("orig_en", ""),
-                        "dest_tc": dr.get("dest_tc", ""),
-                        "dest_en": dr.get("dest_en", ""),
-                    })
+                    gmb_details.append({**d, "route_id": rid_int, "route_seq": rseq_int})
                     rs_rec = fetcher.fetch_one(
                         "gmb_route_stop",
                         f"raw/gmb_rs/{rid_q}_{rseq_q}.json",
                         url_override=f"https://data.etagmb.gov.hk/route-stop/{rid_q}/{rseq_q}",
                         cache_key=f"gmb_route_stop:{rid_q}:{rseq_q}",
                         use_cache=use_cache,
+                        abort_event=abort_event,
                     )
-                    records.append(rs_rec)
-                    rs_list = _read_json_rel(fetcher, rs_rec["file"]).get("data", {}).get("route_stops", [])
+                    recs.append(rs_rec)
+                    rs_payload = _read_json_rel(fetcher, rs_rec["file"]).get("data", {})
+                    rs_list = rs_payload.get("route_stops", []) if isinstance(rs_payload, dict) else rs_payload
                     for rs in rs_list:
                         gmb_route_stops.append({
                             "route_id": rid_int,
@@ -736,114 +966,133 @@ def fetch_all_tier_a_snapshots(
                         })
                         if rs.get("stop_id") is not None:
                             gmb_stop_ids.add(str(rs["stop_id"]))
-            else:
-                raw_rseq = d.get("route_seq")
-                rseq_int = _parse_positive_int(raw_rseq)
-                if rid_int is None or rseq_int is None:
-                    gmb_quarantined.append({
-                        "region": reg,
-                        "route_code": code,
-                        "route_id": raw_rid,
-                        "route_seq": raw_rseq,
-                        "reason": "invalid_gmb_route_id_or_seq",
-                    })
-                    continue
-                rid_q = urllib.parse.quote(str(rid_int), safe="")
-                rseq_q = urllib.parse.quote(str(rseq_int), safe="")
-                gmb_details.append({**d, "route_id": rid_int, "route_seq": rseq_int})
-                rs_rec = fetcher.fetch_one(
-                    "gmb_route_stop",
-                    f"raw/gmb_rs/{rid_q}_{rseq_q}.json",
-                    url_override=f"https://data.etagmb.gov.hk/route-stop/{rid_q}/{rseq_q}",
-                    cache_key=f"gmb_route_stop:{rid_q}:{rseq_q}",
-                    use_cache=use_cache,
-                )
-                records.append(rs_rec)
-                rs_payload = _read_json_rel(fetcher, rs_rec["file"]).get("data", {})
-                rs_list = rs_payload.get("route_stops", []) if isinstance(rs_payload, dict) else rs_payload
-                for rs in rs_list:
-                    gmb_route_stops.append({
-                        "route_id": rid_int,
-                        "region": reg,
-                        "route_code": code,
-                        "route_seq": rseq_int,
-                        "stop_seq": rs.get("stop_seq"),
-                        "stop_id": rs.get("stop_id"),
-                    })
-                    if rs.get("stop_id") is not None:
-                        gmb_stop_ids.add(str(rs["stop_id"]))
-    gmb_stops: list[dict[str, Any]] = []
-    for sid_val in sorted(gmb_stop_ids):
-        gs_rec = fetcher.fetch_one(
-            "gmb_stop",
-            f"raw/gmb_stop/{urllib.parse.quote(sid_val, safe='')}.json",
-            url_override=f"https://data.etagmb.gov.hk/stop/{urllib.parse.quote(sid_val, safe='')}",
-            cache_key=f"gmb_stop:{sid_val}",
-            use_cache=use_cache,
+        gmb_stops: list[dict[str, Any]] = []
+        sorted_gmb_stops = sorted(gmb_stop_ids)
+        for idx, sid_val in enumerate(sorted_gmb_stops, 1):
+            gs_rec = fetcher.fetch_one(
+                "gmb_stop",
+                f"raw/gmb_stop/{urllib.parse.quote(sid_val, safe='')}.json",
+                url_override=f"https://data.etagmb.gov.hk/stop/{urllib.parse.quote(sid_val, safe='')}",
+                cache_key=f"gmb_stop:{sid_val}",
+                use_cache=use_cache,
+                abort_event=abort_event,
+            )
+            recs.append(gs_rec)
+            progress.tick("gmb_stop", "data.etagmb.gov.hk", idx, len(sorted_gmb_stops))
+            gs_data = _read_json_rel(fetcher, gs_rec["file"]).get("data", {})
+            coords = (gs_data.get("coordinates") or {}).get("wgs84") or {}
+            lat = gs_data.get("lat", coords.get("latitude"))
+            lon = gs_data.get("lon", gs_data.get("long", coords.get("longitude")))
+            gmb_stops.append({
+                "stop_id": int(sid_val) if sid_val.isdigit() else sid_val,
+                "name_tc": gs_data.get("name_tc", ""),
+                "name_en": gs_data.get("name_en", ""),
+                "lat": lat,
+                "lon": lon,
+            })
+        _write_json_atomic(snap_dir / "gmb" / "routes.json", {"type": "GMBRouteList", "data": gmb_routes_norm})
+        _write_json_atomic(snap_dir / "gmb" / "route_details.json", {"type": "GMBRouteDetail", "data": gmb_details})
+        _write_json_atomic(snap_dir / "gmb" / "route_stops.json", {"type": "GMBRouteStop", "data": gmb_route_stops})
+        _write_json_atomic(snap_dir / "gmb" / "stops.json", {"type": "GMBStop", "data": gmb_stops})
+        with meta_lock:
+            gmb_quarantined = local_quarantined
+        progress.stage_done("gmb", len(recs))
+        return recs
+
+    def _stage_mtr_x4() -> list[dict[str, Any]]:
+        progress.stage_start("mtr_x4")
+        recs: list[dict[str, Any]] = []
+        csv_items = (
+            ("mtr_lines_and_stations", "mtr_lines_and_stations.csv"),
+            ("mtr_lines_fares", "mtr_lines_fares.csv"),
+            ("lrt_routes_and_stops", "lrt_routes_and_stops.csv"),
+            ("lrt_fares", "lrt_fares.csv"),
+            ("mtr_bus_routes", "mtr_bus_routes.csv"),
+            ("mtr_bus_stops", "mtr_bus_stops.csv"),
         )
-        records.append(gs_rec)
-        gs_data = _read_json_rel(fetcher, gs_rec["file"]).get("data", {})
-        coords = (gs_data.get("coordinates") or {}).get("wgs84") or {}
-        lat = gs_data.get("lat", coords.get("latitude"))
-        lon = gs_data.get("lon", gs_data.get("long", coords.get("longitude")))
-        gmb_stops.append({
-            "stop_id": int(sid_val) if sid_val.isdigit() else sid_val,
-            "name_tc": gs_data.get("name_tc", ""),
-            "name_en": gs_data.get("name_en", ""),
-            "lat": lat,
-            "lon": lon,
-        })
-    _write_json_atomic(snap_dir / "gmb" / "routes.json", {"type": "GMBRouteList", "data": gmb_routes_norm})
-    _write_json_atomic(snap_dir / "gmb" / "route_details.json", {"type": "GMBRouteDetail", "data": gmb_details})
-    _write_json_atomic(snap_dir / "gmb" / "route_stops.json", {"type": "GMBRouteStop", "data": gmb_route_stops})
-    _write_json_atomic(snap_dir / "gmb" / "stops.json", {"type": "GMBStop", "data": gmb_stops})
+        for idx, (sid, fname) in enumerate(csv_items, 1):
+            rec = fetcher.fetch_one(sid, f"snapshots/mtr_x4/{fname}", use_cache=use_cache, abort_event=abort_event)
+            recs.append(rec)
+            progress.tick(sid, "opendata.mtr.com.hk", idx, len(csv_items))
 
-    # 6. MTRx4 CSVs + CSDI WFS GeoJSON + LandsD iGeoCom JSON
-    for sid, fname in (
-        ("mtr_lines_and_stations", "mtr_lines_and_stations.csv"),
-        ("mtr_lines_fares", "mtr_lines_fares.csv"),
-        ("lrt_routes_and_stops", "lrt_routes_and_stops.csv"),
-        ("lrt_fares", "lrt_fares.csv"),
-        ("mtr_bus_routes", "mtr_bus_routes.csv"),
-        ("mtr_bus_stops", "mtr_bus_stops.csv"),
-    ):
-        records.append(fetcher.fetch_one(sid, f"snapshots/mtr_x4/{fname}", use_cache=use_cache))
+        csdi_meta = require_tier_a_source("csdi_mtr_mst", fetcher.register_path)
+        csdi_url = f"{csdi_meta['url']}?{CSDI_MTR_MST_WFS_QUERY}"
+        csdi_rec = fetcher.fetch_one(
+            "csdi_mtr_mst",
+            "snapshots/mtr_x4/csdi_mtr_mst.geojson",
+            url_override=csdi_url,
+            use_cache=use_cache,
+            abort_event=abort_event,
+        )
+        _read_json_rel(fetcher, csdi_rec["file"])
+        recs.append(csdi_rec)
 
-    csdi_meta = require_tier_a_source("csdi_mtr_mst", fetcher.register_path)
-    csdi_url = f"{csdi_meta['url']}?{CSDI_MTR_MST_WFS_QUERY}"
-    csdi_rec = fetcher.fetch_one("csdi_mtr_mst", "snapshots/mtr_x4/csdi_mtr_mst.geojson", url_override=csdi_url, use_cache=use_cache)
-    _read_json_rel(fetcher, csdi_rec["file"])
-    records.append(csdi_rec)
+        ig_rec = fetcher.fetch_one(
+            "landsd_igeocom",
+            "snapshots/mtr_x4/landsd_igeocom.json",
+            url_override=igeocom_url,
+            use_cache=use_cache,
+            abort_event=abort_event,
+        )
+        ig_path = fetcher._safe_resolve_path(ig_rec["file"])
+        try:
+            ig_json = json.loads(ig_path.read_text(encoding="utf-8"))
+            if not isinstance(ig_json, dict) or ig_json.get("type") != "FeatureCollection":
+                raise FetchError("landsd_igeocom response is not a GeoJSON FeatureCollection (pass --igeocom-url pointing to the GeoJSON resource)")
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise FetchError(
+                "landsd_igeocom response is not valid JSON GeoJSON (register URL may be a portal page; pass --igeocom-url)"
+            ) from exc
+        recs.append(ig_rec)
+        progress.stage_done("mtr_x4", len(recs))
+        return recs
 
-    ig_rec = fetcher.fetch_one(
-        "landsd_igeocom",
-        "snapshots/mtr_x4/landsd_igeocom.json",
-        url_override=igeocom_url,
-        use_cache=use_cache,
-    )
-    ig_path = fetcher._safe_resolve_path(ig_rec["file"])
-    try:
-        ig_json = json.loads(ig_path.read_text(encoding="utf-8"))
-        if not isinstance(ig_json, dict) or ig_json.get("type") != "FeatureCollection":
-            raise FetchError("landsd_igeocom response is not a GeoJSON FeatureCollection (pass --igeocom-url pointing to the GeoJSON resource)")
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise FetchError(
-            "landsd_igeocom response is not valid JSON GeoJSON (register URL may be a portal page; pass --igeocom-url)"
-        ) from exc
-    records.append(ig_rec)
+    # Fixed stage order ensures deterministic raw_manifest.json ordering across runs.
+    stages: list[tuple[str, Callable[[], list[dict[str, Any]]]]] = [
+        ("gtfs", _stage_gtfs),
+        ("kmb", _stage_kmb),
+        ("ctb", _stage_ctb),
+        ("nlb", _stage_nlb),
+        ("gmb", _stage_gmb),
+        ("mtr_x4", _stage_mtr_x4),
+    ]
+    stage_records: dict[str, list[dict[str, Any]]] = {}
+    pool_workers = min(workers, len(stages))
+    first_exc: BaseException | None = None
+    with concurrent.futures.ThreadPoolExecutor(max_workers=pool_workers) as ex:
+        fut_to_name = {ex.submit(fn): name for name, fn in stages}
+        for fut in concurrent.futures.as_completed(fut_to_name):
+            name = fut_to_name[fut]
+            try:
+                stage_records[name] = fut.result()
+            except BaseException as exc:
+                if first_exc is None:
+                    first_exc = exc
+                    abort_event.set()
+                    for other in fut_to_name:
+                        other.cancel()
+    if first_exc is not None:
+        raise first_exc
+
+    records: list[dict[str, Any]] = []
+    for name, _ in stages:
+        records.extend(stage_records[name])
 
     extra: dict[str, Any] = dict(kmb_fallback_meta)
     if gmb_quarantined:
         _write_json_atomic(fetcher.out_dir / "raw" / "gmb_quarantined.json", gmb_quarantined)
         extra["gmb_quarantined_count"] = len(gmb_quarantined)
         extra["gmb_quarantined"] = gmb_quarantined
-    return fetcher.write_raw_manifest(records, extra=extra or None)
+    manifest = fetcher.write_raw_manifest(records, extra=extra or None)
+    progress.summary(manifest["file_count"], manifest["stats"])
+    return manifest
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Fetch all Tier-A live sources into ETL snapshot layout.")
     parser.add_argument("--out", required=True, type=Path, help="Output directory outside git repo.")
-    parser.add_argument("--min-interval", type=float, default=1.0, help="Per-host min spacing in seconds.")
+    parser.add_argument("--min-interval", type=float, default=DEFAULT_MIN_INTERVAL_SEC, help="Default per-host min spacing in seconds.")
+    parser.add_argument("--max-workers", type=int, default=DEFAULT_MAX_WORKERS, help="Max concurrent workers across hosts (capped at 8).")
     parser.add_argument("--max-retries", type=int, default=3, help="Max retries per request.")
     parser.add_argument("--igeocom-url", default=None, help="Optional direct LandsD iGeoCom GeoJSON URL (same host).")
     parser.add_argument("--no-cache", action="store_true", help="Disable resume cache.")
@@ -858,12 +1107,13 @@ def main(argv: list[str] | None = None) -> int:
         fetcher,
         igeocom_url=args.igeocom_url,
         use_cache=not args.no_cache,
+        max_workers=args.max_workers,
     )
     print(json.dumps({
         "file_count": manifest["file_count"],
         "stats": manifest["stats"],
         "snapshots_dir": str(args.out / "snapshots"),
-    }, ensure_ascii=False, indent=2))
+    }, ensure_ascii=False, indent=2), flush=True)
     return 0
 
 

@@ -1,0 +1,51 @@
+{
+  "sys_time": "2026-12-26 10:22:13",
+  "curr_time": "2026-12-26 10:22:10",
+  "data": {
+    "TWL-CEN": {
+      "curr_time": "2026-12-26 10:22:10",
+      "sys_time": "2026-12-26 10:22:13",
+      "UP": [
+        {
+          "seq": "1",
+          "dest": "TSW",
+          "plat": "1",
+          "time": "2026-12-26 10:24:10",
+          "ttnt": "2",
+          "valid": "Y",
+          "source": "-"
+        },
+        {
+          "seq": "2",
+          "dest": "TSW",
+          "plat": "2",
+          "time": "2026-12-26 10:27:10",
+          "ttnt": "5",
+          "valid": "Y",
+          "source": "-"
+        },
+        {
+          "seq": "3",
+          "dest": "TSW",
+          "plat": "1",
+          "time": "2026-12-26 10:30:10",
+          "ttnt": "8",
+          "valid": "Y",
+          "source": "-"
+        },
+        {
+          "seq": "4",
+          "dest": "TSW",
+          "plat": "2",
+          "time": "2026-12-26 10:33:10",
+          "ttnt": "11",
+          "valid": "Y",
+          "source": "-"
+        }
+      ]
+    }
+  },
+  "isdelay": "N",
+  "status": 1,
+  "message": "successful"
+}

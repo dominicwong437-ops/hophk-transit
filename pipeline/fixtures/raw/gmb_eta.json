@@ -1,0 +1,69 @@
+{
+  "type": "ETA-Route-Stop",
+  "version": "1.0",
+  "generated_timestamp": "2026-12-26T10:22:16.566+08:00",
+  "data": [
+    {
+      "route_seq": 1,
+      "stop_seq": 1,
+      "enabled": true,
+      "eta": [
+        {
+          "eta_seq": 1,
+          "diff": 6,
+          "timestamp": "2026-12-26T10:28:00.000+08:00",
+          "remarks_tc": "未開出",
+          "remarks_sc": "未开出",
+          "remarks_en": "Scheduled"
+        },
+        {
+          "eta_seq": 2,
+          "diff": 16,
+          "timestamp": "2026-12-26T10:38:00.000+08:00",
+          "remarks_tc": "未開出",
+          "remarks_sc": "未开出",
+          "remarks_en": "Scheduled"
+        },
+        {
+          "eta_seq": 3,
+          "diff": 28,
+          "timestamp": "2026-12-26T10:50:00.000+08:00",
+          "remarks_tc": "未開出",
+          "remarks_sc": "未开出",
+          "remarks_en": "Scheduled"
+        }
+      ]
+    },
+    {
+      "route_seq": 2,
+      "stop_seq": 7,
+      "enabled": true,
+      "eta": [
+        {
+          "eta_seq": 1,
+          "diff": 4,
+          "timestamp": "2026-12-26T10:25:55.835+08:00",
+          "remarks_tc": null,
+          "remarks_sc": null,
+          "remarks_en": null
+        },
+        {
+          "eta_seq": 2,
+          "diff": 6,
+          "timestamp": "2026-12-26T10:28:03.411+08:00",
+          "remarks_tc": null,
+          "remarks_sc": null,
+          "remarks_en": null
+        },
+        {
+          "eta_seq": 3,
+          "diff": 16,
+          "timestamp": "2026-12-26T10:38:24.465+08:00",
+          "remarks_tc": null,
+          "remarks_sc": null,
+          "remarks_en": null
+        }
+      ]
+    }
+  ]
+}

@@ -242,4 +242,40 @@ CREATE TABLE IF NOT EXISTS bbi_rule (
 CREATE INDEX IF NOT EXISTS idx_bbi_rule_from_to
     ON bbi_rule(from_op, from_route, to_op, to_route);
 
+-- Isolated ferry variant fare/schedule supplement (DDL v3, T25d).
+-- Populated solely from Doll-authorized sources: operator official pages/PDFs
+-- (confidence='operator_web') and hkferry.fandom.com CC BY-SA (confidence='community_wiki').
+-- Core Tier-A tables (route, route_stop, fare_stage, first_last) remain strictly untouched.
+CREATE TABLE IF NOT EXISTS ferry_variant_source (
+    source_id INTEGER PRIMARY KEY,
+    operator TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    licence TEXT NOT NULL,
+    confidence TEXT NOT NULL CHECK (confidence IN ('operator_web', 'community_wiki')),
+    rev_id TEXT,
+    effective_from TEXT,
+    UNIQUE (operator, source_url, fetched_at, licence, confidence, rev_id)
+);
 
+CREATE TABLE IF NOT EXISTS ferry_variant (
+    id INTEGER PRIMARY KEY,
+    source_id INTEGER NOT NULL REFERENCES ferry_variant_source(source_id),
+    route_code TEXT NOT NULL,
+    bound TEXT NOT NULL CHECK (bound IN ('O', 'I')),
+    variant_code TEXT NOT NULL CHECK (variant_code IN ('ORD', 'FAST')),
+    fare_class TEXT NOT NULL CHECK (fare_class IN ('STD', 'DELUXE')),
+    day_type TEXT NOT NULL CHECK (day_type IN ('WEEKDAY', 'SAT', 'SUN_PH')),
+    fare_full_cents INTEGER NOT NULL CHECK (fare_full_cents >= 0),
+    fare_half_cents INTEGER CHECK (fare_half_cents IS NULL OR fare_half_cents >= 0),
+    concession_eligible INTEGER CHECK (concession_eligible IS NULL OR concession_eligible IN (0, 1)),
+    duration_min_sec INTEGER,
+    duration_max_sec INTEGER,
+    headway_min_sec INTEGER,
+    first_time TEXT,
+    last_time TEXT,
+    notes TEXT,
+    UNIQUE (route_code, bound, variant_code, fare_class, day_type)
+);
+CREATE INDEX IF NOT EXISTS idx_ferry_variant_route
+    ON ferry_variant(route_code, bound, day_type);

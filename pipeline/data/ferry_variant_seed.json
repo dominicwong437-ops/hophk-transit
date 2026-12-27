@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "description": "Curated isolated ferry variant fare/schedule supplement (T25d). Official operator pages primary; hkferry.fandom CC BY-SA gap-filler only. Never mutates core Tier-A GTFS tables.",
+  "sources": [
+    {
+      "key": "sunferry_cc",
+      "operator": "Sun Ferry",
+      "source_url": "https://www.sunferry.com.hk/en/route-and-fare/timetable",
+      "fetched_at": "2026-12-27T00:54:42Z",
+      "licence": "Operator official web page (Doll-authorized T25d supplement)",
+      "confidence": "operator_web",
+      "rev_id": null,
+      "effective_from": "2024-07-25"
+    },
+    {
+      "key": "sunferry_mw",
+      "operator": "Sun Ferry",
+      "source_url": "https://www.sunferry.com.hk/en/route-and-fare/timetable?route=central-to-mui-wo",
+      "fetched_at": "2026-12-27T00:54:42Z",
+      "licence": "Operator official web page (Doll-authorized T25d supplement)",
+      "confidence": "operator_web",
+      "rev_id": null,
+      "effective_from": null
+    },
+    {
+      "key": "hkkf_pc",
+      "operator": "HKKF",
+      "source_url": "https://hkkf.com.hk/en/timetables/central-to-peng-chau/",
+      "fetched_at": "2026-12-27T00:54:42Z",
+      "licence": "Operator official web page (Doll-authorized T25d supplement)",
+      "confidence": "operator_web",
+      "rev_id": null,
+      "effective_from": "2026-04-01"
+    },
+    {
+      "key": "hkkf_skw",
+      "operator": "HKKF",
+      "source_url": "https://hkkf.com.hk/en/timetables/central-to-sok-kwu-wan/",
+      "fetched_at": "2026-12-27T00:54:42Z",
+      "licence": "Operator official web page (Doll-authorized T25d supplement)",
+      "confidence": "operator_web",
+      "rev_id": null,
+      "effective_from": "2026-04-01"
+    },
+    {
+      "key": "hkkf_ysw",
+      "operator": "HKKF",
+      "source_url": "https://hkkf.com.hk/en/timetables/central-to-yung-shue-wan/",
+      "fetched_at": "2026-12-27T00:54:42Z",
+      "licence": "Operator official web page (Doll-authorized T25d supplement)",
+      "confidence": "operator_web",
+      "rev_id": null,
+      "effective_from": "2026-04-01"
+    },
+    {
+      "key": "hkkf_hlc",
+      "operator": "HKKF",
+      "source_url": "https://hkkf.com.hk/en/timetables/peng-chau-to-hei-ling-chau/",
+      "fetched_at": "2026-12-27T00:54:42Z",
+      "licence": "Operator official web page (Doll-authorized T25d supplement)",
+      "confidence": "operator_web",
+      "rev_id": null,
+      "effective_from": "2026-04-01"
+    }
+  ],
+  "gaps": [
+    {
+      "route_code": "7006",
+      "gap": "Official Sun Ferry timetable lists Fast Ferry service only; no Ordinary/Deluxe class offered."
+    },
+    {
+      "route_code": "7007",
+      "gap": "Official HKKF fare table is single-tier (no ORD/FAST or DELUXE split) and omits journey duration."
+    },
+    {
+      "route_code": "7008",
+      "gap": "Official HKKF fare table is single-tier (no ORD/FAST or DELUXE split) and omits journey duration."
+    },
+    {
+      "route_code": "7009",
+      "gap": "Official HKKF fare table is single-tier (no ORD/FAST or DELUXE split) and omits journey duration."
+    },
+    {
+      "route_code": "7014",
+      "gap": "Official HKKF page omits journey duration; Hei Ling Chau pier is CSD-restricted (authorised visitors only)."
+    }
+  ],
+  "variants": [
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "O", "variant_code": "ORD", "fare_class": "STD", "day_type": "WEEKDAY", "fare_full_cents": 1670, "fare_half_cents": 830, "concession_eligible": 1, "duration_min_sec": 3300, "duration_max_sec": 3600, "headway_min_sec": null, "first_time": "06:10:00", "last_time": "23:30:00", "notes": "Mon-Sat excl PH; ordinary ferry freight available"},
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "O", "variant_code": "ORD", "fare_class": "STD", "day_type": "SAT", "fare_full_cents": 1670, "fare_half_cents": 830, "concession_eligible": 1, "duration_min_sec": 3300, "duration_max_sec": 3600, "headway_min_sec": null, "first_time": "06:10:00", "last_time": "23:30:00", "notes": "Mon-Sat excl PH; 19:30 Sat only"},
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "O", "variant_code": "ORD", "fare_class": "STD", "day_type": "SUN_PH", "fare_full_cents": 2480, "fare_half_cents": 1240, "concession_eligible": 1, "duration_min_sec": 3300, "duration_max_sec": 3600, "headway_min_sec": null, "first_time": "06:30:00", "last_time": "23:30:00", "notes": "Sun & PH"},
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "O", "variant_code": "ORD", "fare_class": "DELUXE", "day_type": "WEEKDAY", "fare_full_cents": 2610, "fare_half_cents": 1300, "concession_eligible": 0, "duration_min_sec": 3300, "duration_max_sec": 3600, "headway_min_sec": null, "first_time": "06:10:00", "last_time": "23:30:00", "notes": "Air-conditioned deluxe cabin; JoyYou excluded"},
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "O", "variant_code": "ORD", "fare_class": "DELUXE", "day_type": "SAT", "fare_full_cents": 2610, "fare_half_cents": 1300, "concession_eligible": 0, "duration_min_sec": 3300, "duration_max_sec": 3600, "headway_min_sec": null, "first_time": "06:10:00", "last_time": "23:30:00", "notes": "Air-conditioned deluxe cabin; JoyYou excluded"},
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "O", "variant_code": "ORD", "fare_class": "DELUXE", "day_type": "SUN_PH", "fare_full_cents": 3800, "fare_half_cents": 1900, "concession_eligible": 0, "duration_min_sec": 3300, "duration_max_sec": 3600, "headway_min_sec": null, "first_time": "06:30:00", "last_time": "23:30:00", "notes": "Air-conditioned deluxe cabin; JoyYou excluded"},
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "O", "variant_code": "FAST", "fare_class": "STD", "day_type": "WEEKDAY", "fare_full_cents": 3290, "fare_half_cents": 1640, "concession_eligible": 1, "duration_min_sec": 2100, "duration_max_sec": 2400, "headway_min_sec": null, "first_time": "01:30:00", "last_time": "24:30:00", "notes": "Air-conditioned fast ferry; 00:30 next day last sailing"},
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "O", "variant_code": "FAST", "fare_class": "STD", "day_type": "SAT", "fare_full_cents": 3290, "fare_half_cents": 1640, "concession_eligible": 1, "duration_min_sec": 2100, "duration_max_sec": 2400, "headway_min_sec": null, "first_time": "01:30:00", "last_time": "24:30:00", "notes": "Air-conditioned fast ferry; 00:30 next day last sailing"},
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "O", "variant_code": "FAST", "fare_class": "STD", "day_type": "SUN_PH", "fare_full_cents": 4760, "fare_half_cents": 2380, "concession_eligible": 1, "duration_min_sec": 2100, "duration_max_sec": 2400, "headway_min_sec": null, "first_time": "01:30:00", "last_time": "24:30:00", "notes": "Air-conditioned fast ferry; 00:30 next day last sailing"},
+
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "I", "variant_code": "ORD", "fare_class": "STD", "day_type": "WEEKDAY", "fare_full_cents": 1670, "fare_half_cents": 830, "concession_eligible": 1, "duration_min_sec": 3300, "duration_max_sec": 3600, "headway_min_sec": null, "first_time": "05:50:00", "last_time": "23:30:00", "notes": "From Cheung Chau; Mon-Sat excl PH"},
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "I", "variant_code": "ORD", "fare_class": "STD", "day_type": "SAT", "fare_full_cents": 1670, "fare_half_cents": 830, "concession_eligible": 1, "duration_min_sec": 3300, "duration_max_sec": 3600, "headway_min_sec": null, "first_time": "05:50:00", "last_time": "23:30:00", "notes": "From Cheung Chau; Mon-Sat excl PH"},
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "I", "variant_code": "ORD", "fare_class": "STD", "day_type": "SUN_PH", "fare_full_cents": 2480, "fare_half_cents": 1240, "concession_eligible": 1, "duration_min_sec": 3300, "duration_max_sec": 3600, "headway_min_sec": null, "first_time": "06:30:00", "last_time": "23:30:00", "notes": "From Cheung Chau; Sun & PH"},
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "I", "variant_code": "ORD", "fare_class": "DELUXE", "day_type": "WEEKDAY", "fare_full_cents": 2610, "fare_half_cents": 1300, "concession_eligible": 0, "duration_min_sec": 3300, "duration_max_sec": 3600, "headway_min_sec": null, "first_time": "05:50:00", "last_time": "23:30:00", "notes": "From Cheung Chau; deluxe cabin; JoyYou excluded"},
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "I", "variant_code": "ORD", "fare_class": "DELUXE", "day_type": "SAT", "fare_full_cents": 2610, "fare_half_cents": 1300, "concession_eligible": 0, "duration_min_sec": 3300, "duration_max_sec": 3600, "headway_min_sec": null, "first_time": "05:50:00", "last_time": "23:30:00", "notes": "From Cheung Chau; deluxe cabin; JoyYou excluded"},
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "I", "variant_code": "ORD", "fare_class": "DELUXE", "day_type": "SUN_PH", "fare_full_cents": 3800, "fare_half_cents": 1900, "concession_eligible": 0, "duration_min_sec": 3300, "duration_max_sec": 3600, "headway_min_sec": null, "first_time": "06:30:00", "last_time": "23:30:00", "notes": "From Cheung Chau; deluxe cabin; JoyYou excluded"},
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "I", "variant_code": "FAST", "fare_class": "STD", "day_type": "WEEKDAY", "fare_full_cents": 3290, "fare_half_cents": 1640, "concession_eligible": 1, "duration_min_sec": 2100, "duration_max_sec": 2400, "headway_min_sec": null, "first_time": "02:20:00", "last_time": "23:45:00", "notes": "From Cheung Chau; fast ferry"},
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "I", "variant_code": "FAST", "fare_class": "STD", "day_type": "SAT", "fare_full_cents": 3290, "fare_half_cents": 1640, "concession_eligible": 1, "duration_min_sec": 2100, "duration_max_sec": 2400, "headway_min_sec": null, "first_time": "02:20:00", "last_time": "23:45:00", "notes": "From Cheung Chau; fast ferry"},
+    {"source_key": "sunferry_cc", "route_code": "7005", "bound": "I", "variant_code": "FAST", "fare_class": "STD", "day_type": "SUN_PH", "fare_full_cents": 4760, "fare_half_cents": 2380, "concession_eligible": 1, "duration_min_sec": 2100, "duration_max_sec": 2400, "headway_min_sec": null, "first_time": "02:20:00", "last_time": "23:00:00", "notes": "From Cheung Chau; fast ferry"},
+
+    {"source_key": "sunferry_mw", "route_code": "7006", "bound": "O", "variant_code": "FAST", "fare_class": "STD", "day_type": "WEEKDAY", "fare_full_cents": 3350, "fare_half_cents": 1670, "concession_eligible": 1, "duration_min_sec": 2100, "duration_max_sec": 2400, "headway_min_sec": null, "first_time": "03:00:00", "last_time": "24:30:00", "notes": "Fast ferry only; 03:00 departs Pier 5; 00:30 next day"},
+    {"source_key": "sunferry_mw", "route_code": "7006", "bound": "O", "variant_code": "FAST", "fare_class": "STD", "day_type": "SAT", "fare_full_cents": 3350, "fare_half_cents": 1670, "concession_eligible": 1, "duration_min_sec": 2100, "duration_max_sec": 2400, "headway_min_sec": null, "first_time": "03:00:00", "last_time": "24:30:00", "notes": "Fast ferry only; 03:00 departs Pier 5; 00:30 next day"},
+    {"source_key": "sunferry_mw", "route_code": "7006", "bound": "O", "variant_code": "FAST", "fare_class": "STD", "day_type": "SUN_PH", "fare_full_cents": 4850, "fare_half_cents": 2420, "concession_eligible": 1, "duration_min_sec": 2100, "duration_max_sec": 2400, "headway_min_sec": null, "first_time": "03:00:00", "last_time": "24:30:00", "notes": "Fast ferry only; 03:00 departs Pier 5; 00:30 next day"},
+    {"source_key": "sunferry_mw", "route_code": "7006", "bound": "I", "variant_code": "FAST", "fare_class": "STD", "day_type": "WEEKDAY", "fare_full_cents": 3350, "fare_half_cents": 1670, "concession_eligible": 1, "duration_min_sec": 2100, "duration_max_sec": 2400, "headway_min_sec": null, "first_time": "03:40:00", "last_time": "23:30:00", "notes": "From Mui Wo; fast ferry only"},
+    {"source_key": "sunferry_mw", "route_code": "7006", "bound": "I", "variant_code": "FAST", "fare_class": "STD", "day_type": "SAT", "fare_full_cents": 3350, "fare_half_cents": 1670, "concession_eligible": 1, "duration_min_sec": 2100, "duration_max_sec": 2400, "headway_min_sec": null, "first_time": "03:40:00", "last_time": "23:30:00", "notes": "From Mui Wo; fast ferry only"},
+    {"source_key": "sunferry_mw", "route_code": "7006", "bound": "I", "variant_code": "FAST", "fare_class": "STD", "day_type": "SUN_PH", "fare_full_cents": 4850, "fare_half_cents": 2420, "concession_eligible": 1, "duration_min_sec": 2100, "duration_max_sec": 2400, "headway_min_sec": null, "first_time": "03:40:00", "last_time": "23:30:00", "notes": "From Mui Wo; fast ferry only"},
+
+    {"source_key": "hkkf_pc", "route_code": "7007", "bound": "O", "variant_code": "ORD", "fare_class": "STD", "day_type": "WEEKDAY", "fare_full_cents": 3190, "fare_half_cents": 1590, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "03:00:00", "last_time": "24:30:00", "notes": "Official HKKF single-tier fare eff 2026-04-01; duration not published"},
+    {"source_key": "hkkf_pc", "route_code": "7007", "bound": "O", "variant_code": "ORD", "fare_class": "STD", "day_type": "SAT", "fare_full_cents": 3190, "fare_half_cents": 1590, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "03:00:00", "last_time": "24:30:00", "notes": "Official HKKF single-tier fare eff 2026-04-01; duration not published"},
+    {"source_key": "hkkf_pc", "route_code": "7007", "bound": "O", "variant_code": "ORD", "fare_class": "STD", "day_type": "SUN_PH", "fare_full_cents": 4660, "fare_half_cents": 2330, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "03:00:00", "last_time": "24:30:00", "notes": "Official HKKF single-tier fare eff 2026-04-01; duration not published"},
+    {"source_key": "hkkf_pc", "route_code": "7007", "bound": "I", "variant_code": "ORD", "fare_class": "STD", "day_type": "WEEKDAY", "fare_full_cents": 3190, "fare_half_cents": 1590, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "03:40:00", "last_time": "23:30:00", "notes": "From Peng Chau; eff 2026-04-01"},
+    {"source_key": "hkkf_pc", "route_code": "7007", "bound": "I", "variant_code": "ORD", "fare_class": "STD", "day_type": "SAT", "fare_full_cents": 3190, "fare_half_cents": 1590, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "03:40:00", "last_time": "23:30:00", "notes": "From Peng Chau; eff 2026-04-01"},
+    {"source_key": "hkkf_pc", "route_code": "7007", "bound": "I", "variant_code": "ORD", "fare_class": "STD", "day_type": "SUN_PH", "fare_full_cents": 4660, "fare_half_cents": 2330, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "03:40:00", "last_time": "23:35:00", "notes": "From Peng Chau; eff 2026-04-01"},
+
+    {"source_key": "hkkf_skw", "route_code": "7008", "bound": "O", "variant_code": "ORD", "fare_class": "STD", "day_type": "WEEKDAY", "fare_full_cents": 3090, "fare_half_cents": 1540, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "07:20:00", "last_time": "23:30:00", "notes": "Central to Sok Kwu Wan; eff 2026-04-01"},
+    {"source_key": "hkkf_skw", "route_code": "7008", "bound": "O", "variant_code": "ORD", "fare_class": "STD", "day_type": "SAT", "fare_full_cents": 3090, "fare_half_cents": 1540, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "07:20:00", "last_time": "23:30:00", "notes": "Central to Sok Kwu Wan; eff 2026-04-01"},
+    {"source_key": "hkkf_skw", "route_code": "7008", "bound": "O", "variant_code": "ORD", "fare_class": "STD", "day_type": "SUN_PH", "fare_full_cents": 4350, "fare_half_cents": 2170, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "07:20:00", "last_time": "23:30:00", "notes": "Central to Sok Kwu Wan; eff 2026-04-01"},
+    {"source_key": "hkkf_skw", "route_code": "7008", "bound": "I", "variant_code": "ORD", "fare_class": "STD", "day_type": "WEEKDAY", "fare_full_cents": 3090, "fare_half_cents": 1540, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "06:40:00", "last_time": "22:40:00", "notes": "From Sok Kwu Wan; eff 2026-04-01"},
+    {"source_key": "hkkf_skw", "route_code": "7008", "bound": "I", "variant_code": "ORD", "fare_class": "STD", "day_type": "SAT", "fare_full_cents": 3090, "fare_half_cents": 1540, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "06:40:00", "last_time": "22:40:00", "notes": "From Sok Kwu Wan; eff 2026-04-01"},
+    {"source_key": "hkkf_skw", "route_code": "7008", "bound": "I", "variant_code": "ORD", "fare_class": "STD", "day_type": "SUN_PH", "fare_full_cents": 4350, "fare_half_cents": 2170, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "06:40:00", "last_time": "22:40:00", "notes": "From Sok Kwu Wan; eff 2026-04-01"},
+
+    {"source_key": "hkkf_ysw", "route_code": "7009", "bound": "O", "variant_code": "ORD", "fare_class": "STD", "day_type": "WEEKDAY", "fare_full_cents": 2490, "fare_half_cents": 1240, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "06:30:00", "last_time": "24:30:00", "notes": "Central to Yung Shue Wan; eff 2026-04-01; 02:30 Sat only"},
+    {"source_key": "hkkf_ysw", "route_code": "7009", "bound": "O", "variant_code": "ORD", "fare_class": "STD", "day_type": "SAT", "fare_full_cents": 2490, "fare_half_cents": 1240, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "02:30:00", "last_time": "24:30:00", "notes": "Central to Yung Shue Wan; eff 2026-04-01; 02:30 Sat only"},
+    {"source_key": "hkkf_ysw", "route_code": "7009", "bound": "O", "variant_code": "ORD", "fare_class": "STD", "day_type": "SUN_PH", "fare_full_cents": 3470, "fare_half_cents": 1730, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "02:30:00", "last_time": "24:30:00", "notes": "Central to Yung Shue Wan; eff 2026-04-01"},
+    {"source_key": "hkkf_ysw", "route_code": "7009", "bound": "I", "variant_code": "ORD", "fare_class": "STD", "day_type": "WEEKDAY", "fare_full_cents": 2490, "fare_half_cents": 1240, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "05:30:00", "last_time": "23:30:00", "notes": "From Yung Shue Wan; eff 2026-04-01"},
+    {"source_key": "hkkf_ysw", "route_code": "7009", "bound": "I", "variant_code": "ORD", "fare_class": "STD", "day_type": "SAT", "fare_full_cents": 2490, "fare_half_cents": 1240, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "05:30:00", "last_time": "23:30:00", "notes": "From Yung Shue Wan; eff 2026-04-01"},
+    {"source_key": "hkkf_ysw", "route_code": "7009", "bound": "I", "variant_code": "ORD", "fare_class": "STD", "day_type": "SUN_PH", "fare_full_cents": 3470, "fare_half_cents": 1730, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "05:30:00", "last_time": "23:30:00", "notes": "From Yung Shue Wan; eff 2026-04-01"},
+
+    {"source_key": "hkkf_hlc", "route_code": "7014", "bound": "O", "variant_code": "ORD", "fare_class": "STD", "day_type": "WEEKDAY", "fare_full_cents": 2100, "fare_half_cents": 1050, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "09:45:00", "last_time": "25:00:00", "notes": "Peng Chau to Hei Ling Chau segment; CSD restricted; eff 2026-04-01"},
+    {"source_key": "hkkf_hlc", "route_code": "7014", "bound": "O", "variant_code": "ORD", "fare_class": "STD", "day_type": "SAT", "fare_full_cents": 2100, "fare_half_cents": 1050, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "09:45:00", "last_time": "25:00:00", "notes": "Peng Chau to Hei Ling Chau segment; CSD restricted; eff 2026-04-01"},
+    {"source_key": "hkkf_hlc", "route_code": "7014", "bound": "O", "variant_code": "ORD", "fare_class": "STD", "day_type": "SUN_PH", "fare_full_cents": 2100, "fare_half_cents": 1050, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "07:30:00", "last_time": "24:10:00", "notes": "Peng Chau to Hei Ling Chau segment; CSD restricted; eff 2026-04-01"},
+    {"source_key": "hkkf_hlc", "route_code": "7014", "bound": "I", "variant_code": "ORD", "fare_class": "STD", "day_type": "WEEKDAY", "fare_full_cents": 2100, "fare_half_cents": 1050, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "07:05:00", "last_time": "21:55:00", "notes": "Hei Ling Chau to Peng Chau segment; CSD restricted; eff 2026-04-01"},
+    {"source_key": "hkkf_hlc", "route_code": "7014", "bound": "I", "variant_code": "ORD", "fare_class": "STD", "day_type": "SAT", "fare_full_cents": 2100, "fare_half_cents": 1050, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "07:05:00", "last_time": "21:55:00", "notes": "Hei Ling Chau to Peng Chau segment; CSD restricted; eff 2026-04-01"},
+    {"source_key": "hkkf_hlc", "route_code": "7014", "bound": "I", "variant_code": "ORD", "fare_class": "STD", "day_type": "SUN_PH", "fare_full_cents": 2100, "fare_half_cents": 1050, "concession_eligible": 1, "duration_min_sec": null, "duration_max_sec": null, "headway_min_sec": null, "first_time": "06:10:00", "last_time": "22:40:00", "notes": "Hei Ling Chau to Peng Chau segment; CSD restricted; eff 2026-04-01"}
+  ]
+}

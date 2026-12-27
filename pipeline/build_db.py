@@ -38,6 +38,10 @@ import yaml
 
 from pipeline.etl.ctb import load_ctb_to_sqlite
 from pipeline.etl.bbi import BBI_EXCEPTION_TIER, load_bbi_to_sqlite
+from pipeline.etl.ferry_variant import (
+    DEFAULT_SEED_PATH as DEFAULT_FERRY_VARIANT_SEED,
+    load_ferry_variants_to_sqlite,
+)
 from pipeline.etl.gmb import load_gmb_to_sqlite
 from pipeline.etl.kmb_lwb import load_kmb_lwb_to_sqlite
 from pipeline.etl.mtr import load_mtr_x4_to_sqlite
@@ -1104,6 +1108,8 @@ def _collect_table_counts(conn: sqlite3.Connection) -> dict[str, int]:
         "first_last",
         "stop_rowid_map",
         "bbi_rule",
+        "ferry_variant_source",
+        "ferry_variant",
     )
     return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables}
 
@@ -1275,6 +1281,22 @@ def build_database(
                 VALUES (?, ?, ?, ?, 0)
                 """,
                 ("bbi", dv, built_at, int(bbi_summary.get("row_count", 0))),
+            )
+        if DEFAULT_FERRY_VARIANT_SEED.is_file():
+            try:
+                fv_summary = load_ferry_variants_to_sqlite(
+                    conn,
+                    seed_path=DEFAULT_FERRY_VARIANT_SEED,
+                    ddl_path=ddl_path,
+                )
+            except Exception as exc:
+                fv_summary = {"degraded": True, "error": str(exc)[:200], "variant_count": 0}
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+                VALUES (?, ?, ?, ?, 0)
+                """,
+                ("ferry_variant", dv, built_at, int(fv_summary.get("variant_count", 0))),
             )
         rebuild_search_and_spatial_indexes(conn)
         conn.execute("PRAGMA journal_mode = DELETE;")

@@ -103,7 +103,8 @@ class _UnifiedPlaceStopPickerSheetState
   int _stopSeq = 0;
   int _placeSeq = 0;
 
-  List<TransitStop> _stops = const [];
+  List<StopSearchGroup> _groups = const [];
+  final Set<String> _expandedGroups = {};
   bool _loadingStops = true;
 
   PlaceSearchResponse _placeResponse =
@@ -152,10 +153,10 @@ class _UnifiedPlaceStopPickerSheetState
   Future<void> _runStopSearch(String q) async {
     final seq = ++_stopSeq;
     setState(() => _loadingStops = true);
-    final rows = await widget.repository.searchStops(query: q, limit: 30);
+    final rows = await widget.repository.searchStopsGrouped(query: q, limit: 30);
     if (!mounted || seq != _stopSeq) return;
     setState(() {
-      _stops = rows;
+      _groups = rows;
       _loadingStops = false;
     });
   }
@@ -234,7 +235,7 @@ class _UnifiedPlaceStopPickerSheetState
                         ),
                       ),
                     )
-                  else if (_stops.isEmpty)
+                  else if (_groups.isEmpty)
                     const Padding(
                       padding: EdgeInsets.symmetric(
                         horizontal: 16,
@@ -246,27 +247,98 @@ class _UnifiedPlaceStopPickerSheetState
                       ),
                     )
                   else
-                    for (final s in _stops) ...[
-                      ListTile(
-                        key: Key('picker_stop_tile_${s.stopUid}'),
-                        dense: true,
-                        leading: Icon(
-                          _iconForStopMode(s.mode),
-                          size: 20,
-                          color: HopHkTheme.primaryInk,
-                        ),
-                        title: Text(
-                          '${s.nameEn.isNotEmpty ? s.nameEn : s.stopUid} [${_modeSuffix(s.mode)}]',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Text(
-                          '${s.nameZh.isNotEmpty ? '${s.nameZh} · ' : ''}${s.operatorCode} · ${s.stopCode}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        onTap: () =>
-                            Navigator.of(context).pop(StopSelection(s)),
+                    for (final g in _groups) ...[
+                      Builder(
+                        builder: (context) {
+                          final s = g.representative;
+                          final isExpanded = _expandedGroups.contains(g.groupId);
+                          final hasMulti = g.poles.length > 1;
+                          final disambigText =
+                              g.disambiguator.isNotEmpty ? ' · ${g.disambiguator}' : '';
+                          return Column(
+                            children: [
+                              ListTile(
+                                key: Key('picker_stop_tile_${s.stopUid}'),
+                                dense: true,
+                                leading: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    for (final m in g.modes.take(3))
+                                      Padding(
+                                        padding: const EdgeInsets.only(right: 2),
+                                        child: Icon(
+                                          _iconForStopMode(m),
+                                          size: 18,
+                                          color: HopHkTheme.primaryInk,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                title: Text(
+                                  '${s.nameEn.isNotEmpty ? s.nameEn : s.stopUid} [${_modeSuffix(s.mode)}]',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                  '${s.nameZh.isNotEmpty ? '${s.nameZh} · ' : ''}${s.operatorCode} · ${s.stopCode}$disambigText'
+                                  '${hasMulti ? ' · ${g.poles.length} poles' : ''}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: hasMulti
+                                    ? IconButton(
+                                        key: Key('picker_group_expand_${g.groupId}'),
+                                        icon: Icon(
+                                          isExpanded
+                                              ? Icons.expand_less
+                                              : Icons.expand_more,
+                                          size: 20,
+                                        ),
+                                        onPressed: () {
+                                          setState(() {
+                                            if (isExpanded) {
+                                              _expandedGroups.remove(g.groupId);
+                                            } else {
+                                              _expandedGroups.add(g.groupId);
+                                            }
+                                          });
+                                        },
+                                      )
+                                    : null,
+                                onTap: () =>
+                                    Navigator.of(context).pop(StopSelection(s)),
+                              ),
+                              if (hasMulti && isExpanded)
+                                for (final p in g.poles)
+                                  Padding(
+                                    padding: const EdgeInsets.only(left: 28),
+                                    child: ListTile(
+                                      key: Key('picker_pole_tile_${p.stopUid}'),
+                                      dense: true,
+                                      leading: Icon(
+                                        _iconForStopMode(p.mode),
+                                        size: 16,
+                                        color: const Color(0xFF475569),
+                                      ),
+                                      title: Text(
+                                        '${p.nameEn.isNotEmpty ? p.nameEn : p.stopUid} (${p.operatorCode})',
+                                        style: const TextStyle(fontSize: 12),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      subtitle: Text(
+                                        '${p.nameZh.isNotEmpty ? '${p.nameZh} · ' : ''}${p.stopCode}',
+                                        style: const TextStyle(fontSize: 11),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      onTap: () =>
+                                          Navigator.of(context).pop(StopSelection(p)),
+                                    ),
+                                  ),
+                            ],
+                          );
+                        },
                       ),
                       const Divider(height: 1),
                     ],

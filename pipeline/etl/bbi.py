@@ -1357,9 +1357,13 @@ def _extract_kmb_legacy_code_and_name(raw_name: str) -> tuple[str | None, str]:
 def resolve_bbi_rules_against_db(
     conn: sqlite3.Connection,
     rules: list[BbiRule],
+    *,
+    direction_alias_seed: dict[str, Any] | None = None,
 ) -> tuple[list[BbiRule], dict[str, int]]:
     """Resolve interchange_stop_uid / group_id deterministically and measure resolution rates.
 
+    Pass 0: load T26 BBI direction-alias seed (when available) and resolve non-ambiguous
+            direction keys BEFORE stop matching (ambiguous/bare/agnostic keys NEVER match alone).
     Pass 1: exact stop_code, joint-op aware route+bound stop name match (collapsing multi-bay
             hits when all share exactly 1 physical_stop_group), collecting votes for KMB legacy
             5-char codes (e.g. YT562, KC714).
@@ -1367,6 +1371,20 @@ def resolve_bbi_rules_against_db(
             then exact global name / stop_group fallback. Ambiguous stays unresolved (never guessed).
     """
     from collections import defaultdict
+
+    seed_idx = direction_alias_seed
+    if seed_idx is None and DEFAULT_DIRECTION_ALIAS_SEED_PATH.is_file():
+        seed_idx = load_direction_alias_seed(DEFAULT_DIRECTION_ALIAS_SEED_PATH)
+    direction_seed_resolved = 0
+    direction_seed_blocked = 0
+    if seed_idx is not None:
+        for r in rules:
+            raw_bound = (r.from_bound or "").strip()
+            raw_key = f"|{r.from_route}@{raw_bound}|" if raw_bound else f"|{r.from_route}|"
+            if raw_key in seed_idx.get("blocked_keys", ()) or not raw_bound:
+                direction_seed_blocked += 1
+            elif resolve_direction_std_key(seed_idx, raw_key) is not None:
+                direction_seed_resolved += 1
 
     route_codes: set[tuple[str, str]] = set()
     for op, rcode in conn.execute("SELECT operator, route_code FROM route"):
@@ -1558,6 +1576,8 @@ def resolve_bbi_rules_against_db(
         "stop_resolved_count": stop_ok,
         "legacy_codes_mapped": len(unambig_legacy_map),
         "legacy_codes_ambiguous": len(code_votes) - len(unambig_legacy_map),
+        "direction_seed_resolved": direction_seed_resolved,
+        "direction_seed_blocked": direction_seed_blocked,
     }
 
 

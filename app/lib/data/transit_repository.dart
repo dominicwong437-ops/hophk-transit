@@ -425,6 +425,76 @@ class TransitRepository {
     return out;
   }
 
+  /// Grouped place/station search (T26-fix1): returns ONE [StopSearchGroup] per
+  /// `stop_group` with all distinct member modes, expandable poles, and
+  /// district/road disambiguator for genuinely different same-name stops.
+  Future<List<StopSearchGroup>> searchStopsGrouped({
+    String query = '',
+    int limit = 40,
+  }) async {
+    final allPoles = await searchStops(
+      query: query,
+      limit: limit * 3,
+      dedupeByGroup: false,
+    );
+    if (allPoles.isEmpty) return const [];
+
+    final uids = allPoles.map((s) => s.stopUid).toList();
+    final placeholders = List.filled(uids.length, '?').join(',');
+    final groupMetaByUid = <String, ({String groupId, String disambig})>{};
+    try {
+      final rows = await _db.rawQuery(
+        '''
+        SELECT p.stop_uid, p.group_id, g.disambiguator_en, g.disambiguator_zh
+        FROM physical_stop_group p
+        LEFT JOIN stop_group g ON g.group_id = p.group_id
+        WHERE p.stop_uid IN ($placeholders)
+        ''',
+        uids,
+      );
+      for (final r in rows) {
+        final uid = r['stop_uid'] as String?;
+        final gid = r['group_id'] as String?;
+        final dEn = (r['disambiguator_en'] as String?)?.trim() ?? '';
+        final dZh = (r['disambiguator_zh'] as String?)?.trim() ?? '';
+        if (uid != null && gid != null && gid.isNotEmpty) {
+          groupMetaByUid[uid] = (
+            groupId: gid,
+            disambig: dEn.isNotEmpty ? dEn : dZh,
+          );
+        }
+      }
+    } catch (_) {
+      // Fall back to singleton groups safely if tables missing.
+    }
+
+    final grouped = <String, List<TransitStop>>{};
+    final disambigByKey = <String, String>{};
+    final order = <String>[];
+    for (final s in allPoles) {
+      final meta = groupMetaByUid[s.stopUid];
+      final key = meta != null ? meta.groupId : 'u:${s.stopUid}';
+      if (!grouped.containsKey(key)) {
+        if (order.length >= limit) continue;
+        order.add(key);
+        grouped[key] = [];
+        disambigByKey[key] = meta?.disambig ?? '';
+      }
+      grouped[key]!.add(s);
+    }
+
+    return [
+      for (final key in order)
+        StopSearchGroup(
+          groupId: key,
+          representative: grouped[key]!.first,
+          poles: grouped[key]!,
+          modes: {for (final p in grouped[key]!) p.mode.toUpperCase()}.toList()..sort(),
+          disambiguator: disambigByKey[key] ?? '',
+        ),
+    ];
+  }
+
   /// Loads full route details, ordered stops, sibling directions (O/I), fares, and first/last times.
   Future<RouteDetail?> getRouteDetail(String routeUid) async {
     final routeRows = await _db.rawQuery(
@@ -913,4 +983,21 @@ class _ScoredStop {
   const _ScoredStop(this.stop, this.score);
   final TransitStop stop;
   final int score;
+}
+
+/// Grouped search result representing one physical place/`stop_group` (T26-fix1).
+class StopSearchGroup {
+  const StopSearchGroup({
+    required this.groupId,
+    required this.representative,
+    required this.poles,
+    required this.modes,
+    this.disambiguator = '',
+  });
+
+  final String groupId;
+  final TransitStop representative;
+  final List<TransitStop> poles;
+  final List<String> modes;
+  final String disambiguator;
 }

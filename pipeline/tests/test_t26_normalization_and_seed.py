@@ -87,3 +87,75 @@ def test_bbi_direction_alias_seed_blocks_ambiguous_bare_agnostic():
     assert resolve_direction_std_key(idx, "|999@(無方向)|") is None
     assert resolve_direction_std_key(idx, "") is None
     assert resolve_direction_std_key(idx, None) is None
+
+
+def test_resolve_bbi_rules_against_db_wires_direction_alias_seed():
+    from pipeline.etl.bbi import BbiRule, resolve_bbi_rules_against_db
+
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(DDL_PATH.read_text(encoding="utf-8"))
+    rules = [
+        BbiRule(
+            rule_id="r_ok",
+            scheme_id="S1",
+            from_op="CTB",
+            from_route="1",
+            from_bound="中環(港澳碼頭)",
+            to_op="CTB",
+            to_route="2",
+            to_bound=None,
+            interchange_stop_uid=None,
+            interchange_group_id=None,
+            interchange_name=None,
+            match_method="any_stop",
+            window_min=60,
+            discount_type="free",
+            amount_cents=0,
+            discount_order="before_concession",
+            adult_octopus_only=True,
+            max_successive=1,
+            source_id="ctb_bbi_en",
+            confidence="operator_web",
+            source_url="https://example.com",
+            rev_id=None,
+            raw_discount_text="Free",
+            fetched_at="2026-12-27T00:00:00Z",
+            effective_from=None,
+            effective_to=None,
+            recheck_after="2027-01-27",
+        ),
+        BbiRule(
+            rule_id="r_bare",
+            scheme_id="S1",
+            from_op="CTB",
+            from_route="12",
+            from_bound=None,
+            to_op="CTB",
+            to_route="2",
+            to_bound=None,
+            interchange_stop_uid=None,
+            interchange_group_id=None,
+            interchange_name=None,
+            match_method="any_stop",
+            window_min=60,
+            discount_type="free",
+            amount_cents=0,
+            discount_order="before_concession",
+            adult_octopus_only=True,
+            max_successive=1,
+            source_id="ctb_bbi_en",
+            confidence="operator_web",
+            source_url="https://example.com",
+            rev_id=None,
+            raw_discount_text="Free",
+            fetched_at="2026-12-27T00:00:00Z",
+            effective_from=None,
+            effective_to=None,
+            recheck_after="2027-01-27",
+        ),
+    ]
+    _, stats = resolve_bbi_rules_against_db(conn, rules)
+    assert stats["direction_seed_resolved"] == 1
+    assert stats["direction_seed_blocked"] == 1
+    conn.close()
+

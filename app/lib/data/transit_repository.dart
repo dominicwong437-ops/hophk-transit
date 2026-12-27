@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:sqflite/sqflite.dart';
 
+import '../map/route_shape.dart' as route_shape;
 import '../routing/walk_model.dart';
 import 'database_manager.dart';
 import 'models.dart';
@@ -496,6 +497,10 @@ class TransitRepository {
   }
 
   /// Loads full route details, ordered stops, sibling directions (O/I), fares, and first/last times.
+  /// v3-LKG safe loader for a route's optional `route_shape` polyline.
+  Future<route_shape.RouteShape?> loadRouteShape(String routeUid) =>
+      route_shape.loadRouteShape(_db, routeUid);
+
   Future<RouteDetail?> getRouteDetail(String routeUid) async {
     final routeRows = await _db.rawQuery(
       '''

@@ -1,3 +1,4 @@
+import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/app_preferences.dart';
@@ -6,9 +7,11 @@ import '../data/transit_repository.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
 import '../eta/tram_ferry_mappings.dart';
+import '../map/route_shape.dart';
 import 'stop_eta_screen.dart';
 import 'widgets/eta_status_chip.dart';
 import 'widgets/operator_badge.dart';
+import 'widgets/route_shape_map_card.dart';
 
 /// Displays route overview, direction toggle (Outbound/Inbound), fare info,
 /// and ordered stop list tapping through to [StopEtaScreen].
@@ -31,6 +34,7 @@ class RouteDetailScreen extends StatefulWidget {
 class _RouteDetailScreenState extends State<RouteDetailScreen> {
   late String _currentRouteUid;
   RouteDetail? _detail;
+  RouteShape? _routeShape;
   bool _loading = true;
   String? _error;
 
@@ -48,9 +52,22 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     });
     try {
       final detail = await widget.repository.getRouteDetail(_currentRouteUid);
+      RouteShape? resolvedShape;
+      if (detail != null) {
+        final loadedShape = await widget.repository.loadRouteShape(_currentRouteUid);
+        final stopPoints = detail.stops
+            .map((e) => LatLng(e.stop.lat, e.stop.lon))
+            .toList(growable: false);
+        resolvedShape = resolveRouteShapeOrFallback(
+          loaded: loadedShape,
+          routeUid: _currentRouteUid,
+          stopPoints: stopPoints,
+        );
+      }
       if (!mounted) return;
       setState(() {
         _detail = detail;
+        _routeShape = resolvedShape;
         _loading = false;
         if (detail == null) {
           _error = 'Route not found in local database';
@@ -116,6 +133,8 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                 _buildHeader(detail),
                 if (detail.siblingDirections.length > 1)
                   _buildDirectionBar(detail),
+                if (_routeShape != null)
+                  RouteShapeMapCard(shape: _routeShape!),
                 Expanded(
                   child: ListView.separated(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),

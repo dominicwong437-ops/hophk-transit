@@ -14,6 +14,7 @@ import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
 import '../eta/eta_trust.dart';
 import '../eta/tram_ferry_mappings.dart';
+import '../map/route_shape.dart';
 import '../places/place_models.dart';
 import '../places/place_search_service.dart';
 import '../reminders/journey_reminder_service.dart';
@@ -313,6 +314,16 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
               Text(
                 kMtrExitAttribution,
                 key: Key('planner_mtr_exit_attribution'),
+              ),
+              SizedBox(height: 12),
+              Text(
+                'Route Geometry',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              SizedBox(height: 4),
+              Text(
+                kRouteShapeAttribution,
+                key: Key('planner_route_shape_attribution'),
               ),
             ],
           ),

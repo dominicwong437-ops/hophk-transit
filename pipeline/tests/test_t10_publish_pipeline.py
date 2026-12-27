@@ -192,6 +192,50 @@ def test_delta_gate_baseline_pass_and_holds(tmp_path: Path):
     assert out["holds"][0]["reason"] == "prev_manifest_missing"
 
 
+def test_delta_gate_allow_schema_bump(tmp_path: Path):
+    prev_v2 = _base_prod_manifest("v2", schema_version=2, min_app_version="0.1.0")
+    curr_v3 = _base_prod_manifest("v3", schema_version=3, min_app_version="0.1.0")
+    prev_v3 = _base_prod_manifest("v3", schema_version=3, min_app_version="0.1.0")
+    curr_v4 = _base_prod_manifest("v4", schema_version=4, min_app_version="0.1.0")
+    curr_v3_app = _base_prod_manifest("v3", schema_version=3, min_app_version="0.2.0")
+
+    # 2 -> 3 with exact 2:3 allowlist passes
+    res_ok = evaluate_delta_gate(curr_v3, prev_v2, allow_schema_bump=(2, 3))
+    assert res_ok["passed"] is True
+    assert res_ok["holds"] == []
+    assert res_ok["deltas"]["schema_version_bump_allowed"] == {"prev": 2, "curr": 3}
+
+    # 2 -> 3 without flag still holds
+    res_no_flag = evaluate_delta_gate(curr_v3, prev_v2)
+    assert res_no_flag["passed"] is False
+    assert any(h["reason"] == "schema_version_changed" for h in res_no_flag["holds"])
+
+    # 3 -> 4 with 2:3 allowlist holds
+    res_wrong_bump = evaluate_delta_gate(curr_v4, prev_v3, allow_schema_bump=(2, 3))
+    assert res_wrong_bump["passed"] is False
+    assert any(h["reason"] == "schema_version_changed" for h in res_wrong_bump["holds"])
+
+    # min_app_version change still holds even when schema bump matches
+    res_app_change = evaluate_delta_gate(curr_v3_app, prev_v2, allow_schema_bump=(2, 3))
+    assert res_app_change["passed"] is False
+    assert any(h["reason"] == "min_app_version_changed" for h in res_app_change["holds"])
+
+    # CLI end-to-end check
+    prev_p = tmp_path / "prev_v2.json"
+    curr_p = tmp_path / "curr_v3.json"
+    prev_p.write_text(json.dumps(prev_v2), encoding="utf-8")
+    curr_p.write_text(json.dumps(curr_v3), encoding="utf-8")
+    proc_ok = subprocess.run(
+        [
+            sys.executable, "-m", "pipeline.delta_gate",
+            "--current", str(curr_p), "--prev", str(prev_p), "--allow-schema-bump", "2:3",
+        ],
+        cwd=REPO_ROOT, capture_output=True, text=True,
+    )
+    assert proc_ok.returncode == 0
+    assert json.loads(proc_ok.stdout)["passed"] is True
+
+
 def test_rollback_unsigned_pointer_verification_and_cli_default(tmp_path: Path):
     priv_b64, reg = _ephemeral_registry("k1")
     history: list[dict[str, Any]] = []

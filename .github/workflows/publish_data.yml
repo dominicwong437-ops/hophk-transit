@@ -288,7 +288,8 @@ jobs:
           if [ -f /tmp/t10_prev/prev_manifest.json ]; then
             python3 -m pipeline.delta_gate \
               --current /tmp/t10_build/manifest_unsigned.json \
-              --prev /tmp/t10_prev/prev_manifest.json
+              --prev /tmp/t10_prev/prev_manifest.json \
+              --allow-schema-bump 2:3
           else
             python3 -m pipeline.delta_gate \
               --current /tmp/t10_build/manifest_unsigned.json

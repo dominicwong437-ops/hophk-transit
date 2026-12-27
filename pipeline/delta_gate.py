@@ -25,11 +25,22 @@ def _ratio_delta(prev_val: int, curr_val: int) -> float | None:
     return abs(curr_val - prev_val) / prev_val
 
 
+def parse_schema_bump(spec: str | None) -> tuple[int, int] | None:
+    """Parse exact `<prev>:<curr>` schema bump spec (e.g. `2:3`)."""
+    if spec is None:
+        return None
+    parts = spec.strip().split(":")
+    if len(parts) != 2:
+        raise ValueError(f"Invalid --allow-schema-bump value {spec!r}; expected '<prev>:<curr>'")
+    return int(parts[0]), int(parts[1])
+
+
 def evaluate_delta_gate(
     current_manifest: dict[str, Any],
     prev_manifest: dict[str, Any] | None,
     *,
     max_delta_ratio: float = DEFAULT_MAX_DELTA_RATIO,
+    allow_schema_bump: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """Evaluate delta gate between current and previous manifests."""
     if prev_manifest is None:
@@ -44,12 +55,21 @@ def evaluate_delta_gate(
     holds: list[dict[str, Any]] = []
     deltas: dict[str, Any] = {}
 
-    if current_manifest.get("schema_version") != prev_manifest.get("schema_version"):
-        holds.append({
-            "reason": "schema_version_changed",
-            "prev": prev_manifest.get("schema_version"),
-            "curr": current_manifest.get("schema_version"),
-        })
+    prev_schema = prev_manifest.get("schema_version")
+    curr_schema = current_manifest.get("schema_version")
+    if curr_schema != prev_schema:
+        bump_allowed = (
+            allow_schema_bump is not None
+            and (prev_schema, curr_schema) == allow_schema_bump
+        )
+        if bump_allowed:
+            deltas["schema_version_bump_allowed"] = {"prev": prev_schema, "curr": curr_schema}
+        else:
+            holds.append({
+                "reason": "schema_version_changed",
+                "prev": prev_schema,
+                "curr": curr_schema,
+            })
 
     if current_manifest.get("min_app_version") != prev_manifest.get("min_app_version"):
         holds.append({
@@ -124,7 +144,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--current", required=True, type=Path)
     parser.add_argument("--prev", type=Path, default=None)
     parser.add_argument("--max-delta", type=float, default=DEFAULT_MAX_DELTA_RATIO)
+    parser.add_argument(
+        "--allow-schema-bump",
+        type=str,
+        default=None,
+        help="Opt-in exact schema version bump '<prev>:<curr>' (e.g. 2:3). Default: hold on any change.",
+    )
     args = parser.parse_args(argv)
+    allow_bump = parse_schema_bump(args.allow_schema_bump)
 
     curr = json.loads(args.current.read_text(encoding="utf-8"))
     if args.prev is None:
@@ -140,7 +167,12 @@ def main(argv: list[str] | None = None) -> int:
             }, ensure_ascii=False, indent=2))
             return 1
         prev = json.loads(args.prev.read_text(encoding="utf-8"))
-    result = evaluate_delta_gate(curr, prev, max_delta_ratio=args.max_delta)
+    result = evaluate_delta_gate(
+        curr,
+        prev,
+        max_delta_ratio=args.max_delta,
+        allow_schema_bump=allow_bump,
+    )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result["passed"] else 1
 

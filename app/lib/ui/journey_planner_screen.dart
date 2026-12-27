@@ -139,6 +139,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
 
   RoutingGraph? _cachedGraph;
   String? _cachedVersion;
+  Map<String, List<MtrExitPoint>> _mtrExitsByStation = const {};
   bool _planning = false;
   String? _error;
   RoutingResult? _result;
@@ -379,7 +380,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       return _cachedGraph!;
     }
     final loaded = await loadRoutingGraphFromDb(widget.databaseManager.database);
+    final exits = await loadMtrExitsSafely(widget.databaseManager.database);
     _cachedGraph = loaded;
+    _mtrExitsByStation = exits;
     _cachedVersion = version;
     return loaded;
   }

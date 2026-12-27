@@ -281,3 +281,19 @@ CREATE TABLE IF NOT EXISTS ferry_variant (
 );
 CREATE INDEX IF NOT EXISTS idx_ferry_variant_route
     ON ferry_variant(route_code, bound, from_stop_code, to_stop_code, day_type);
+
+-- Optional additive MTR exit coordinates (DDL v3, T30c-fix1).
+-- Source: CSDI Portal downloadable 3D Indoor Map (landsd_rcd_1671437329821_60808),
+-- licence: CSDI Terms and Conditions of Use, cl. 3.
+-- App credits: "Source: Government of HKSAR / CSDI Portal / Lands Department".
+-- v2-LKG safe: Flutter loads via loadMtrExitsSafely() checking sqlite_master.
+CREATE TABLE IF NOT EXISTS mtr_exit (
+    station_code TEXT NOT NULL,
+    exit_code TEXT NOT NULL,
+    lat REAL NOT NULL,
+    lon REAL NOT NULL,
+    floor TEXT,
+    PRIMARY KEY (station_code, exit_code)
+);
+CREATE INDEX IF NOT EXISTS idx_mtr_exit_station
+    ON mtr_exit(station_code);

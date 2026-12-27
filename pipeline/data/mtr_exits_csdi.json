@@ -1,0 +1,5522 @@
+{
+  "source_id": "csdi_3d_indoor_map",
+  "dataset_id": "landsd_rcd_1671437329821_60808",
+  "licence": "CSDI Terms and Conditions of Use, cl. 3",
+  "licence_url": "https://portal.csdi.gov.hk/csdi-webpage/doc/TNC",
+  "attribution": "Source: Government of HKSAR / CSDI Portal / Lands Department",
+  "fetched_at": "2026-12-27T06:46:05Z",
+  "stats": {
+    "venues_total": 98,
+    "venues_matched": 97,
+    "venues_unmatched": 1,
+    "stations_covered": 96,
+    "stations_empty_or_failed": 1,
+    "exits_extracted": 687,
+    "exits_quarantined": 24
+  },
+  "unmatched_venues": [
+    {
+      "venue_id": "647556db-c20a-4401-8b51-5d073ac42c5c",
+      "eng": "Racecourse Station",
+      "chi": "馬場鐵路站"
+    }
+  ],
+  "exits": [
+    {
+      "station_code": "0",
+      "exit_code": "A",
+      "lat": 22.279436,
+      "lon": 114.165036,
+      "floor": "L1",
+      "venue_id": "b9b2f6ff-582d-40b0-b82d-027e950e6791"
+    },
+    {
+      "station_code": "0",
+      "exit_code": "B",
+      "lat": 22.279388,
+      "lon": 114.164374,
+      "floor": "L1",
+      "venue_id": "b9b2f6ff-582d-40b0-b82d-027e950e6791"
+    },
+    {
+      "station_code": "0",
+      "exit_code": "C",
+      "lat": 22.279158,
+      "lon": 114.165057,
+      "floor": "L1",
+      "venue_id": "b9b2f6ff-582d-40b0-b82d-027e950e6791"
+    },
+    {
+      "station_code": "0",
+      "exit_code": "C1",
+      "lat": 22.278548,
+      "lon": 114.164794,
+      "floor": "G",
+      "venue_id": "b9b2f6ff-582d-40b0-b82d-027e950e6791"
+    },
+    {
+      "station_code": "0",
+      "exit_code": "C2",
+      "lat": 22.279043,
+      "lon": 114.16479,
+      "floor": "G",
+      "venue_id": "b9b2f6ff-582d-40b0-b82d-027e950e6791"
+    },
+    {
+      "station_code": "0",
+      "exit_code": "D",
+      "lat": 22.278886,
+      "lon": 114.165782,
+      "floor": "L1",
+      "venue_id": "b9b2f6ff-582d-40b0-b82d-027e950e6791"
+    },
+    {
+      "station_code": "0",
+      "exit_code": "E",
+      "lat": 22.279148,
+      "lon": 114.165956,
+      "floor": "L1",
+      "venue_id": "b9b2f6ff-582d-40b0-b82d-027e950e6791"
+    },
+    {
+      "station_code": "0",
+      "exit_code": "E1",
+      "lat": 22.27891,
+      "lon": 114.166011,
+      "floor": "G",
+      "venue_id": "b9b2f6ff-582d-40b0-b82d-027e950e6791"
+    },
+    {
+      "station_code": "0",
+      "exit_code": "E2",
+      "lat": 22.278888,
+      "lon": 114.166245,
+      "floor": "G",
+      "venue_id": "b9b2f6ff-582d-40b0-b82d-027e950e6791"
+    },
+    {
+      "station_code": "0",
+      "exit_code": "F",
+      "lat": 22.278868,
+      "lon": 114.16586,
+      "floor": "L1",
+      "venue_id": "b9b2f6ff-582d-40b0-b82d-027e950e6791"
+    },
+    {
+      "station_code": "1",
+      "exit_code": "A",
+      "lat": 22.315235,
+      "lon": 113.936531,
+      "floor": "L6",
+      "venue_id": "317e8046-6466-4c8f-9d3b-228b2494c28c"
+    },
+    {
+      "station_code": "1",
+      "exit_code": "B",
+      "lat": 22.315859,
+      "lon": 113.936297,
+      "floor": "L6",
+      "venue_id": "317e8046-6466-4c8f-9d3b-228b2494c28c"
+    },
+    {
+      "station_code": "1",
+      "exit_code": "C",
+      "lat": 22.316474,
+      "lon": 113.936069,
+      "floor": "L6",
+      "venue_id": "317e8046-6466-4c8f-9d3b-228b2494c28c"
+    },
+    {
+      "station_code": "1",
+      "exit_code": "D",
+      "lat": 22.315169,
+      "lon": 113.936276,
+      "floor": "L5",
+      "venue_id": "317e8046-6466-4c8f-9d3b-228b2494c28c"
+    },
+    {
+      "station_code": "1",
+      "exit_code": "E",
+      "lat": 22.316378,
+      "lon": 113.935824,
+      "floor": "L5",
+      "venue_id": "317e8046-6466-4c8f-9d3b-228b2494c28c"
+    },
+    {
+      "station_code": "10",
+      "exit_code": "A",
+      "lat": 22.335142,
+      "lon": 114.156764,
+      "floor": "C",
+      "venue_id": "836c4e6e-6c55-4a06-8d11-0f053c6e060c"
+    },
+    {
+      "station_code": "10",
+      "exit_code": "A1",
+      "lat": 22.3343,
+      "lon": 114.157218,
+      "floor": "G",
+      "venue_id": "836c4e6e-6c55-4a06-8d11-0f053c6e060c"
+    },
+    {
+      "station_code": "10",
+      "exit_code": "A2",
+      "lat": 22.334867,
+      "lon": 114.157756,
+      "floor": "G",
+      "venue_id": "836c4e6e-6c55-4a06-8d11-0f053c6e060c"
+    },
+    {
+      "station_code": "10",
+      "exit_code": "A3",
+      "lat": 22.334871,
+      "lon": 114.157193,
+      "floor": "G",
+      "venue_id": "836c4e6e-6c55-4a06-8d11-0f053c6e060c"
+    },
+    {
+      "station_code": "10",
+      "exit_code": "B",
+      "lat": 22.335758,
+      "lon": 114.155383,
+      "floor": "G",
+      "venue_id": "836c4e6e-6c55-4a06-8d11-0f053c6e060c"
+    },
+    {
+      "station_code": "10",
+      "exit_code": "C",
+      "lat": 22.335878,
+      "lon": 114.155801,
+      "floor": "C",
+      "venue_id": "836c4e6e-6c55-4a06-8d11-0f053c6e060c"
+    },
+    {
+      "station_code": "10",
+      "exit_code": "C1",
+      "lat": 22.335607,
+      "lon": 114.156492,
+      "floor": "G",
+      "venue_id": "836c4e6e-6c55-4a06-8d11-0f053c6e060c"
+    },
+    {
+      "station_code": "10",
+      "exit_code": "C2",
+      "lat": 22.336479,
+      "lon": 114.155114,
+      "floor": "G",
+      "venue_id": "836c4e6e-6c55-4a06-8d11-0f053c6e060c"
+    },
+    {
+      "station_code": "11",
+      "exit_code": "A",
+      "lat": 22.340282,
+      "lon": 114.200904,
+      "floor": "C",
+      "venue_id": "65b334e5-7ed3-413c-88d1-3c04e4dcf7aa"
+    },
+    {
+      "station_code": "11",
+      "exit_code": "A1",
+      "lat": 22.340765,
+      "lon": 114.200853,
+      "floor": "G",
+      "venue_id": "65b334e5-7ed3-413c-88d1-3c04e4dcf7aa"
+    },
+    {
+      "station_code": "11",
+      "exit_code": "A2",
+      "lat": 22.339667,
+      "lon": 114.200903,
+      "floor": "C",
+      "venue_id": "65b334e5-7ed3-413c-88d1-3c04e4dcf7aa"
+    },
+    {
+      "station_code": "11",
+      "exit_code": "B",
+      "lat": 22.339343,
+      "lon": 114.202074,
+      "floor": "G",
+      "venue_id": "65b334e5-7ed3-413c-88d1-3c04e4dcf7aa"
+    },
+    {
+      "station_code": "11",
+      "exit_code": "C",
+      "lat": 22.339877,
+      "lon": 114.201999,
+      "floor": "C",
+      "venue_id": "65b334e5-7ed3-413c-88d1-3c04e4dcf7aa"
+    },
+    {
+      "station_code": "11",
+      "exit_code": "C1",
+      "lat": 22.340143,
+      "lon": 114.202273,
+      "floor": "G",
+      "venue_id": "65b334e5-7ed3-413c-88d1-3c04e4dcf7aa"
+    },
+    {
+      "station_code": "11",
+      "exit_code": "C2",
+      "lat": 22.340223,
+      "lon": 114.202525,
+      "floor": "G",
+      "venue_id": "65b334e5-7ed3-413c-88d1-3c04e4dcf7aa"
+    },
+    {
+      "station_code": "12",
+      "exit_code": "A",
+      "lat": 22.315226,
+      "lon": 114.045528,
+      "floor": "C",
+      "venue_id": "754cddfd-8620-4b6e-9e1e-efd787d010bf"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "J",
+      "lat": 22.294984,
+      "lon": 114.173789,
+      "floor": "C",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "K",
+      "lat": 22.295483,
+      "lon": 114.173696,
+      "floor": "G",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "L",
+      "lat": 22.295549,
+      "lon": 114.17392,
+      "floor": "C",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "L1",
+      "lat": 22.295771,
+      "lon": 114.173134,
+      "floor": "G",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "L3",
+      "lat": 22.29565,
+      "lon": 114.172081,
+      "floor": "G",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "L4",
+      "lat": 22.295649,
+      "lon": 114.171769,
+      "floor": "C",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "L5",
+      "lat": 22.296123,
+      "lon": 114.170365,
+      "floor": "C",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "L6",
+      "lat": 22.295115,
+      "lon": 114.170637,
+      "floor": "C",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "N",
+      "lat": 22.297258,
+      "lon": 114.174486,
+      "floor": "C",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "N1",
+      "lat": 22.297403,
+      "lon": 114.174436,
+      "floor": "G",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "N2",
+      "lat": 22.29776,
+      "lon": 114.174012,
+      "floor": "G",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "N3",
+      "lat": 22.297474,
+      "lon": 114.174244,
+      "floor": "C",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "N4",
+      "lat": 22.297173,
+      "lon": 114.173619,
+      "floor": "C",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "N5",
+      "lat": 22.297033,
+      "lon": 114.172628,
+      "floor": "G",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "P",
+      "lat": 22.297262,
+      "lon": 114.175704,
+      "floor": "C",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "P1",
+      "lat": 22.296979,
+      "lon": 114.176137,
+      "floor": "G",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "P2",
+      "lat": 22.297325,
+      "lon": 114.176163,
+      "floor": "G",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "13",
+      "exit_code": "P3",
+      "lat": 22.297273,
+      "lon": 114.175354,
+      "floor": "C",
+      "venue_id": "ab544cf5-d41c-499b-9c2a-56e7796e9742"
+    },
+    {
+      "station_code": "14",
+      "exit_code": "A1",
+      "lat": 22.281346,
+      "lon": 114.176242,
+      "floor": "G",
+      "venue_id": "bb1466c3-88d5-4a48-981d-fc0d50b36ee4"
+    },
+    {
+      "station_code": "14",
+      "exit_code": "A2",
+      "lat": 22.281578,
+      "lon": 114.176245,
+      "floor": "G",
+      "venue_id": "bb1466c3-88d5-4a48-981d-fc0d50b36ee4"
+    },
+    {
+      "station_code": "14",
+      "exit_code": "A3",
+      "lat": 22.281342,
+      "lon": 114.175859,
+      "floor": "P",
+      "venue_id": "bb1466c3-88d5-4a48-981d-fc0d50b36ee4"
+    },
+    {
+      "station_code": "14",
+      "exit_code": "B1",
+      "lat": 22.281427,
+      "lon": 114.174884,
+      "floor": "G",
+      "venue_id": "bb1466c3-88d5-4a48-981d-fc0d50b36ee4"
+    },
+    {
+      "station_code": "14",
+      "exit_code": "B2",
+      "lat": 22.281586,
+      "lon": 114.174894,
+      "floor": "G",
+      "venue_id": "bb1466c3-88d5-4a48-981d-fc0d50b36ee4"
+    },
+    {
+      "station_code": "14",
+      "exit_code": "B3",
+      "lat": 22.281241,
+      "lon": 114.174582,
+      "floor": "P",
+      "venue_id": "bb1466c3-88d5-4a48-981d-fc0d50b36ee4"
+    },
+    {
+      "station_code": "15",
+      "exit_code": "A",
+      "lat": 22.491962,
+      "lon": 114.138939,
+      "floor": "C",
+      "venue_id": "a53f1496-d416-45e2-8ea4-14db1b6cff8b"
+    },
+    {
+      "station_code": "15",
+      "exit_code": "A1",
+      "lat": 22.492063,
+      "lon": 114.139049,
+      "floor": "C",
+      "venue_id": "a53f1496-d416-45e2-8ea4-14db1b6cff8b"
+    },
+    {
+      "station_code": "15",
+      "exit_code": "A2",
+      "lat": 22.491842,
+      "lon": 114.139217,
+      "floor": "P",
+      "venue_id": "a53f1496-d416-45e2-8ea4-14db1b6cff8b"
+    },
+    {
+      "station_code": "15",
+      "exit_code": "A3",
+      "lat": 22.492172,
+      "lon": 114.13889,
+      "floor": "G",
+      "venue_id": "a53f1496-d416-45e2-8ea4-14db1b6cff8b"
+    },
+    {
+      "station_code": "15",
+      "exit_code": "B",
+      "lat": 22.491767,
+      "lon": 114.138712,
+      "floor": "C",
+      "venue_id": "a53f1496-d416-45e2-8ea4-14db1b6cff8b"
+    },
+    {
+      "station_code": "15",
+      "exit_code": "C",
+      "lat": 22.492629,
+      "lon": 114.138354,
+      "floor": "P",
+      "venue_id": "a53f1496-d416-45e2-8ea4-14db1b6cff8b"
+    },
+    {
+      "station_code": "16",
+      "exit_code": "A",
+      "lat": 22.288285,
+      "lon": 114.193765,
+      "floor": "C",
+      "venue_id": "d02d9f12-06a1-4268-89cc-36a64970215e"
+    },
+    {
+      "station_code": "16",
+      "exit_code": "B",
+      "lat": 22.288413,
+      "lon": 114.193893,
+      "floor": "C",
+      "venue_id": "d02d9f12-06a1-4268-89cc-36a64970215e"
+    },
+    {
+      "station_code": "17",
+      "exit_code": "A",
+      "lat": 22.394718,
+      "lon": 114.198011,
+      "floor": "C",
+      "venue_id": "9dae5db2-0149-4f34-9828-fe562af634cd"
+    },
+    {
+      "station_code": "17",
+      "exit_code": "B",
+      "lat": 22.394888,
+      "lon": 114.197676,
+      "floor": "C",
+      "venue_id": "9dae5db2-0149-4f34-9828-fe562af634cd"
+    },
+    {
+      "station_code": "17",
+      "exit_code": "C",
+      "lat": 22.395718,
+      "lon": 114.198649,
+      "floor": "C",
+      "venue_id": "9dae5db2-0149-4f34-9828-fe562af634cd"
+    },
+    {
+      "station_code": "17",
+      "exit_code": "D",
+      "lat": 22.395978,
+      "lon": 114.198104,
+      "floor": "G",
+      "venue_id": "9dae5db2-0149-4f34-9828-fe562af634cd"
+    },
+    {
+      "station_code": "18",
+      "exit_code": "A",
+      "lat": 22.315955,
+      "lon": 114.264124,
+      "floor": "C",
+      "venue_id": "132e2ae5-06f4-4829-ab02-9e0e6d8051e2"
+    },
+    {
+      "station_code": "18",
+      "exit_code": "A1",
+      "lat": 22.316095,
+      "lon": 114.264189,
+      "floor": "C",
+      "venue_id": "132e2ae5-06f4-4829-ab02-9e0e6d8051e2"
+    },
+    {
+      "station_code": "18",
+      "exit_code": "A2",
+      "lat": 22.316093,
+      "lon": 114.264023,
+      "floor": "C",
+      "venue_id": "132e2ae5-06f4-4829-ab02-9e0e6d8051e2"
+    },
+    {
+      "station_code": "18",
+      "exit_code": "B",
+      "lat": 22.315371,
+      "lon": 114.264529,
+      "floor": "C",
+      "venue_id": "132e2ae5-06f4-4829-ab02-9e0e6d8051e2"
+    },
+    {
+      "station_code": "18",
+      "exit_code": "B1",
+      "lat": 22.315303,
+      "lon": 114.264634,
+      "floor": "C",
+      "venue_id": "132e2ae5-06f4-4829-ab02-9e0e6d8051e2"
+    },
+    {
+      "station_code": "18",
+      "exit_code": "B2",
+      "lat": 22.315262,
+      "lon": 114.264558,
+      "floor": "C",
+      "venue_id": "132e2ae5-06f4-4829-ab02-9e0e6d8051e2"
+    },
+    {
+      "station_code": "19",
+      "exit_code": "A",
+      "lat": 22.417879,
+      "lon": 114.225806,
+      "floor": "B",
+      "venue_id": "141fd6ff-a270-423c-8702-7d887062be3d"
+    },
+    {
+      "station_code": "19",
+      "exit_code": "B",
+      "lat": 22.417835,
+      "lon": 114.225951,
+      "floor": "B",
+      "venue_id": "141fd6ff-a270-423c-8702-7d887062be3d"
+    },
+    {
+      "station_code": "19",
+      "exit_code": "C",
+      "lat": 22.418444,
+      "lon": 114.226124,
+      "floor": "C",
+      "venue_id": "141fd6ff-a270-423c-8702-7d887062be3d"
+    },
+    {
+      "station_code": "2",
+      "exit_code": "A",
+      "lat": 22.305755,
+      "lon": 114.166214,
+      "floor": "C",
+      "venue_id": "ef0fd18f-e9dd-480c-abc1-0eeaca4e9334"
+    },
+    {
+      "station_code": "2",
+      "exit_code": "B",
+      "lat": 22.305157,
+      "lon": 114.166152,
+      "floor": "C",
+      "venue_id": "ef0fd18f-e9dd-480c-abc1-0eeaca4e9334"
+    },
+    {
+      "station_code": "2",
+      "exit_code": "B1",
+      "lat": 22.305393,
+      "lon": 114.165917,
+      "floor": "G",
+      "venue_id": "ef0fd18f-e9dd-480c-abc1-0eeaca4e9334"
+    },
+    {
+      "station_code": "2",
+      "exit_code": "B2",
+      "lat": 22.305088,
+      "lon": 114.166052,
+      "floor": "G",
+      "venue_id": "ef0fd18f-e9dd-480c-abc1-0eeaca4e9334"
+    },
+    {
+      "station_code": "2",
+      "exit_code": "B3",
+      "lat": 22.305204,
+      "lon": 114.166348,
+      "floor": "G",
+      "venue_id": "ef0fd18f-e9dd-480c-abc1-0eeaca4e9334"
+    },
+    {
+      "station_code": "2",
+      "exit_code": "B4",
+      "lat": 22.30538,
+      "lon": 114.16591,
+      "floor": "1",
+      "venue_id": "ef0fd18f-e9dd-480c-abc1-0eeaca4e9334"
+    },
+    {
+      "station_code": "2",
+      "exit_code": "B5",
+      "lat": 22.306132,
+      "lon": 114.165462,
+      "floor": "1",
+      "venue_id": "ef0fd18f-e9dd-480c-abc1-0eeaca4e9334"
+    },
+    {
+      "station_code": "2",
+      "exit_code": "C",
+      "lat": 22.304487,
+      "lon": 114.166385,
+      "floor": "C",
+      "venue_id": "ef0fd18f-e9dd-480c-abc1-0eeaca4e9334"
+    },
+    {
+      "station_code": "2",
+      "exit_code": "D1",
+      "lat": 22.303726,
+      "lon": 114.166713,
+      "floor": "G",
+      "venue_id": "ef0fd18f-e9dd-480c-abc1-0eeaca4e9334"
+    },
+    {
+      "station_code": "2",
+      "exit_code": "D2",
+      "lat": 22.303399,
+      "lon": 114.166739,
+      "floor": "G",
+      "venue_id": "ef0fd18f-e9dd-480c-abc1-0eeaca4e9334"
+    },
+    {
+      "station_code": "2",
+      "exit_code": "D3",
+      "lat": 22.303654,
+      "lon": 114.167095,
+      "floor": "G",
+      "venue_id": "ef0fd18f-e9dd-480c-abc1-0eeaca4e9334"
+    },
+    {
+      "station_code": "2",
+      "exit_code": "D4",
+      "lat": 22.303814,
+      "lon": 114.166698,
+      "floor": "1",
+      "venue_id": "ef0fd18f-e9dd-480c-abc1-0eeaca4e9334"
+    },
+    {
+      "station_code": "2",
+      "exit_code": "E",
+      "lat": 22.302869,
+      "lon": 114.16742,
+      "floor": "C",
+      "venue_id": "ef0fd18f-e9dd-480c-abc1-0eeaca4e9334"
+    },
+    {
+      "station_code": "2",
+      "exit_code": "F",
+      "lat": 22.303131,
+      "lon": 114.167542,
+      "floor": "G",
+      "venue_id": "ef0fd18f-e9dd-480c-abc1-0eeaca4e9334"
+    },
+    {
+      "station_code": "20",
+      "exit_code": "A1",
+      "lat": 22.276928,
+      "lon": 114.239938,
+      "floor": "C",
+      "venue_id": "b5fa5f79-7c3d-4488-8dcd-c749d03f0e60"
+    },
+    {
+      "station_code": "20",
+      "exit_code": "A2",
+      "lat": 22.276725,
+      "lon": 114.24011,
+      "floor": "C",
+      "venue_id": "b5fa5f79-7c3d-4488-8dcd-c749d03f0e60"
+    },
+    {
+      "station_code": "21",
+      "exit_code": "A",
+      "lat": 22.363601,
+      "lon": 114.170919,
+      "floor": "C",
+      "venue_id": "45d78f4b-7df5-4c4e-9f95-9d10f1e29b05"
+    },
+    {
+      "station_code": "22",
+      "exit_code": "A",
+      "lat": 22.284005,
+      "lon": 114.13592,
+      "floor": "C",
+      "venue_id": "5cab92ff-37ac-40ac-97f4-6507b318ff3c"
+    },
+    {
+      "station_code": "22",
+      "exit_code": "A1",
+      "lat": 22.283444,
+      "lon": 114.13665,
+      "floor": "G",
+      "venue_id": "5cab92ff-37ac-40ac-97f4-6507b318ff3c"
+    },
+    {
+      "station_code": "22",
+      "exit_code": "A2",
+      "lat": 22.28338,
+      "lon": 114.13672,
+      "floor": "L8",
+      "venue_id": "5cab92ff-37ac-40ac-97f4-6507b318ff3c"
+    },
+    {
+      "station_code": "22",
+      "exit_code": "B",
+      "lat": 22.284175,
+      "lon": 114.135909,
+      "floor": "C",
+      "venue_id": "5cab92ff-37ac-40ac-97f4-6507b318ff3c"
+    },
+    {
+      "station_code": "22",
+      "exit_code": "B1",
+      "lat": 22.285681,
+      "lon": 114.136833,
+      "floor": "G",
+      "venue_id": "5cab92ff-37ac-40ac-97f4-6507b318ff3c"
+    },
+    {
+      "station_code": "22",
+      "exit_code": "B2",
+      "lat": 22.285647,
+      "lon": 114.135153,
+      "floor": "G",
+      "venue_id": "5cab92ff-37ac-40ac-97f4-6507b318ff3c"
+    },
+    {
+      "station_code": "22",
+      "exit_code": "C",
+      "lat": 22.284091,
+      "lon": 114.135014,
+      "floor": "C",
+      "venue_id": "5cab92ff-37ac-40ac-97f4-6507b318ff3c"
+    },
+    {
+      "station_code": "22",
+      "exit_code": "C1",
+      "lat": 22.284438,
+      "lon": 114.134792,
+      "floor": "G",
+      "venue_id": "5cab92ff-37ac-40ac-97f4-6507b318ff3c"
+    },
+    {
+      "station_code": "22",
+      "exit_code": "C2",
+      "lat": 22.285881,
+      "lon": 114.13263,
+      "floor": "G",
+      "venue_id": "5cab92ff-37ac-40ac-97f4-6507b318ff3c"
+    },
+    {
+      "station_code": "23",
+      "exit_code": "A",
+      "lat": 22.284211,
+      "lon": 114.158746,
+      "floor": "G",
+      "venue_id": "3c17605d-df03-4b09-90f5-bbca8cf1294d"
+    },
+    {
+      "station_code": "23",
+      "exit_code": "B1",
+      "lat": 22.284134,
+      "lon": 114.158773,
+      "floor": "G",
+      "venue_id": "3c17605d-df03-4b09-90f5-bbca8cf1294d"
+    },
+    {
+      "station_code": "23",
+      "exit_code": "B2",
+      "lat": 22.284138,
+      "lon": 114.158981,
+      "floor": "G",
+      "venue_id": "3c17605d-df03-4b09-90f5-bbca8cf1294d"
+    },
+    {
+      "station_code": "23",
+      "exit_code": "C",
+      "lat": 22.283119,
+      "lon": 114.157092,
+      "floor": "G",
+      "venue_id": "3c17605d-df03-4b09-90f5-bbca8cf1294d"
+    },
+    {
+      "station_code": "23",
+      "exit_code": "D",
+      "lat": 22.284965,
+      "lon": 114.15733,
+      "floor": "G",
+      "venue_id": "3c17605d-df03-4b09-90f5-bbca8cf1294d"
+    },
+    {
+      "station_code": "23",
+      "exit_code": "E",
+      "lat": 22.285046,
+      "lon": 114.157274,
+      "floor": "G",
+      "venue_id": "3c17605d-df03-4b09-90f5-bbca8cf1294d"
+    },
+    {
+      "station_code": "23",
+      "exit_code": "F",
+      "lat": 22.285248,
+      "lon": 114.158487,
+      "floor": "G",
+      "venue_id": "3c17605d-df03-4b09-90f5-bbca8cf1294d"
+    },
+    {
+      "station_code": "24",
+      "exit_code": "A",
+      "lat": 22.310044,
+      "lon": 114.183073,
+      "floor": "L2",
+      "venue_id": "3ca7be38-6c54-477d-9ae6-cf9d34886bf6"
+    },
+    {
+      "station_code": "24",
+      "exit_code": "A1",
+      "lat": 22.310305,
+      "lon": 114.183444,
+      "floor": "G",
+      "venue_id": "3ca7be38-6c54-477d-9ae6-cf9d34886bf6"
+    },
+    {
+      "station_code": "24",
+      "exit_code": "A2",
+      "lat": 22.311314,
+      "lon": 114.183516,
+      "floor": "2",
+      "venue_id": "3ca7be38-6c54-477d-9ae6-cf9d34886bf6"
+    },
+    {
+      "station_code": "24",
+      "exit_code": "A3",
+      "lat": 22.310402,
+      "lon": 114.182207,
+      "floor": "2",
+      "venue_id": "3ca7be38-6c54-477d-9ae6-cf9d34886bf6"
+    },
+    {
+      "station_code": "24",
+      "exit_code": "A4",
+      "lat": 22.310626,
+      "lon": 114.183271,
+      "floor": "G",
+      "venue_id": "3ca7be38-6c54-477d-9ae6-cf9d34886bf6"
+    },
+    {
+      "station_code": "24",
+      "exit_code": "B",
+      "lat": 22.309524,
+      "lon": 114.182936,
+      "floor": "L2",
+      "venue_id": "3ca7be38-6c54-477d-9ae6-cf9d34886bf6"
+    },
+    {
+      "station_code": "24",
+      "exit_code": "B1",
+      "lat": 22.309273,
+      "lon": 114.182857,
+      "floor": "L1",
+      "venue_id": "3ca7be38-6c54-477d-9ae6-cf9d34886bf6"
+    },
+    {
+      "station_code": "24",
+      "exit_code": "B2",
+      "lat": 22.308929,
+      "lon": 114.182265,
+      "floor": "2",
+      "venue_id": "3ca7be38-6c54-477d-9ae6-cf9d34886bf6"
+    },
+    {
+      "station_code": "24",
+      "exit_code": "C",
+      "lat": 22.309757,
+      "lon": 114.182968,
+      "floor": "L2",
+      "venue_id": "3ca7be38-6c54-477d-9ae6-cf9d34886bf6"
+    },
+    {
+      "station_code": "25",
+      "exit_code": "A",
+      "lat": 22.302973,
+      "lon": 114.18127,
+      "floor": "C",
+      "venue_id": "8769ac7e-21b4-4e9f-b776-7490f7689f32"
+    },
+    {
+      "station_code": "25",
+      "exit_code": "A1",
+      "lat": 22.303464,
+      "lon": 114.181133,
+      "floor": "C",
+      "venue_id": "8769ac7e-21b4-4e9f-b776-7490f7689f32"
+    },
+    {
+      "station_code": "25",
+      "exit_code": "A2",
+      "lat": 22.303797,
+      "lon": 114.181451,
+      "floor": "G",
+      "venue_id": "8769ac7e-21b4-4e9f-b776-7490f7689f32"
+    },
+    {
+      "station_code": "25",
+      "exit_code": "A3",
+      "lat": 22.304104,
+      "lon": 114.181491,
+      "floor": "G",
+      "venue_id": "8769ac7e-21b4-4e9f-b776-7490f7689f32"
+    },
+    {
+      "station_code": "25",
+      "exit_code": "B1",
+      "lat": 22.303915,
+      "lon": 114.182678,
+      "floor": "C",
+      "venue_id": "8769ac7e-21b4-4e9f-b776-7490f7689f32"
+    },
+    {
+      "station_code": "25",
+      "exit_code": "B2",
+      "lat": 22.303534,
+      "lon": 114.182174,
+      "floor": "G",
+      "venue_id": "8769ac7e-21b4-4e9f-b776-7490f7689f32"
+    },
+    {
+      "station_code": "25",
+      "exit_code": "C1",
+      "lat": 22.303372,
+      "lon": 114.182416,
+      "floor": "C",
+      "venue_id": "8769ac7e-21b4-4e9f-b776-7490f7689f32"
+    },
+    {
+      "station_code": "25",
+      "exit_code": "C2",
+      "lat": 22.302779,
+      "lon": 114.182357,
+      "floor": "C",
+      "venue_id": "8769ac7e-21b4-4e9f-b776-7490f7689f32"
+    },
+    {
+      "station_code": "25",
+      "exit_code": "C3",
+      "lat": 22.302293,
+      "lon": 114.182302,
+      "floor": "C",
+      "venue_id": "8769ac7e-21b4-4e9f-b776-7490f7689f32"
+    },
+    {
+      "station_code": "25",
+      "exit_code": "D",
+      "lat": 22.302812,
+      "lon": 114.181254,
+      "floor": "C",
+      "venue_id": "8769ac7e-21b4-4e9f-b776-7490f7689f32"
+    },
+    {
+      "station_code": "25",
+      "exit_code": "D1",
+      "lat": 22.302057,
+      "lon": 114.18099,
+      "floor": "C",
+      "venue_id": "8769ac7e-21b4-4e9f-b776-7490f7689f32"
+    },
+    {
+      "station_code": "25",
+      "exit_code": "D2",
+      "lat": 22.301851,
+      "lon": 114.182073,
+      "floor": "G",
+      "venue_id": "8769ac7e-21b4-4e9f-b776-7490f7689f32"
+    },
+    {
+      "station_code": "25",
+      "exit_code": "D3",
+      "lat": 22.301371,
+      "lon": 114.181185,
+      "floor": "G",
+      "venue_id": "8769ac7e-21b4-4e9f-b776-7490f7689f32"
+    },
+    {
+      "station_code": "25",
+      "exit_code": "D4",
+      "lat": 22.300772,
+      "lon": 114.181075,
+      "floor": "G",
+      "venue_id": "8769ac7e-21b4-4e9f-b776-7490f7689f32"
+    },
+    {
+      "station_code": "25",
+      "exit_code": "D5",
+      "lat": 22.30078,
+      "lon": 114.180947,
+      "floor": "C",
+      "venue_id": "8769ac7e-21b4-4e9f-b776-7490f7689f32"
+    },
+    {
+      "station_code": "25",
+      "exit_code": "D6",
+      "lat": 22.302163,
+      "lon": 114.181291,
+      "floor": "G",
+      "venue_id": "8769ac7e-21b4-4e9f-b776-7490f7689f32"
+    },
+    {
+      "station_code": "26",
+      "exit_code": "A",
+      "lat": 22.305394,
+      "lon": 114.17134,
+      "floor": "C",
+      "venue_id": "e1c20a8c-bfe8-4159-957e-829c4cd1bde3"
+    },
+    {
+      "station_code": "26",
+      "exit_code": "B",
+      "lat": 22.30549,
+      "lon": 114.171873,
+      "floor": "C",
+      "venue_id": "e1c20a8c-bfe8-4159-957e-829c4cd1bde3"
+    },
+    {
+      "station_code": "26",
+      "exit_code": "B1",
+      "lat": 22.305543,
+      "lon": 114.171887,
+      "floor": "G",
+      "venue_id": "e1c20a8c-bfe8-4159-957e-829c4cd1bde3"
+    },
+    {
+      "station_code": "26",
+      "exit_code": "B2",
+      "lat": 22.305717,
+      "lon": 114.172251,
+      "floor": "G",
+      "venue_id": "e1c20a8c-bfe8-4159-957e-829c4cd1bde3"
+    },
+    {
+      "station_code": "26",
+      "exit_code": "C",
+      "lat": 22.304371,
+      "lon": 114.171577,
+      "floor": "C",
+      "venue_id": "e1c20a8c-bfe8-4159-957e-829c4cd1bde3"
+    },
+    {
+      "station_code": "26",
+      "exit_code": "C1",
+      "lat": 22.30433,
+      "lon": 114.171508,
+      "floor": "G",
+      "venue_id": "e1c20a8c-bfe8-4159-957e-829c4cd1bde3"
+    },
+    {
+      "station_code": "26",
+      "exit_code": "C2",
+      "lat": 22.304307,
+      "lon": 114.171158,
+      "floor": "G",
+      "venue_id": "e1c20a8c-bfe8-4159-957e-829c4cd1bde3"
+    },
+    {
+      "station_code": "26",
+      "exit_code": "D",
+      "lat": 22.303788,
+      "lon": 114.171897,
+      "floor": "G",
+      "venue_id": "e1c20a8c-bfe8-4159-957e-829c4cd1bde3"
+    },
+    {
+      "station_code": "26",
+      "exit_code": "E",
+      "lat": 22.30435,
+      "lon": 114.17181,
+      "floor": "C",
+      "venue_id": "e1c20a8c-bfe8-4159-957e-829c4cd1bde3"
+    },
+    {
+      "station_code": "27",
+      "exit_code": "A",
+      "lat": 22.330694,
+      "lon": 114.200275,
+      "floor": "C",
+      "venue_id": "effdfac4-ae83-47ec-990f-89eb6c6aa253"
+    },
+    {
+      "station_code": "27",
+      "exit_code": "B1",
+      "lat": 22.331345,
+      "lon": 114.199618,
+      "floor": "C",
+      "venue_id": "effdfac4-ae83-47ec-990f-89eb6c6aa253"
+    },
+    {
+      "station_code": "27",
+      "exit_code": "B2",
+      "lat": 22.331261,
+      "lon": 114.199516,
+      "floor": "C",
+      "venue_id": "effdfac4-ae83-47ec-990f-89eb6c6aa253"
+    },
+    {
+      "station_code": "27",
+      "exit_code": "C",
+      "lat": 22.330599,
+      "lon": 114.199299,
+      "floor": "C",
+      "venue_id": "effdfac4-ae83-47ec-990f-89eb6c6aa253"
+    },
+    {
+      "station_code": "27",
+      "exit_code": "D",
+      "lat": 22.329975,
+      "lon": 114.199002,
+      "floor": "C",
+      "venue_id": "effdfac4-ae83-47ec-990f-89eb6c6aa253"
+    },
+    {
+      "station_code": "28",
+      "exit_code": "A",
+      "lat": 22.281139,
+      "lon": 114.128534,
+      "floor": "G",
+      "venue_id": "6f0e1339-7f9b-4024-abed-a462006568bc"
+    },
+    {
+      "station_code": "28",
+      "exit_code": "B",
+      "lat": 22.28159,
+      "lon": 114.129418,
+      "floor": "C",
+      "venue_id": "6f0e1339-7f9b-4024-abed-a462006568bc"
+    },
+    {
+      "station_code": "28",
+      "exit_code": "C",
+      "lat": 22.281276,
+      "lon": 114.128065,
+      "floor": "G",
+      "venue_id": "6f0e1339-7f9b-4024-abed-a462006568bc"
+    },
+    {
+      "station_code": "29",
+      "exit_code": "A",
+      "lat": 22.322525,
+      "lon": 114.214171,
+      "floor": "C",
+      "venue_id": "57905483-c9d5-483c-9654-442434d20947"
+    },
+    {
+      "station_code": "29",
+      "exit_code": "B",
+      "lat": 22.324469,
+      "lon": 114.213971,
+      "floor": "C",
+      "venue_id": "57905483-c9d5-483c-9654-442434d20947"
+    },
+    {
+      "station_code": "29",
+      "exit_code": "C",
+      "lat": 22.323651,
+      "lon": 114.213991,
+      "floor": "C",
+      "venue_id": "57905483-c9d5-483c-9654-442434d20947"
+    },
+    {
+      "station_code": "3",
+      "exit_code": "A",
+      "lat": 22.322076,
+      "lon": 113.943813,
+      "floor": "C",
+      "venue_id": "e0bef49c-95a1-4258-bbb2-e736df36e413"
+    },
+    {
+      "station_code": "3",
+      "exit_code": "B",
+      "lat": 22.321605,
+      "lon": 113.940782,
+      "floor": "C",
+      "venue_id": "e0bef49c-95a1-4258-bbb2-e736df36e413"
+    },
+    {
+      "station_code": "30",
+      "exit_code": "A",
+      "lat": 22.336902,
+      "lon": 114.17783,
+      "floor": "C",
+      "venue_id": "93187202-7a40-4906-b7e4-1e56c37562db"
+    },
+    {
+      "station_code": "30",
+      "exit_code": "A1",
+      "lat": 22.336922,
+      "lon": 114.177937,
+      "floor": "M",
+      "venue_id": "93187202-7a40-4906-b7e4-1e56c37562db"
+    },
+    {
+      "station_code": "30",
+      "exit_code": "A2",
+      "lat": 22.336915,
+      "lon": 114.17813,
+      "floor": "M",
+      "venue_id": "93187202-7a40-4906-b7e4-1e56c37562db"
+    },
+    {
+      "station_code": "30",
+      "exit_code": "B",
+      "lat": 22.336975,
+      "lon": 114.176547,
+      "floor": "P",
+      "venue_id": "93187202-7a40-4906-b7e4-1e56c37562db"
+    },
+    {
+      "station_code": "30",
+      "exit_code": "C",
+      "lat": 22.336788,
+      "lon": 114.176375,
+      "floor": "C",
+      "venue_id": "93187202-7a40-4906-b7e4-1e56c37562db"
+    },
+    {
+      "station_code": "30",
+      "exit_code": "C1",
+      "lat": 22.337033,
+      "lon": 114.175437,
+      "floor": "G",
+      "venue_id": "93187202-7a40-4906-b7e4-1e56c37562db"
+    },
+    {
+      "station_code": "30",
+      "exit_code": "C2",
+      "lat": 22.336686,
+      "lon": 114.175598,
+      "floor": "C",
+      "venue_id": "93187202-7a40-4906-b7e4-1e56c37562db"
+    },
+    {
+      "station_code": "30",
+      "exit_code": "D",
+      "lat": 22.336428,
+      "lon": 114.176588,
+      "floor": "G",
+      "venue_id": "93187202-7a40-4906-b7e4-1e56c37562db"
+    },
+    {
+      "station_code": "30",
+      "exit_code": "E",
+      "lat": 22.336676,
+      "lon": 114.177469,
+      "floor": "G",
+      "venue_id": "93187202-7a40-4906-b7e4-1e56c37562db"
+    },
+    {
+      "station_code": "30",
+      "exit_code": "F",
+      "lat": 22.337078,
+      "lon": 114.17622,
+      "floor": "P",
+      "venue_id": "93187202-7a40-4906-b7e4-1e56c37562db"
+    },
+    {
+      "station_code": "30",
+      "exit_code": "G",
+      "lat": 22.337099,
+      "lon": 114.175941,
+      "floor": "C",
+      "venue_id": "93187202-7a40-4906-b7e4-1e56c37562db"
+    },
+    {
+      "station_code": "30",
+      "exit_code": "G1",
+      "lat": 22.337202,
+      "lon": 114.176288,
+      "floor": "P",
+      "venue_id": "93187202-7a40-4906-b7e4-1e56c37562db"
+    },
+    {
+      "station_code": "30",
+      "exit_code": "G2",
+      "lat": 22.337171,
+      "lon": 114.175939,
+      "floor": "P",
+      "venue_id": "93187202-7a40-4906-b7e4-1e56c37562db"
+    },
+    {
+      "station_code": "30",
+      "exit_code": "H",
+      "lat": 22.337293,
+      "lon": 114.175394,
+      "floor": "P",
+      "venue_id": "93187202-7a40-4906-b7e4-1e56c37562db"
+    },
+    {
+      "station_code": "31",
+      "exit_code": "A",
+      "lat": 22.305043,
+      "lon": 114.162276,
+      "floor": "G",
+      "venue_id": "70953f5a-ae60-46e5-9b63-68ccef5a9329"
+    },
+    {
+      "station_code": "31",
+      "exit_code": "B",
+      "lat": 22.304208,
+      "lon": 114.162186,
+      "floor": "G",
+      "venue_id": "70953f5a-ae60-46e5-9b63-68ccef5a9329"
+    },
+    {
+      "station_code": "31",
+      "exit_code": "C",
+      "lat": 22.304826,
+      "lon": 114.161847,
+      "floor": "G",
+      "venue_id": "70953f5a-ae60-46e5-9b63-68ccef5a9329"
+    },
+    {
+      "station_code": "31",
+      "exit_code": "C1",
+      "lat": 22.30464,
+      "lon": 114.162281,
+      "floor": "U3",
+      "venue_id": "70953f5a-ae60-46e5-9b63-68ccef5a9329"
+    },
+    {
+      "station_code": "31",
+      "exit_code": "C2",
+      "lat": 22.304896,
+      "lon": 114.161655,
+      "floor": "U5",
+      "venue_id": "70953f5a-ae60-46e5-9b63-68ccef5a9329"
+    },
+    {
+      "station_code": "31",
+      "exit_code": "D",
+      "lat": 22.305043,
+      "lon": 114.161299,
+      "floor": "G",
+      "venue_id": "70953f5a-ae60-46e5-9b63-68ccef5a9329"
+    },
+    {
+      "station_code": "31",
+      "exit_code": "D1",
+      "lat": 22.305147,
+      "lon": 114.161054,
+      "floor": "U3",
+      "venue_id": "70953f5a-ae60-46e5-9b63-68ccef5a9329"
+    },
+    {
+      "station_code": "31",
+      "exit_code": "D2",
+      "lat": 22.304965,
+      "lon": 114.161474,
+      "floor": "U5",
+      "venue_id": "70953f5a-ae60-46e5-9b63-68ccef5a9329"
+    },
+    {
+      "station_code": "31",
+      "exit_code": "E1",
+      "lat": 22.304385,
+      "lon": 114.160844,
+      "floor": "G",
+      "venue_id": "70953f5a-ae60-46e5-9b63-68ccef5a9329"
+    },
+    {
+      "station_code": "31",
+      "exit_code": "E2",
+      "lat": 22.304702,
+      "lon": 114.160986,
+      "floor": "G",
+      "venue_id": "70953f5a-ae60-46e5-9b63-68ccef5a9329"
+    },
+    {
+      "station_code": "31",
+      "exit_code": "E3",
+      "lat": 22.304893,
+      "lon": 114.161067,
+      "floor": "G",
+      "venue_id": "70953f5a-ae60-46e5-9b63-68ccef5a9329"
+    },
+    {
+      "station_code": "31",
+      "exit_code": "E4",
+      "lat": 22.305309,
+      "lon": 114.161255,
+      "floor": "G",
+      "venue_id": "70953f5a-ae60-46e5-9b63-68ccef5a9329"
+    },
+    {
+      "station_code": "31",
+      "exit_code": "E5",
+      "lat": 22.305492,
+      "lon": 114.161334,
+      "floor": "G",
+      "venue_id": "70953f5a-ae60-46e5-9b63-68ccef5a9329"
+    },
+    {
+      "station_code": "31",
+      "exit_code": "E6",
+      "lat": 22.305775,
+      "lon": 114.161454,
+      "floor": "G",
+      "venue_id": "70953f5a-ae60-46e5-9b63-68ccef5a9329"
+    },
+    {
+      "station_code": "32",
+      "exit_code": "A",
+      "lat": 22.435379,
+      "lon": 114.062806,
+      "floor": "C",
+      "venue_id": "271f334b-c6f4-4249-b6cd-460dc9f605a9"
+    },
+    {
+      "station_code": "32",
+      "exit_code": "B",
+      "lat": 22.435518,
+      "lon": 114.063021,
+      "floor": "C",
+      "venue_id": "271f334b-c6f4-4249-b6cd-460dc9f605a9"
+    },
+    {
+      "station_code": "32",
+      "exit_code": "C",
+      "lat": 22.434259,
+      "lon": 114.063907,
+      "floor": "C",
+      "venue_id": "271f334b-c6f4-4249-b6cd-460dc9f605a9"
+    },
+    {
+      "station_code": "32",
+      "exit_code": "D",
+      "lat": 22.434173,
+      "lon": 114.063658,
+      "floor": "C",
+      "venue_id": "271f334b-c6f4-4249-b6cd-460dc9f605a9"
+    },
+    {
+      "station_code": "33",
+      "exit_code": "A",
+      "lat": 22.357255,
+      "lon": 114.128247,
+      "floor": "C",
+      "venue_id": "45701b21-f750-4213-9cd4-299e6c9820bc"
+    },
+    {
+      "station_code": "33",
+      "exit_code": "B",
+      "lat": 22.356262,
+      "lon": 114.1275,
+      "floor": "C",
+      "venue_id": "45701b21-f750-4213-9cd4-299e6c9820bc"
+    },
+    {
+      "station_code": "33",
+      "exit_code": "C",
+      "lat": 22.356375,
+      "lon": 114.127317,
+      "floor": "C",
+      "venue_id": "45701b21-f750-4213-9cd4-299e6c9820bc"
+    },
+    {
+      "station_code": "33",
+      "exit_code": "D",
+      "lat": 22.357364,
+      "lon": 114.128067,
+      "floor": "C",
+      "venue_id": "45701b21-f750-4213-9cd4-299e6c9820bc"
+    },
+    {
+      "station_code": "33",
+      "exit_code": "E",
+      "lat": 22.357121,
+      "lon": 114.12788,
+      "floor": "P",
+      "venue_id": "45701b21-f750-4213-9cd4-299e6c9820bc"
+    },
+    {
+      "station_code": "34",
+      "exit_code": "A",
+      "lat": 22.363744,
+      "lon": 114.131285,
+      "floor": "C",
+      "venue_id": "c660346a-064e-42d4-8501-7bb5cd7e893f"
+    },
+    {
+      "station_code": "34",
+      "exit_code": "B",
+      "lat": 22.362744,
+      "lon": 114.131252,
+      "floor": "C",
+      "venue_id": "c660346a-064e-42d4-8501-7bb5cd7e893f"
+    },
+    {
+      "station_code": "34",
+      "exit_code": "C",
+      "lat": 22.3626,
+      "lon": 114.131086,
+      "floor": "C",
+      "venue_id": "c660346a-064e-42d4-8501-7bb5cd7e893f"
+    },
+    {
+      "station_code": "34",
+      "exit_code": "D",
+      "lat": 22.36359,
+      "lon": 114.131123,
+      "floor": "C",
+      "venue_id": "c660346a-064e-42d4-8501-7bb5cd7e893f"
+    },
+    {
+      "station_code": "34",
+      "exit_code": "E",
+      "lat": 22.362738,
+      "lon": 114.131327,
+      "floor": "P",
+      "venue_id": "c660346a-064e-42d4-8501-7bb5cd7e893f"
+    },
+    {
+      "station_code": "35",
+      "exit_code": "A",
+      "lat": 22.312601,
+      "lon": 114.225708,
+      "floor": "C",
+      "venue_id": "f9f93951-67f2-4b98-b86c-a3fec6209fe5"
+    },
+    {
+      "station_code": "35",
+      "exit_code": "A1",
+      "lat": 22.312766,
+      "lon": 114.225789,
+      "floor": "C",
+      "venue_id": "f9f93951-67f2-4b98-b86c-a3fec6209fe5"
+    },
+    {
+      "station_code": "35",
+      "exit_code": "A2",
+      "lat": 22.312419,
+      "lon": 114.225632,
+      "floor": "C",
+      "venue_id": "f9f93951-67f2-4b98-b86c-a3fec6209fe5"
+    },
+    {
+      "station_code": "35",
+      "exit_code": "B",
+      "lat": 22.312076,
+      "lon": 114.226315,
+      "floor": "C",
+      "venue_id": "f9f93951-67f2-4b98-b86c-a3fec6209fe5"
+    },
+    {
+      "station_code": "35",
+      "exit_code": "B1",
+      "lat": 22.311638,
+      "lon": 114.226246,
+      "floor": "C",
+      "venue_id": "f9f93951-67f2-4b98-b86c-a3fec6209fe5"
+    },
+    {
+      "station_code": "35",
+      "exit_code": "B2",
+      "lat": 22.311519,
+      "lon": 114.22614,
+      "floor": "C",
+      "venue_id": "f9f93951-67f2-4b98-b86c-a3fec6209fe5"
+    },
+    {
+      "station_code": "35",
+      "exit_code": "B3",
+      "lat": 22.311931,
+      "lon": 114.226109,
+      "floor": "C",
+      "venue_id": "f9f93951-67f2-4b98-b86c-a3fec6209fe5"
+    },
+    {
+      "station_code": "35",
+      "exit_code": "C",
+      "lat": 22.312385,
+      "lon": 114.226511,
+      "floor": "C",
+      "venue_id": "f9f93951-67f2-4b98-b86c-a3fec6209fe5"
+    },
+    {
+      "station_code": "35",
+      "exit_code": "C1",
+      "lat": 22.312413,
+      "lon": 114.226814,
+      "floor": "C",
+      "venue_id": "f9f93951-67f2-4b98-b86c-a3fec6209fe5"
+    },
+    {
+      "station_code": "35",
+      "exit_code": "C2",
+      "lat": 22.312277,
+      "lon": 114.226878,
+      "floor": "G",
+      "venue_id": "f9f93951-67f2-4b98-b86c-a3fec6209fe5"
+    },
+    {
+      "station_code": "35",
+      "exit_code": "C3",
+      "lat": 22.312648,
+      "lon": 114.226194,
+      "floor": "C",
+      "venue_id": "f9f93951-67f2-4b98-b86c-a3fec6209fe5"
+    },
+    {
+      "station_code": "35",
+      "exit_code": "D",
+      "lat": 22.311693,
+      "lon": 114.227255,
+      "floor": "C",
+      "venue_id": "f9f93951-67f2-4b98-b86c-a3fec6209fe5"
+    },
+    {
+      "station_code": "35",
+      "exit_code": "D1",
+      "lat": 22.311834,
+      "lon": 114.227413,
+      "floor": "C",
+      "venue_id": "f9f93951-67f2-4b98-b86c-a3fec6209fe5"
+    },
+    {
+      "station_code": "35",
+      "exit_code": "D2",
+      "lat": 22.311856,
+      "lon": 114.227382,
+      "floor": "C",
+      "venue_id": "f9f93951-67f2-4b98-b86c-a3fec6209fe5"
+    },
+    {
+      "station_code": "35",
+      "exit_code": "D3",
+      "lat": 22.311559,
+      "lon": 114.227141,
+      "floor": "C",
+      "venue_id": "f9f93951-67f2-4b98-b86c-a3fec6209fe5"
+    },
+    {
+      "station_code": "35",
+      "exit_code": "D4",
+      "lat": 22.311536,
+      "lon": 114.227166,
+      "floor": "C",
+      "venue_id": "f9f93951-67f2-4b98-b86c-a3fec6209fe5"
+    },
+    {
+      "station_code": "36",
+      "exit_code": "A",
+      "lat": 22.348603,
+      "lon": 114.126138,
+      "floor": "C",
+      "venue_id": "91cc7d2f-242a-40df-aff3-3eb94f6b0663"
+    },
+    {
+      "station_code": "36",
+      "exit_code": "A1",
+      "lat": 22.348041,
+      "lon": 114.12658,
+      "floor": "G",
+      "venue_id": "91cc7d2f-242a-40df-aff3-3eb94f6b0663"
+    },
+    {
+      "station_code": "36",
+      "exit_code": "A2",
+      "lat": 22.348346,
+      "lon": 114.126395,
+      "floor": "M",
+      "venue_id": "91cc7d2f-242a-40df-aff3-3eb94f6b0663"
+    },
+    {
+      "station_code": "36",
+      "exit_code": "A3",
+      "lat": 22.348297,
+      "lon": 114.126324,
+      "floor": "M",
+      "venue_id": "91cc7d2f-242a-40df-aff3-3eb94f6b0663"
+    },
+    {
+      "station_code": "36",
+      "exit_code": "B",
+      "lat": 22.34846,
+      "lon": 114.125805,
+      "floor": "C",
+      "venue_id": "91cc7d2f-242a-40df-aff3-3eb94f6b0663"
+    },
+    {
+      "station_code": "36",
+      "exit_code": "C",
+      "lat": 22.348847,
+      "lon": 114.126074,
+      "floor": "L3",
+      "venue_id": "91cc7d2f-242a-40df-aff3-3eb94f6b0663"
+    },
+    {
+      "station_code": "37",
+      "exit_code": "A",
+      "lat": 22.307259,
+      "lon": 114.232607,
+      "floor": "C",
+      "venue_id": "92100263-7626-48d3-a676-529a97e87aa0"
+    },
+    {
+      "station_code": "37",
+      "exit_code": "B",
+      "lat": 22.306667,
+      "lon": 114.233656,
+      "floor": "C",
+      "venue_id": "92100263-7626-48d3-a676-529a97e87aa0"
+    },
+    {
+      "station_code": "37",
+      "exit_code": "C",
+      "lat": 22.305978,
+      "lon": 114.233763,
+      "floor": "C",
+      "venue_id": "92100263-7626-48d3-a676-529a97e87aa0"
+    },
+    {
+      "station_code": "37",
+      "exit_code": "D",
+      "lat": 22.307074,
+      "lon": 114.232344,
+      "floor": "C",
+      "venue_id": "92100263-7626-48d3-a676-529a97e87aa0"
+    },
+    {
+      "station_code": "37",
+      "exit_code": "D1",
+      "lat": 22.307066,
+      "lon": 114.231815,
+      "floor": "G",
+      "venue_id": "92100263-7626-48d3-a676-529a97e87aa0"
+    },
+    {
+      "station_code": "37",
+      "exit_code": "D2",
+      "lat": 22.307245,
+      "lon": 114.23203,
+      "floor": "G",
+      "venue_id": "92100263-7626-48d3-a676-529a97e87aa0"
+    },
+    {
+      "station_code": "38",
+      "exit_code": "A",
+      "lat": 22.337472,
+      "lon": 114.148815,
+      "floor": "C",
+      "venue_id": "650c8e58-3503-4fb5-9706-ba4a955f498a"
+    },
+    {
+      "station_code": "38",
+      "exit_code": "B",
+      "lat": 22.33763,
+      "lon": 114.148714,
+      "floor": "C",
+      "venue_id": "650c8e58-3503-4fb5-9706-ba4a955f498a"
+    },
+    {
+      "station_code": "38",
+      "exit_code": "B1",
+      "lat": 22.33779,
+      "lon": 114.149079,
+      "floor": "G",
+      "venue_id": "650c8e58-3503-4fb5-9706-ba4a955f498a"
+    },
+    {
+      "station_code": "38",
+      "exit_code": "B2",
+      "lat": 22.337558,
+      "lon": 114.148359,
+      "floor": "G",
+      "venue_id": "650c8e58-3503-4fb5-9706-ba4a955f498a"
+    },
+    {
+      "station_code": "38",
+      "exit_code": "C",
+      "lat": 22.337233,
+      "lon": 114.147565,
+      "floor": "C",
+      "venue_id": "650c8e58-3503-4fb5-9706-ba4a955f498a"
+    },
+    {
+      "station_code": "38",
+      "exit_code": "D",
+      "lat": 22.337109,
+      "lon": 114.147816,
+      "floor": "C",
+      "venue_id": "650c8e58-3503-4fb5-9706-ba4a955f498a"
+    },
+    {
+      "station_code": "38",
+      "exit_code": "D1",
+      "lat": 22.336365,
+      "lon": 114.148163,
+      "floor": "G",
+      "venue_id": "650c8e58-3503-4fb5-9706-ba4a955f498a"
+    },
+    {
+      "station_code": "38",
+      "exit_code": "D2",
+      "lat": 22.336195,
+      "lon": 114.14822,
+      "floor": "G",
+      "venue_id": "650c8e58-3503-4fb5-9706-ba4a955f498a"
+    },
+    {
+      "station_code": "38",
+      "exit_code": "D3",
+      "lat": 22.335322,
+      "lon": 114.148991,
+      "floor": "C",
+      "venue_id": "650c8e58-3503-4fb5-9706-ba4a955f498a"
+    },
+    {
+      "station_code": "38",
+      "exit_code": "D4",
+      "lat": 22.335478,
+      "lon": 114.149313,
+      "floor": "G",
+      "venue_id": "650c8e58-3503-4fb5-9706-ba4a955f498a"
+    },
+    {
+      "station_code": "39",
+      "exit_code": "A",
+      "lat": 22.242145,
+      "lon": 114.156187,
+      "floor": "C",
+      "venue_id": "2b58c53b-8b8d-4d72-9b69-dfc67f4d82ce"
+    },
+    {
+      "station_code": "39",
+      "exit_code": "A1",
+      "lat": 22.243653,
+      "lon": 114.155323,
+      "floor": "G",
+      "venue_id": "2b58c53b-8b8d-4d72-9b69-dfc67f4d82ce"
+    },
+    {
+      "station_code": "39",
+      "exit_code": "A2",
+      "lat": 22.243438,
+      "lon": 114.155458,
+      "floor": "G",
+      "venue_id": "2b58c53b-8b8d-4d72-9b69-dfc67f4d82ce"
+    },
+    {
+      "station_code": "39",
+      "exit_code": "B",
+      "lat": 22.241807,
+      "lon": 114.156006,
+      "floor": "C",
+      "venue_id": "2b58c53b-8b8d-4d72-9b69-dfc67f4d82ce"
+    },
+    {
+      "station_code": "4",
+      "exit_code": "A",
+      "lat": 22.278586,
+      "lon": 114.182725,
+      "floor": "L5",
+      "venue_id": "402d0a0a-e6df-4a19-952d-6fc371dedc2e"
+    },
+    {
+      "station_code": "4",
+      "exit_code": "B",
+      "lat": 22.280159,
+      "lon": 114.18286,
+      "floor": "G",
+      "venue_id": "402d0a0a-e6df-4a19-952d-6fc371dedc2e"
+    },
+    {
+      "station_code": "4",
+      "exit_code": "C",
+      "lat": 22.280493,
+      "lon": 114.182783,
+      "floor": "G",
+      "venue_id": "402d0a0a-e6df-4a19-952d-6fc371dedc2e"
+    },
+    {
+      "station_code": "4",
+      "exit_code": "D",
+      "lat": 22.280544,
+      "lon": 114.184614,
+      "floor": "C",
+      "venue_id": "402d0a0a-e6df-4a19-952d-6fc371dedc2e"
+    },
+    {
+      "station_code": "4",
+      "exit_code": "D1",
+      "lat": 22.28059,
+      "lon": 114.184264,
+      "floor": "G",
+      "venue_id": "402d0a0a-e6df-4a19-952d-6fc371dedc2e"
+    },
+    {
+      "station_code": "4",
+      "exit_code": "D2",
+      "lat": 22.280297,
+      "lon": 114.184256,
+      "floor": "G",
+      "venue_id": "402d0a0a-e6df-4a19-952d-6fc371dedc2e"
+    },
+    {
+      "station_code": "4",
+      "exit_code": "D3",
+      "lat": 22.280464,
+      "lon": 114.184321,
+      "floor": "B1",
+      "venue_id": "402d0a0a-e6df-4a19-952d-6fc371dedc2e"
+    },
+    {
+      "station_code": "4",
+      "exit_code": "D4",
+      "lat": 22.280416,
+      "lon": 114.184245,
+      "floor": "B1",
+      "venue_id": "402d0a0a-e6df-4a19-952d-6fc371dedc2e"
+    },
+    {
+      "station_code": "4",
+      "exit_code": "E",
+      "lat": 22.280376,
+      "lon": 114.185072,
+      "floor": "G",
+      "venue_id": "402d0a0a-e6df-4a19-952d-6fc371dedc2e"
+    },
+    {
+      "station_code": "4",
+      "exit_code": "F",
+      "lat": 22.28033,
+      "lon": 114.184337,
+      "floor": "C",
+      "venue_id": "402d0a0a-e6df-4a19-952d-6fc371dedc2e"
+    },
+    {
+      "station_code": "4",
+      "exit_code": "F1",
+      "lat": 22.279854,
+      "lon": 114.184351,
+      "floor": "G",
+      "venue_id": "402d0a0a-e6df-4a19-952d-6fc371dedc2e"
+    },
+    {
+      "station_code": "4",
+      "exit_code": "F2",
+      "lat": 22.279921,
+      "lon": 114.184111,
+      "floor": "B1",
+      "venue_id": "402d0a0a-e6df-4a19-952d-6fc371dedc2e"
+    },
+    {
+      "station_code": "40",
+      "exit_code": "B",
+      "lat": 22.29541,
+      "lon": 114.268407,
+      "floor": "C",
+      "venue_id": "7280940d-7246-4f8a-b3b5-30f6c285bc9a"
+    },
+    {
+      "station_code": "40",
+      "exit_code": "C",
+      "lat": 22.296169,
+      "lon": 114.269443,
+      "floor": "C",
+      "venue_id": "7280940d-7246-4f8a-b3b5-30f6c285bc9a"
+    },
+    {
+      "station_code": "40",
+      "exit_code": "C1",
+      "lat": 22.296265,
+      "lon": 114.269662,
+      "floor": "G",
+      "venue_id": "7280940d-7246-4f8a-b3b5-30f6c285bc9a"
+    },
+    {
+      "station_code": "40",
+      "exit_code": "C2",
+      "lat": 22.296196,
+      "lon": 114.26957,
+      "floor": "G",
+      "venue_id": "7280940d-7246-4f8a-b3b5-30f6c285bc9a"
+    },
+    {
+      "station_code": "42",
+      "exit_code": "A",
+      "lat": 22.338207,
+      "lon": 114.187691,
+      "floor": "C",
+      "venue_id": "58408ed0-b485-4cb6-886e-03fb63222e1f"
+    },
+    {
+      "station_code": "42",
+      "exit_code": "B",
+      "lat": 22.337852,
+      "lon": 114.187714,
+      "floor": "C",
+      "venue_id": "58408ed0-b485-4cb6-886e-03fb63222e1f"
+    },
+    {
+      "station_code": "43",
+      "exit_code": "A",
+      "lat": 22.447758,
+      "lon": 114.024409,
+      "floor": "C",
+      "venue_id": "e6627058-6093-44ce-b1f1-0412eae640ed"
+    },
+    {
+      "station_code": "43",
+      "exit_code": "B",
+      "lat": 22.447572,
+      "lon": 114.024367,
+      "floor": "C",
+      "venue_id": "e6627058-6093-44ce-b1f1-0412eae640ed"
+    },
+    {
+      "station_code": "43",
+      "exit_code": "B1",
+      "lat": 22.447536,
+      "lon": 114.024379,
+      "floor": "C",
+      "venue_id": "e6627058-6093-44ce-b1f1-0412eae640ed"
+    },
+    {
+      "station_code": "43",
+      "exit_code": "B2",
+      "lat": 22.44754,
+      "lon": 114.02423,
+      "floor": "C",
+      "venue_id": "e6627058-6093-44ce-b1f1-0412eae640ed"
+    },
+    {
+      "station_code": "43",
+      "exit_code": "C",
+      "lat": 22.447573,
+      "lon": 114.024904,
+      "floor": "C",
+      "venue_id": "e6627058-6093-44ce-b1f1-0412eae640ed"
+    },
+    {
+      "station_code": "43",
+      "exit_code": "D",
+      "lat": 22.447571,
+      "lon": 114.025923,
+      "floor": "C",
+      "venue_id": "e6627058-6093-44ce-b1f1-0412eae640ed"
+    },
+    {
+      "station_code": "43",
+      "exit_code": "E",
+      "lat": 22.44757,
+      "lon": 114.026478,
+      "floor": "C",
+      "venue_id": "e6627058-6093-44ce-b1f1-0412eae640ed"
+    },
+    {
+      "station_code": "43",
+      "exit_code": "F",
+      "lat": 22.447995,
+      "lon": 114.026699,
+      "floor": "C",
+      "venue_id": "e6627058-6093-44ce-b1f1-0412eae640ed"
+    },
+    {
+      "station_code": "44",
+      "exit_code": "A",
+      "lat": 22.529084,
+      "lon": 114.113358,
+      "floor": "G",
+      "venue_id": "87e485be-80e6-417f-be17-2bb89ca4d444"
+    },
+    {
+      "station_code": "45",
+      "exit_code": "A",
+      "lat": 22.337544,
+      "lon": 114.139939,
+      "floor": "C",
+      "venue_id": "6c1ffd3a-3613-4bd8-a901-32636005f378"
+    },
+    {
+      "station_code": "45",
+      "exit_code": "B",
+      "lat": 22.337782,
+      "lon": 114.1398,
+      "floor": "C",
+      "venue_id": "6c1ffd3a-3613-4bd8-a901-32636005f378"
+    },
+    {
+      "station_code": "45",
+      "exit_code": "C",
+      "lat": 22.33822,
+      "lon": 114.138759,
+      "floor": "C",
+      "venue_id": "6c1ffd3a-3613-4bd8-a901-32636005f378"
+    },
+    {
+      "station_code": "45",
+      "exit_code": "C1",
+      "lat": 22.338384,
+      "lon": 114.138342,
+      "floor": "G",
+      "venue_id": "6c1ffd3a-3613-4bd8-a901-32636005f378"
+    },
+    {
+      "station_code": "45",
+      "exit_code": "C2",
+      "lat": 22.33818,
+      "lon": 114.138763,
+      "floor": "G",
+      "venue_id": "6c1ffd3a-3613-4bd8-a901-32636005f378"
+    },
+    {
+      "station_code": "45",
+      "exit_code": "D",
+      "lat": 22.337997,
+      "lon": 114.137737,
+      "floor": "G",
+      "venue_id": "6c1ffd3a-3613-4bd8-a901-32636005f378"
+    },
+    {
+      "station_code": "45",
+      "exit_code": "E",
+      "lat": 22.338214,
+      "lon": 114.138598,
+      "floor": "G",
+      "venue_id": "6c1ffd3a-3613-4bd8-a901-32636005f378"
+    },
+    {
+      "station_code": "45",
+      "exit_code": "F",
+      "lat": 22.338533,
+      "lon": 114.136776,
+      "floor": "C",
+      "venue_id": "6c1ffd3a-3613-4bd8-a901-32636005f378"
+    },
+    {
+      "station_code": "45",
+      "exit_code": "G",
+      "lat": 22.33942,
+      "lon": 114.136413,
+      "floor": "C",
+      "venue_id": "6c1ffd3a-3613-4bd8-a901-32636005f378"
+    },
+    {
+      "station_code": "46",
+      "exit_code": "A",
+      "lat": 22.321621,
+      "lon": 114.172682,
+      "floor": "C",
+      "venue_id": "9a64c7d4-17fd-4ae9-954c-34ebbcaf2645"
+    },
+    {
+      "station_code": "46",
+      "exit_code": "B",
+      "lat": 22.321718,
+      "lon": 114.172525,
+      "floor": "C",
+      "venue_id": "9a64c7d4-17fd-4ae9-954c-34ebbcaf2645"
+    },
+    {
+      "station_code": "46",
+      "exit_code": "C",
+      "lat": 22.322589,
+      "lon": 114.172523,
+      "floor": "C",
+      "venue_id": "9a64c7d4-17fd-4ae9-954c-34ebbcaf2645"
+    },
+    {
+      "station_code": "46",
+      "exit_code": "D",
+      "lat": 22.323267,
+      "lon": 114.17263,
+      "floor": "C",
+      "venue_id": "9a64c7d4-17fd-4ae9-954c-34ebbcaf2645"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "A",
+      "lat": 22.320242,
+      "lon": 114.169077,
+      "floor": "C",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "A1",
+      "lat": 22.32024,
+      "lon": 114.168982,
+      "floor": "G",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "A2",
+      "lat": 22.320189,
+      "lon": 114.168644,
+      "floor": "G",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "B",
+      "lat": 22.320261,
+      "lon": 114.169269,
+      "floor": "C",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "B1",
+      "lat": 22.320332,
+      "lon": 114.169354,
+      "floor": "G",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "B2",
+      "lat": 22.320391,
+      "lon": 114.169674,
+      "floor": "G",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "B3",
+      "lat": 22.320573,
+      "lon": 114.169696,
+      "floor": "G",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "B4",
+      "lat": 22.320376,
+      "lon": 114.169509,
+      "floor": "M",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "C",
+      "lat": 22.319222,
+      "lon": 114.169296,
+      "floor": "C",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "C1",
+      "lat": 22.319354,
+      "lon": 114.169158,
+      "floor": "G",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "C2",
+      "lat": 22.319293,
+      "lon": 114.16884,
+      "floor": "G",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "C3",
+      "lat": 22.319062,
+      "lon": 114.168704,
+      "floor": "C",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "C4",
+      "lat": 22.319129,
+      "lon": 114.168802,
+      "floor": "G",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "D",
+      "lat": 22.319259,
+      "lon": 114.169493,
+      "floor": "C",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "D1",
+      "lat": 22.319427,
+      "lon": 114.16957,
+      "floor": "G",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "D2",
+      "lat": 22.319472,
+      "lon": 114.169824,
+      "floor": "G",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "D3",
+      "lat": 22.319183,
+      "lon": 114.170072,
+      "floor": "G",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "E",
+      "lat": 22.318743,
+      "lon": 114.169485,
+      "floor": "C",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "E1",
+      "lat": 22.31832,
+      "lon": 114.1693,
+      "floor": "G",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "47",
+      "exit_code": "E2",
+      "lat": 22.318416,
+      "lon": 114.169816,
+      "floor": "G",
+      "venue_id": "f0b802fd-28b0-40e3-abff-62090becf0d4"
+    },
+    {
+      "station_code": "48",
+      "exit_code": "A1",
+      "lat": 22.425052,
+      "lon": 114.231253,
+      "floor": "C",
+      "venue_id": "7a2f558e-447c-401d-9a3b-bd004e3e6fdc"
+    },
+    {
+      "station_code": "48",
+      "exit_code": "A2",
+      "lat": 22.425163,
+      "lon": 114.231676,
+      "floor": "C",
+      "venue_id": "7a2f558e-447c-401d-9a3b-bd004e3e6fdc"
+    },
+    {
+      "station_code": "48",
+      "exit_code": "B",
+      "lat": 22.424579,
+      "lon": 114.231607,
+      "floor": "C",
+      "venue_id": "7a2f558e-447c-401d-9a3b-bd004e3e6fdc"
+    },
+    {
+      "station_code": "49",
+      "exit_code": "A",
+      "lat": 22.327431,
+      "lon": 114.153171,
+      "floor": "C",
+      "venue_id": "ec16c323-c77f-4f76-a6ba-2a9a65fe7937"
+    },
+    {
+      "station_code": "49",
+      "exit_code": "A1",
+      "lat": 22.327918,
+      "lon": 114.15358,
+      "floor": "G",
+      "venue_id": "ec16c323-c77f-4f76-a6ba-2a9a65fe7937"
+    },
+    {
+      "station_code": "49",
+      "exit_code": "A2",
+      "lat": 22.327738,
+      "lon": 114.153522,
+      "floor": "G",
+      "venue_id": "ec16c323-c77f-4f76-a6ba-2a9a65fe7937"
+    },
+    {
+      "station_code": "49",
+      "exit_code": "B",
+      "lat": 22.326571,
+      "lon": 114.15259,
+      "floor": "C",
+      "venue_id": "ec16c323-c77f-4f76-a6ba-2a9a65fe7937"
+    },
+    {
+      "station_code": "49",
+      "exit_code": "C",
+      "lat": 22.325394,
+      "lon": 114.154132,
+      "floor": "C",
+      "venue_id": "ec16c323-c77f-4f76-a6ba-2a9a65fe7937"
+    },
+    {
+      "station_code": "49",
+      "exit_code": "D",
+      "lat": 22.326108,
+      "lon": 114.154771,
+      "floor": "C",
+      "venue_id": "ec16c323-c77f-4f76-a6ba-2a9a65fe7937"
+    },
+    {
+      "station_code": "49",
+      "exit_code": "D1",
+      "lat": 22.325703,
+      "lon": 114.155274,
+      "floor": "G",
+      "venue_id": "ec16c323-c77f-4f76-a6ba-2a9a65fe7937"
+    },
+    {
+      "station_code": "49",
+      "exit_code": "D2",
+      "lat": 22.326454,
+      "lon": 114.154454,
+      "floor": "G",
+      "venue_id": "ec16c323-c77f-4f76-a6ba-2a9a65fe7937"
+    },
+    {
+      "station_code": "5",
+      "exit_code": "A",
+      "lat": 22.282817,
+      "lon": 114.157842,
+      "floor": "G",
+      "venue_id": "036868f9-cb36-44ae-b1ee-7c18bb12dbed"
+    },
+    {
+      "station_code": "5",
+      "exit_code": "B",
+      "lat": 22.282607,
+      "lon": 114.157528,
+      "floor": "G",
+      "venue_id": "036868f9-cb36-44ae-b1ee-7c18bb12dbed"
+    },
+    {
+      "station_code": "5",
+      "exit_code": "C",
+      "lat": 22.282231,
+      "lon": 114.15744,
+      "floor": "G",
+      "venue_id": "036868f9-cb36-44ae-b1ee-7c18bb12dbed"
+    },
+    {
+      "station_code": "5",
+      "exit_code": "D",
+      "lat": 22.282208,
+      "lon": 114.157757,
+      "floor": "C",
+      "venue_id": "036868f9-cb36-44ae-b1ee-7c18bb12dbed"
+    },
+    {
+      "station_code": "5",
+      "exit_code": "D1",
+      "lat": 22.281812,
+      "lon": 114.157214,
+      "floor": "G",
+      "venue_id": "036868f9-cb36-44ae-b1ee-7c18bb12dbed"
+    },
+    {
+      "station_code": "5",
+      "exit_code": "D2",
+      "lat": 22.281994,
+      "lon": 114.157056,
+      "floor": "G",
+      "venue_id": "036868f9-cb36-44ae-b1ee-7c18bb12dbed"
+    },
+    {
+      "station_code": "5",
+      "exit_code": "E",
+      "lat": 22.281975,
+      "lon": 114.158202,
+      "floor": "G",
+      "venue_id": "036868f9-cb36-44ae-b1ee-7c18bb12dbed"
+    },
+    {
+      "station_code": "5",
+      "exit_code": "F",
+      "lat": 22.281858,
+      "lon": 114.15864,
+      "floor": "G",
+      "venue_id": "036868f9-cb36-44ae-b1ee-7c18bb12dbed"
+    },
+    {
+      "station_code": "5",
+      "exit_code": "G",
+      "lat": 22.281795,
+      "lon": 114.157638,
+      "floor": "G",
+      "venue_id": "036868f9-cb36-44ae-b1ee-7c18bb12dbed"
+    },
+    {
+      "station_code": "5",
+      "exit_code": "H",
+      "lat": 22.281759,
+      "lon": 114.158698,
+      "floor": "C",
+      "venue_id": "036868f9-cb36-44ae-b1ee-7c18bb12dbed"
+    },
+    {
+      "station_code": "5",
+      "exit_code": "J",
+      "lat": 22.281164,
+      "lon": 114.160693,
+      "floor": "L2",
+      "venue_id": "036868f9-cb36-44ae-b1ee-7c18bb12dbed"
+    },
+    {
+      "station_code": "5",
+      "exit_code": "J1",
+      "lat": 22.281201,
+      "lon": 114.16065,
+      "floor": "M",
+      "venue_id": "036868f9-cb36-44ae-b1ee-7c18bb12dbed"
+    },
+    {
+      "station_code": "5",
+      "exit_code": "J2",
+      "lat": 22.281057,
+      "lon": 114.160769,
+      "floor": "M",
+      "venue_id": "036868f9-cb36-44ae-b1ee-7c18bb12dbed"
+    },
+    {
+      "station_code": "5",
+      "exit_code": "J3",
+      "lat": 22.281293,
+      "lon": 114.160772,
+      "floor": "M",
+      "venue_id": "036868f9-cb36-44ae-b1ee-7c18bb12dbed"
+    },
+    {
+      "station_code": "5",
+      "exit_code": "K",
+      "lat": 22.28111,
+      "lon": 114.159544,
+      "floor": "G",
+      "venue_id": "036868f9-cb36-44ae-b1ee-7c18bb12dbed"
+    },
+    {
+      "station_code": "5",
+      "exit_code": "L",
+      "lat": 22.281262,
+      "lon": 114.160771,
+      "floor": "L2",
+      "venue_id": "036868f9-cb36-44ae-b1ee-7c18bb12dbed"
+    },
+    {
+      "station_code": "50",
+      "exit_code": "A",
+      "lat": 22.291045,
+      "lon": 114.200405,
+      "floor": "C",
+      "venue_id": "95dc7e53-be42-4fe2-b345-31836a016345"
+    },
+    {
+      "station_code": "50",
+      "exit_code": "A1",
+      "lat": 22.292225,
+      "lon": 114.200281,
+      "floor": "G",
+      "venue_id": "95dc7e53-be42-4fe2-b345-31836a016345"
+    },
+    {
+      "station_code": "50",
+      "exit_code": "A2",
+      "lat": 22.291914,
+      "lon": 114.20029,
+      "floor": "G",
+      "venue_id": "95dc7e53-be42-4fe2-b345-31836a016345"
+    },
+    {
+      "station_code": "50",
+      "exit_code": "A3",
+      "lat": 22.291919,
+      "lon": 114.200286,
+      "floor": "C",
+      "venue_id": "95dc7e53-be42-4fe2-b345-31836a016345"
+    },
+    {
+      "station_code": "50",
+      "exit_code": "A4",
+      "lat": 22.291759,
+      "lon": 114.200423,
+      "floor": "C",
+      "venue_id": "95dc7e53-be42-4fe2-b345-31836a016345"
+    },
+    {
+      "station_code": "50",
+      "exit_code": "B",
+      "lat": 22.290823,
+      "lon": 114.200454,
+      "floor": "C",
+      "venue_id": "95dc7e53-be42-4fe2-b345-31836a016345"
+    },
+    {
+      "station_code": "50",
+      "exit_code": "B1",
+      "lat": 22.291039,
+      "lon": 114.200477,
+      "floor": "G",
+      "venue_id": "95dc7e53-be42-4fe2-b345-31836a016345"
+    },
+    {
+      "station_code": "50",
+      "exit_code": "B2",
+      "lat": 22.290919,
+      "lon": 114.200643,
+      "floor": "B1",
+      "venue_id": "95dc7e53-be42-4fe2-b345-31836a016345"
+    },
+    {
+      "station_code": "50",
+      "exit_code": "B3",
+      "lat": 22.291126,
+      "lon": 114.200887,
+      "floor": "G",
+      "venue_id": "95dc7e53-be42-4fe2-b345-31836a016345"
+    },
+    {
+      "station_code": "50",
+      "exit_code": "B4",
+      "lat": 22.290705,
+      "lon": 114.200685,
+      "floor": "G",
+      "venue_id": "95dc7e53-be42-4fe2-b345-31836a016345"
+    },
+    {
+      "station_code": "51",
+      "exit_code": "A",
+      "lat": 22.315527,
+      "lon": 114.219378,
+      "floor": "C",
+      "venue_id": "b7f1d22f-aea5-44d4-9f01-5c3fef91d7ea"
+    },
+    {
+      "station_code": "51",
+      "exit_code": "B",
+      "lat": 22.315653,
+      "lon": 114.219038,
+      "floor": "C",
+      "venue_id": "b7f1d22f-aea5-44d4-9f01-5c3fef91d7ea"
+    },
+    {
+      "station_code": "51",
+      "exit_code": "B1",
+      "lat": 22.315767,
+      "lon": 114.21945,
+      "floor": "G",
+      "venue_id": "b7f1d22f-aea5-44d4-9f01-5c3fef91d7ea"
+    },
+    {
+      "station_code": "51",
+      "exit_code": "B2",
+      "lat": 22.315926,
+      "lon": 114.219213,
+      "floor": "G",
+      "venue_id": "b7f1d22f-aea5-44d4-9f01-5c3fef91d7ea"
+    },
+    {
+      "station_code": "51",
+      "exit_code": "B3",
+      "lat": 22.316009,
+      "lon": 114.21873,
+      "floor": "G",
+      "venue_id": "b7f1d22f-aea5-44d4-9f01-5c3fef91d7ea"
+    },
+    {
+      "station_code": "51",
+      "exit_code": "B4",
+      "lat": 22.31589,
+      "lon": 114.218606,
+      "floor": "G",
+      "venue_id": "b7f1d22f-aea5-44d4-9f01-5c3fef91d7ea"
+    },
+    {
+      "station_code": "51",
+      "exit_code": "B5",
+      "lat": 22.31507,
+      "lon": 114.218718,
+      "floor": "G",
+      "venue_id": "b7f1d22f-aea5-44d4-9f01-5c3fef91d7ea"
+    },
+    {
+      "station_code": "51",
+      "exit_code": "B6",
+      "lat": 22.31499,
+      "lon": 114.218497,
+      "floor": "G",
+      "venue_id": "b7f1d22f-aea5-44d4-9f01-5c3fef91d7ea"
+    },
+    {
+      "station_code": "52",
+      "exit_code": "A",
+      "lat": 22.248332,
+      "lon": 114.173883,
+      "floor": "G",
+      "venue_id": "1dcb1c5f-c7a1-428c-bf81-9d9ffc36725c"
+    },
+    {
+      "station_code": "52",
+      "exit_code": "B",
+      "lat": 22.248556,
+      "lon": 114.174351,
+      "floor": "C",
+      "venue_id": "1dcb1c5f-c7a1-428c-bf81-9d9ffc36725c"
+    },
+    {
+      "station_code": "52",
+      "exit_code": "C",
+      "lat": 22.248985,
+      "lon": 114.174869,
+      "floor": "G",
+      "venue_id": "1dcb1c5f-c7a1-428c-bf81-9d9ffc36725c"
+    },
+    {
+      "station_code": "53",
+      "exit_code": "A",
+      "lat": 22.318387,
+      "lon": 114.159856,
+      "floor": "C",
+      "venue_id": "6d02d36d-e711-456d-b797-f999d52912da"
+    },
+    {
+      "station_code": "53",
+      "exit_code": "A1",
+      "lat": 22.318201,
+      "lon": 114.159143,
+      "floor": "G",
+      "venue_id": "6d02d36d-e711-456d-b797-f999d52912da"
+    },
+    {
+      "station_code": "53",
+      "exit_code": "A2",
+      "lat": 22.318113,
+      "lon": 114.159085,
+      "floor": "C",
+      "venue_id": "6d02d36d-e711-456d-b797-f999d52912da"
+    },
+    {
+      "station_code": "53",
+      "exit_code": "B",
+      "lat": 22.318461,
+      "lon": 114.160058,
+      "floor": "C",
+      "venue_id": "6d02d36d-e711-456d-b797-f999d52912da"
+    },
+    {
+      "station_code": "53",
+      "exit_code": "C",
+      "lat": 22.31719,
+      "lon": 114.160674,
+      "floor": "C",
+      "venue_id": "6d02d36d-e711-456d-b797-f999d52912da"
+    },
+    {
+      "station_code": "53",
+      "exit_code": "C1",
+      "lat": 22.318324,
+      "lon": 114.160726,
+      "floor": "G",
+      "venue_id": "6d02d36d-e711-456d-b797-f999d52912da"
+    },
+    {
+      "station_code": "53",
+      "exit_code": "C2",
+      "lat": 22.318041,
+      "lon": 114.161006,
+      "floor": "G",
+      "venue_id": "6d02d36d-e711-456d-b797-f999d52912da"
+    },
+    {
+      "station_code": "53",
+      "exit_code": "C3",
+      "lat": 22.318365,
+      "lon": 114.160675,
+      "floor": "C",
+      "venue_id": "6d02d36d-e711-456d-b797-f999d52912da"
+    },
+    {
+      "station_code": "53",
+      "exit_code": "C4",
+      "lat": 22.318104,
+      "lon": 114.161009,
+      "floor": "C",
+      "venue_id": "6d02d36d-e711-456d-b797-f999d52912da"
+    },
+    {
+      "station_code": "53",
+      "exit_code": "C5",
+      "lat": 22.318172,
+      "lon": 114.161286,
+      "floor": "C",
+      "venue_id": "6d02d36d-e711-456d-b797-f999d52912da"
+    },
+    {
+      "station_code": "53",
+      "exit_code": "D",
+      "lat": 22.317132,
+      "lon": 114.160698,
+      "floor": "C",
+      "venue_id": "6d02d36d-e711-456d-b797-f999d52912da"
+    },
+    {
+      "station_code": "53",
+      "exit_code": "D1",
+      "lat": 22.317109,
+      "lon": 114.161305,
+      "floor": "G",
+      "venue_id": "6d02d36d-e711-456d-b797-f999d52912da"
+    },
+    {
+      "station_code": "53",
+      "exit_code": "D2",
+      "lat": 22.316695,
+      "lon": 114.161135,
+      "floor": "G",
+      "venue_id": "6d02d36d-e711-456d-b797-f999d52912da"
+    },
+    {
+      "station_code": "53",
+      "exit_code": "D3",
+      "lat": 22.316936,
+      "lon": 114.161066,
+      "floor": "C",
+      "venue_id": "6d02d36d-e711-456d-b797-f999d52912da"
+    },
+    {
+      "station_code": "53",
+      "exit_code": "E",
+      "lat": 22.31705,
+      "lon": 114.16037,
+      "floor": "C",
+      "venue_id": "6d02d36d-e711-456d-b797-f999d52912da"
+    },
+    {
+      "station_code": "54",
+      "exit_code": "A",
+      "lat": 22.322685,
+      "lon": 114.257627,
+      "floor": "C",
+      "venue_id": "7442ca0c-914a-4c29-af44-6622c59f01c9"
+    },
+    {
+      "station_code": "54",
+      "exit_code": "A1",
+      "lat": 22.322884,
+      "lon": 114.257369,
+      "floor": "1",
+      "venue_id": "7442ca0c-914a-4c29-af44-6622c59f01c9"
+    },
+    {
+      "station_code": "54",
+      "exit_code": "A2",
+      "lat": 22.3231,
+      "lon": 114.257667,
+      "floor": "1",
+      "venue_id": "7442ca0c-914a-4c29-af44-6622c59f01c9"
+    },
+    {
+      "station_code": "54",
+      "exit_code": "B",
+      "lat": 22.322237,
+      "lon": 114.257975,
+      "floor": "C",
+      "venue_id": "7442ca0c-914a-4c29-af44-6622c59f01c9"
+    },
+    {
+      "station_code": "54",
+      "exit_code": "B1",
+      "lat": 22.322109,
+      "lon": 114.258434,
+      "floor": "1",
+      "venue_id": "7442ca0c-914a-4c29-af44-6622c59f01c9"
+    },
+    {
+      "station_code": "54",
+      "exit_code": "B2",
+      "lat": 22.32182,
+      "lon": 114.258192,
+      "floor": "1",
+      "venue_id": "7442ca0c-914a-4c29-af44-6622c59f01c9"
+    },
+    {
+      "station_code": "54",
+      "exit_code": "B3",
+      "lat": 22.321799,
+      "lon": 114.258308,
+      "floor": "1",
+      "venue_id": "7442ca0c-914a-4c29-af44-6622c59f01c9"
+    },
+    {
+      "station_code": "54",
+      "exit_code": "C",
+      "lat": 22.322409,
+      "lon": 114.257725,
+      "floor": "C",
+      "venue_id": "7442ca0c-914a-4c29-af44-6622c59f01c9"
+    },
+    {
+      "station_code": "55",
+      "exit_code": "A",
+      "lat": 22.325077,
+      "lon": 114.168392,
+      "floor": "G",
+      "venue_id": "981f4b9f-691a-4e64-9037-604e861dc1c4"
+    },
+    {
+      "station_code": "55",
+      "exit_code": "B",
+      "lat": 22.323959,
+      "lon": 114.168527,
+      "floor": "C",
+      "venue_id": "981f4b9f-691a-4e64-9037-604e861dc1c4"
+    },
+    {
+      "station_code": "55",
+      "exit_code": "B1",
+      "lat": 22.324159,
+      "lon": 114.168556,
+      "floor": "G",
+      "venue_id": "981f4b9f-691a-4e64-9037-604e861dc1c4"
+    },
+    {
+      "station_code": "55",
+      "exit_code": "B2",
+      "lat": 22.323848,
+      "lon": 114.169033,
+      "floor": "G",
+      "venue_id": "981f4b9f-691a-4e64-9037-604e861dc1c4"
+    },
+    {
+      "station_code": "55",
+      "exit_code": "C",
+      "lat": 22.323906,
+      "lon": 114.168305,
+      "floor": "C",
+      "venue_id": "981f4b9f-691a-4e64-9037-604e861dc1c4"
+    },
+    {
+      "station_code": "55",
+      "exit_code": "C1",
+      "lat": 22.324076,
+      "lon": 114.168228,
+      "floor": "G",
+      "venue_id": "981f4b9f-691a-4e64-9037-604e861dc1c4"
+    },
+    {
+      "station_code": "55",
+      "exit_code": "C2",
+      "lat": 22.324037,
+      "lon": 114.167999,
+      "floor": "G",
+      "venue_id": "981f4b9f-691a-4e64-9037-604e861dc1c4"
+    },
+    {
+      "station_code": "55",
+      "exit_code": "D",
+      "lat": 22.325096,
+      "lon": 114.16764,
+      "floor": "G",
+      "venue_id": "981f4b9f-691a-4e64-9037-604e861dc1c4"
+    },
+    {
+      "station_code": "55",
+      "exit_code": "E",
+      "lat": 22.325169,
+      "lon": 114.168011,
+      "floor": "G",
+      "venue_id": "981f4b9f-691a-4e64-9037-604e861dc1c4"
+    },
+    {
+      "station_code": "56",
+      "exit_code": "A",
+      "lat": 22.287789,
+      "lon": 114.209907,
+      "floor": "C",
+      "venue_id": "c9912e53-b334-40dc-beba-b5ac7530f2ba"
+    },
+    {
+      "station_code": "56",
+      "exit_code": "B",
+      "lat": 22.288462,
+      "lon": 114.210383,
+      "floor": "U1",
+      "venue_id": "c9912e53-b334-40dc-beba-b5ac7530f2ba"
+    },
+    {
+      "station_code": "56",
+      "exit_code": "C",
+      "lat": 22.290446,
+      "lon": 114.20786,
+      "floor": "C",
+      "venue_id": "c9912e53-b334-40dc-beba-b5ac7530f2ba"
+    },
+    {
+      "station_code": "57",
+      "exit_code": "A",
+      "lat": 22.387462,
+      "lon": 114.208053,
+      "floor": "C",
+      "venue_id": "a91d6417-1616-4c0c-b85c-abc08479dfe7"
+    },
+    {
+      "station_code": "57",
+      "exit_code": "B",
+      "lat": 22.387369,
+      "lon": 114.208124,
+      "floor": "C",
+      "venue_id": "a91d6417-1616-4c0c-b85c-abc08479dfe7"
+    },
+    {
+      "station_code": "57",
+      "exit_code": "C",
+      "lat": 22.388073,
+      "lon": 114.208584,
+      "floor": "C",
+      "venue_id": "a91d6417-1616-4c0c-b85c-abc08479dfe7"
+    },
+    {
+      "station_code": "57",
+      "exit_code": "D",
+      "lat": 22.387934,
+      "lon": 114.208707,
+      "floor": "C",
+      "venue_id": "a91d6417-1616-4c0c-b85c-abc08479dfe7"
+    },
+    {
+      "station_code": "58",
+      "exit_code": "A",
+      "lat": 22.501396,
+      "lon": 114.12782,
+      "floor": "C",
+      "venue_id": "74cb1742-b058-4bfc-a929-f962a4925fec"
+    },
+    {
+      "station_code": "58",
+      "exit_code": "A1",
+      "lat": 22.501349,
+      "lon": 114.127573,
+      "floor": "C",
+      "venue_id": "74cb1742-b058-4bfc-a929-f962a4925fec"
+    },
+    {
+      "station_code": "58",
+      "exit_code": "A2",
+      "lat": 22.501574,
+      "lon": 114.127374,
+      "floor": "P",
+      "venue_id": "74cb1742-b058-4bfc-a929-f962a4925fec"
+    },
+    {
+      "station_code": "58",
+      "exit_code": "A3",
+      "lat": 22.501746,
+      "lon": 114.127605,
+      "floor": "P",
+      "venue_id": "74cb1742-b058-4bfc-a929-f962a4925fec"
+    },
+    {
+      "station_code": "58",
+      "exit_code": "A4",
+      "lat": 22.501586,
+      "lon": 114.127834,
+      "floor": "C",
+      "venue_id": "74cb1742-b058-4bfc-a929-f962a4925fec"
+    },
+    {
+      "station_code": "58",
+      "exit_code": "B",
+      "lat": 22.500873,
+      "lon": 114.128406,
+      "floor": "C",
+      "venue_id": "74cb1742-b058-4bfc-a929-f962a4925fec"
+    },
+    {
+      "station_code": "58",
+      "exit_code": "B1",
+      "lat": 22.500835,
+      "lon": 114.128367,
+      "floor": "C",
+      "venue_id": "74cb1742-b058-4bfc-a929-f962a4925fec"
+    },
+    {
+      "station_code": "58",
+      "exit_code": "B2",
+      "lat": 22.500917,
+      "lon": 114.12845,
+      "floor": "C",
+      "venue_id": "74cb1742-b058-4bfc-a929-f962a4925fec"
+    },
+    {
+      "station_code": "58",
+      "exit_code": "C",
+      "lat": 22.501424,
+      "lon": 114.127512,
+      "floor": "P",
+      "venue_id": "74cb1742-b058-4bfc-a929-f962a4925fec"
+    },
+    {
+      "station_code": "58",
+      "exit_code": "D1",
+      "lat": 22.50171,
+      "lon": 114.127696,
+      "floor": "P",
+      "venue_id": "74cb1742-b058-4bfc-a929-f962a4925fec"
+    },
+    {
+      "station_code": "58",
+      "exit_code": "D2",
+      "lat": 22.501438,
+      "lon": 114.127998,
+      "floor": "P",
+      "venue_id": "74cb1742-b058-4bfc-a929-f962a4925fec"
+    },
+    {
+      "station_code": "58",
+      "exit_code": "D3",
+      "lat": 22.501647,
+      "lon": 114.12777,
+      "floor": "P",
+      "venue_id": "74cb1742-b058-4bfc-a929-f962a4925fec"
+    },
+    {
+      "station_code": "58",
+      "exit_code": "E",
+      "lat": 22.501023,
+      "lon": 114.128458,
+      "floor": "C",
+      "venue_id": "74cb1742-b058-4bfc-a929-f962a4925fec"
+    },
+    {
+      "station_code": "59",
+      "exit_code": "A",
+      "lat": 22.382544,
+      "lon": 114.187589,
+      "floor": "C",
+      "venue_id": "1aaf245e-3643-49f4-b56f-4461026ee8d7"
+    },
+    {
+      "station_code": "59",
+      "exit_code": "A1",
+      "lat": 22.38284,
+      "lon": 114.187819,
+      "floor": "C",
+      "venue_id": "1aaf245e-3643-49f4-b56f-4461026ee8d7"
+    },
+    {
+      "station_code": "59",
+      "exit_code": "A2",
+      "lat": 22.382568,
+      "lon": 114.187691,
+      "floor": "C",
+      "venue_id": "1aaf245e-3643-49f4-b56f-4461026ee8d7"
+    },
+    {
+      "station_code": "59",
+      "exit_code": "A3",
+      "lat": 22.382328,
+      "lon": 114.187927,
+      "floor": "C",
+      "venue_id": "1aaf245e-3643-49f4-b56f-4461026ee8d7"
+    },
+    {
+      "station_code": "59",
+      "exit_code": "A4",
+      "lat": 22.382184,
+      "lon": 114.187319,
+      "floor": "C",
+      "venue_id": "1aaf245e-3643-49f4-b56f-4461026ee8d7"
+    },
+    {
+      "station_code": "59",
+      "exit_code": "B",
+      "lat": 22.382925,
+      "lon": 114.187686,
+      "floor": "C",
+      "venue_id": "1aaf245e-3643-49f4-b56f-4461026ee8d7"
+    },
+    {
+      "station_code": "6",
+      "exit_code": "A",
+      "lat": 22.334417,
+      "lon": 114.20957,
+      "floor": "C",
+      "venue_id": "c87c86f8-0c3d-443c-951d-8e662ada5924"
+    },
+    {
+      "station_code": "6",
+      "exit_code": "A1",
+      "lat": 22.334044,
+      "lon": 114.209522,
+      "floor": "C",
+      "venue_id": "c87c86f8-0c3d-443c-951d-8e662ada5924"
+    },
+    {
+      "station_code": "6",
+      "exit_code": "A2",
+      "lat": 22.334031,
+      "lon": 114.209449,
+      "floor": "C",
+      "venue_id": "c87c86f8-0c3d-443c-951d-8e662ada5924"
+    },
+    {
+      "station_code": "6",
+      "exit_code": "A3",
+      "lat": 22.334174,
+      "lon": 114.209601,
+      "floor": "C",
+      "venue_id": "c87c86f8-0c3d-443c-951d-8e662ada5924"
+    },
+    {
+      "station_code": "6",
+      "exit_code": "B",
+      "lat": 22.334485,
+      "lon": 114.209409,
+      "floor": "C",
+      "venue_id": "c87c86f8-0c3d-443c-951d-8e662ada5924"
+    },
+    {
+      "station_code": "6",
+      "exit_code": "C",
+      "lat": 22.335351,
+      "lon": 114.20828,
+      "floor": "C",
+      "venue_id": "c87c86f8-0c3d-443c-951d-8e662ada5924"
+    },
+    {
+      "station_code": "60",
+      "exit_code": "A",
+      "lat": 22.286428,
+      "lon": 114.15226,
+      "floor": "C",
+      "venue_id": "404efe33-0d74-4c3e-972e-5f46339c10e8"
+    },
+    {
+      "station_code": "60",
+      "exit_code": "A1",
+      "lat": 22.286375,
+      "lon": 114.152242,
+      "floor": "G",
+      "venue_id": "404efe33-0d74-4c3e-972e-5f46339c10e8"
+    },
+    {
+      "station_code": "60",
+      "exit_code": "A2",
+      "lat": 22.286123,
+      "lon": 114.1522,
+      "floor": "G",
+      "venue_id": "404efe33-0d74-4c3e-972e-5f46339c10e8"
+    },
+    {
+      "station_code": "60",
+      "exit_code": "B",
+      "lat": 22.286944,
+      "lon": 114.152095,
+      "floor": "C",
+      "venue_id": "404efe33-0d74-4c3e-972e-5f46339c10e8"
+    },
+    {
+      "station_code": "60",
+      "exit_code": "C",
+      "lat": 22.287059,
+      "lon": 114.152112,
+      "floor": "C",
+      "venue_id": "404efe33-0d74-4c3e-972e-5f46339c10e8"
+    },
+    {
+      "station_code": "60",
+      "exit_code": "D",
+      "lat": 22.287562,
+      "lon": 114.152278,
+      "floor": "C",
+      "venue_id": "404efe33-0d74-4c3e-972e-5f46339c10e8"
+    },
+    {
+      "station_code": "60",
+      "exit_code": "E",
+      "lat": 22.286445,
+      "lon": 114.153708,
+      "floor": "C",
+      "venue_id": "404efe33-0d74-4c3e-972e-5f46339c10e8"
+    },
+    {
+      "station_code": "60",
+      "exit_code": "E1",
+      "lat": 22.286065,
+      "lon": 114.153321,
+      "floor": "G",
+      "venue_id": "404efe33-0d74-4c3e-972e-5f46339c10e8"
+    },
+    {
+      "station_code": "60",
+      "exit_code": "E2",
+      "lat": 22.285875,
+      "lon": 114.153275,
+      "floor": "G",
+      "venue_id": "404efe33-0d74-4c3e-972e-5f46339c10e8"
+    },
+    {
+      "station_code": "60",
+      "exit_code": "E3",
+      "lat": 22.28618,
+      "lon": 114.153647,
+      "floor": "G",
+      "venue_id": "404efe33-0d74-4c3e-972e-5f46339c10e8"
+    },
+    {
+      "station_code": "60",
+      "exit_code": "E4",
+      "lat": 22.286625,
+      "lon": 114.153673,
+      "floor": "G",
+      "venue_id": "404efe33-0d74-4c3e-972e-5f46339c10e8"
+    },
+    {
+      "station_code": "60",
+      "exit_code": "E5",
+      "lat": 22.286604,
+      "lon": 114.15365,
+      "floor": "G",
+      "venue_id": "404efe33-0d74-4c3e-972e-5f46339c10e8"
+    },
+    {
+      "station_code": "61",
+      "exit_code": "A",
+      "lat": 22.410966,
+      "lon": 113.978584,
+      "floor": "C",
+      "venue_id": "eaa66bea-059b-4cdc-883f-a4ac85d67785"
+    },
+    {
+      "station_code": "61",
+      "exit_code": "B1",
+      "lat": 22.411636,
+      "lon": 113.978589,
+      "floor": "C",
+      "venue_id": "eaa66bea-059b-4cdc-883f-a4ac85d67785"
+    },
+    {
+      "station_code": "61",
+      "exit_code": "B2",
+      "lat": 22.412171,
+      "lon": 113.978744,
+      "floor": "C",
+      "venue_id": "eaa66bea-059b-4cdc-883f-a4ac85d67785"
+    },
+    {
+      "station_code": "61",
+      "exit_code": "C1",
+      "lat": 22.411808,
+      "lon": 113.978287,
+      "floor": "C",
+      "venue_id": "eaa66bea-059b-4cdc-883f-a4ac85d67785"
+    },
+    {
+      "station_code": "61",
+      "exit_code": "C2",
+      "lat": 22.412035,
+      "lon": 113.978141,
+      "floor": "C",
+      "venue_id": "eaa66bea-059b-4cdc-883f-a4ac85d67785"
+    },
+    {
+      "station_code": "61",
+      "exit_code": "C3",
+      "lat": 22.412159,
+      "lon": 113.978389,
+      "floor": "C",
+      "venue_id": "eaa66bea-059b-4cdc-883f-a4ac85d67785"
+    },
+    {
+      "station_code": "61",
+      "exit_code": "D",
+      "lat": 22.412022,
+      "lon": 113.978614,
+      "floor": "C",
+      "venue_id": "eaa66bea-059b-4cdc-883f-a4ac85d67785"
+    },
+    {
+      "station_code": "61",
+      "exit_code": "E",
+      "lat": 22.412753,
+      "lon": 113.979096,
+      "floor": "C",
+      "venue_id": "eaa66bea-059b-4cdc-883f-a4ac85d67785"
+    },
+    {
+      "station_code": "61",
+      "exit_code": "F",
+      "lat": 22.411928,
+      "lon": 113.979189,
+      "floor": "C",
+      "venue_id": "eaa66bea-059b-4cdc-883f-a4ac85d67785"
+    },
+    {
+      "station_code": "62",
+      "exit_code": "A",
+      "lat": 22.33167,
+      "lon": 114.168531,
+      "floor": "G",
+      "venue_id": "e41c97ec-85f5-4338-9ee0-87ca1d102d16"
+    },
+    {
+      "station_code": "62",
+      "exit_code": "B",
+      "lat": 22.331492,
+      "lon": 114.168934,
+      "floor": "C",
+      "venue_id": "e41c97ec-85f5-4338-9ee0-87ca1d102d16"
+    },
+    {
+      "station_code": "62",
+      "exit_code": "B1",
+      "lat": 22.331478,
+      "lon": 114.169167,
+      "floor": "G",
+      "venue_id": "e41c97ec-85f5-4338-9ee0-87ca1d102d16"
+    },
+    {
+      "station_code": "62",
+      "exit_code": "B2",
+      "lat": 22.331653,
+      "lon": 114.168987,
+      "floor": "G",
+      "venue_id": "e41c97ec-85f5-4338-9ee0-87ca1d102d16"
+    },
+    {
+      "station_code": "62",
+      "exit_code": "C",
+      "lat": 22.332774,
+      "lon": 114.168797,
+      "floor": "G",
+      "venue_id": "e41c97ec-85f5-4338-9ee0-87ca1d102d16"
+    },
+    {
+      "station_code": "63",
+      "exit_code": "A",
+      "lat": 22.279067,
+      "lon": 114.228491,
+      "floor": "C",
+      "venue_id": "b891c479-a877-4618-869a-a1c9804390e4"
+    },
+    {
+      "station_code": "63",
+      "exit_code": "A1",
+      "lat": 22.278947,
+      "lon": 114.228676,
+      "floor": "G",
+      "venue_id": "b891c479-a877-4618-869a-a1c9804390e4"
+    },
+    {
+      "station_code": "63",
+      "exit_code": "A2",
+      "lat": 22.278708,
+      "lon": 114.228641,
+      "floor": "G",
+      "venue_id": "b891c479-a877-4618-869a-a1c9804390e4"
+    },
+    {
+      "station_code": "63",
+      "exit_code": "A3",
+      "lat": 22.278662,
+      "lon": 114.228181,
+      "floor": "G",
+      "venue_id": "b891c479-a877-4618-869a-a1c9804390e4"
+    },
+    {
+      "station_code": "63",
+      "exit_code": "B",
+      "lat": 22.279093,
+      "lon": 114.229642,
+      "floor": "C",
+      "venue_id": "b891c479-a877-4618-869a-a1c9804390e4"
+    },
+    {
+      "station_code": "63",
+      "exit_code": "B1",
+      "lat": 22.279146,
+      "lon": 114.229776,
+      "floor": "G",
+      "venue_id": "b891c479-a877-4618-869a-a1c9804390e4"
+    },
+    {
+      "station_code": "63",
+      "exit_code": "B2",
+      "lat": 22.279808,
+      "lon": 114.229867,
+      "floor": "G",
+      "venue_id": "b891c479-a877-4618-869a-a1c9804390e4"
+    },
+    {
+      "station_code": "63",
+      "exit_code": "B3",
+      "lat": 22.279594,
+      "lon": 114.228288,
+      "floor": "G",
+      "venue_id": "b891c479-a877-4618-869a-a1c9804390e4"
+    },
+    {
+      "station_code": "63",
+      "exit_code": "C",
+      "lat": 22.278936,
+      "lon": 114.229643,
+      "floor": "C",
+      "venue_id": "b891c479-a877-4618-869a-a1c9804390e4"
+    },
+    {
+      "station_code": "63",
+      "exit_code": "D",
+      "lat": 22.279191,
+      "lon": 114.228823,
+      "floor": "C",
+      "venue_id": "b891c479-a877-4618-869a-a1c9804390e4"
+    },
+    {
+      "station_code": "63",
+      "exit_code": "D1",
+      "lat": 22.280459,
+      "lon": 114.2298,
+      "floor": "G",
+      "venue_id": "b891c479-a877-4618-869a-a1c9804390e4"
+    },
+    {
+      "station_code": "63",
+      "exit_code": "D2",
+      "lat": 22.279754,
+      "lon": 114.228918,
+      "floor": "G",
+      "venue_id": "b891c479-a877-4618-869a-a1c9804390e4"
+    },
+    {
+      "station_code": "64",
+      "exit_code": "A",
+      "lat": 22.243206,
+      "lon": 114.14887,
+      "floor": "C",
+      "venue_id": "60a9aeee-30ac-4efc-95de-dfb220c8808a"
+    },
+    {
+      "station_code": "64",
+      "exit_code": "B",
+      "lat": 22.242954,
+      "lon": 114.148594,
+      "floor": "C",
+      "venue_id": "60a9aeee-30ac-4efc-95de-dfb220c8808a"
+    },
+    {
+      "station_code": "64",
+      "exit_code": "C",
+      "lat": 22.242755,
+      "lon": 114.148961,
+      "floor": "C",
+      "venue_id": "60a9aeee-30ac-4efc-95de-dfb220c8808a"
+    },
+    {
+      "station_code": "65",
+      "exit_code": "A",
+      "lat": 22.330308,
+      "lon": 114.162706,
+      "floor": "C",
+      "venue_id": "058fd3b2-9bcf-48dd-b641-8c2465739e0e"
+    },
+    {
+      "station_code": "65",
+      "exit_code": "A1",
+      "lat": 22.33028,
+      "lon": 114.162637,
+      "floor": "G",
+      "venue_id": "058fd3b2-9bcf-48dd-b641-8c2465739e0e"
+    },
+    {
+      "station_code": "65",
+      "exit_code": "A2",
+      "lat": 22.329979,
+      "lon": 114.162435,
+      "floor": "G",
+      "venue_id": "058fd3b2-9bcf-48dd-b641-8c2465739e0e"
+    },
+    {
+      "station_code": "65",
+      "exit_code": "B",
+      "lat": 22.330464,
+      "lon": 114.162815,
+      "floor": "C",
+      "venue_id": "058fd3b2-9bcf-48dd-b641-8c2465739e0e"
+    },
+    {
+      "station_code": "65",
+      "exit_code": "B1",
+      "lat": 22.330486,
+      "lon": 114.162888,
+      "floor": "G",
+      "venue_id": "058fd3b2-9bcf-48dd-b641-8c2465739e0e"
+    },
+    {
+      "station_code": "65",
+      "exit_code": "B2",
+      "lat": 22.330798,
+      "lon": 114.163107,
+      "floor": "G",
+      "venue_id": "058fd3b2-9bcf-48dd-b641-8c2465739e0e"
+    },
+    {
+      "station_code": "65",
+      "exit_code": "C",
+      "lat": 22.330981,
+      "lon": 114.161833,
+      "floor": "C",
+      "venue_id": "058fd3b2-9bcf-48dd-b641-8c2465739e0e"
+    },
+    {
+      "station_code": "65",
+      "exit_code": "C1",
+      "lat": 22.330956,
+      "lon": 114.161764,
+      "floor": "G",
+      "venue_id": "058fd3b2-9bcf-48dd-b641-8c2465739e0e"
+    },
+    {
+      "station_code": "65",
+      "exit_code": "C2",
+      "lat": 22.330655,
+      "lon": 114.161557,
+      "floor": "G",
+      "venue_id": "058fd3b2-9bcf-48dd-b641-8c2465739e0e"
+    },
+    {
+      "station_code": "65",
+      "exit_code": "D",
+      "lat": 22.331135,
+      "lon": 114.161957,
+      "floor": "C",
+      "venue_id": "058fd3b2-9bcf-48dd-b641-8c2465739e0e"
+    },
+    {
+      "station_code": "65",
+      "exit_code": "D1",
+      "lat": 22.331154,
+      "lon": 114.162028,
+      "floor": "G",
+      "venue_id": "058fd3b2-9bcf-48dd-b641-8c2465739e0e"
+    },
+    {
+      "station_code": "65",
+      "exit_code": "D2",
+      "lat": 22.331456,
+      "lon": 114.162233,
+      "floor": "G",
+      "venue_id": "058fd3b2-9bcf-48dd-b641-8c2465739e0e"
+    },
+    {
+      "station_code": "66",
+      "exit_code": "A",
+      "lat": 22.376866,
+      "lon": 114.19462,
+      "floor": "C",
+      "venue_id": "ea43268e-8a83-44e7-849f-f90c6d19a369"
+    },
+    {
+      "station_code": "66",
+      "exit_code": "B",
+      "lat": 22.376742,
+      "lon": 114.194705,
+      "floor": "C",
+      "venue_id": "ea43268e-8a83-44e7-849f-f90c6d19a369"
+    },
+    {
+      "station_code": "66",
+      "exit_code": "C",
+      "lat": 22.377378,
+      "lon": 114.195336,
+      "floor": "C",
+      "venue_id": "ea43268e-8a83-44e7-849f-f90c6d19a369"
+    },
+    {
+      "station_code": "66",
+      "exit_code": "D",
+      "lat": 22.377259,
+      "lon": 114.195436,
+      "floor": "C",
+      "venue_id": "ea43268e-8a83-44e7-849f-f90c6d19a369"
+    },
+    {
+      "station_code": "67",
+      "exit_code": "A",
+      "lat": 22.331982,
+      "lon": 114.028628,
+      "floor": "C",
+      "venue_id": "ebbf8c2d-07ba-4a88-a964-56135c58efd8"
+    },
+    {
+      "station_code": "68",
+      "exit_code": "A",
+      "lat": 22.326335,
+      "lon": 114.191692,
+      "floor": "C",
+      "venue_id": "d47477e8-81bb-4400-943a-e2541261bf4b"
+    },
+    {
+      "station_code": "68",
+      "exit_code": "B",
+      "lat": 22.325801,
+      "lon": 114.190716,
+      "floor": "C",
+      "venue_id": "d47477e8-81bb-4400-943a-e2541261bf4b"
+    },
+    {
+      "station_code": "68",
+      "exit_code": "B1",
+      "lat": 22.327122,
+      "lon": 114.189819,
+      "floor": "C",
+      "venue_id": "d47477e8-81bb-4400-943a-e2541261bf4b"
+    },
+    {
+      "station_code": "68",
+      "exit_code": "B2",
+      "lat": 22.328235,
+      "lon": 114.189847,
+      "floor": "C",
+      "venue_id": "d47477e8-81bb-4400-943a-e2541261bf4b"
+    },
+    {
+      "station_code": "68",
+      "exit_code": "B3",
+      "lat": 22.328313,
+      "lon": 114.189851,
+      "floor": "C",
+      "venue_id": "d47477e8-81bb-4400-943a-e2541261bf4b"
+    },
+    {
+      "station_code": "68",
+      "exit_code": "D",
+      "lat": 22.325554,
+      "lon": 114.190866,
+      "floor": "C",
+      "venue_id": "d47477e8-81bb-4400-943a-e2541261bf4b"
+    },
+    {
+      "station_code": "69",
+      "exit_code": "A",
+      "lat": 22.28223,
+      "lon": 114.222427,
+      "floor": "G",
+      "venue_id": "a952cd87-e82a-4104-951e-5ad9b45fe525"
+    },
+    {
+      "station_code": "69",
+      "exit_code": "B",
+      "lat": 22.281792,
+      "lon": 114.222421,
+      "floor": "C",
+      "venue_id": "a952cd87-e82a-4104-951e-5ad9b45fe525"
+    },
+    {
+      "station_code": "7",
+      "exit_code": "A",
+      "lat": 22.263873,
+      "lon": 114.236851,
+      "floor": "C",
+      "venue_id": "e693ee01-7b5b-42fb-a329-d864b751f114"
+    },
+    {
+      "station_code": "7",
+      "exit_code": "B",
+      "lat": 22.264169,
+      "lon": 114.236821,
+      "floor": "G",
+      "venue_id": "e693ee01-7b5b-42fb-a329-d864b751f114"
+    },
+    {
+      "station_code": "7",
+      "exit_code": "C",
+      "lat": 22.264889,
+      "lon": 114.237195,
+      "floor": "G",
+      "venue_id": "e693ee01-7b5b-42fb-a329-d864b751f114"
+    },
+    {
+      "station_code": "7",
+      "exit_code": "D",
+      "lat": 22.265322,
+      "lon": 114.237399,
+      "floor": "C",
+      "venue_id": "e693ee01-7b5b-42fb-a329-d864b751f114"
+    },
+    {
+      "station_code": "7",
+      "exit_code": "E",
+      "lat": 22.263923,
+      "lon": 114.236669,
+      "floor": "C",
+      "venue_id": "e693ee01-7b5b-42fb-a329-d864b751f114"
+    },
+    {
+      "station_code": "70",
+      "exit_code": "A",
+      "lat": 22.28569,
+      "lon": 114.143019,
+      "floor": "C",
+      "venue_id": "cda69869-c3be-42f3-8fb4-a7cbb2fe97f5"
+    },
+    {
+      "station_code": "70",
+      "exit_code": "A1",
+      "lat": 22.287098,
+      "lon": 114.14446,
+      "floor": "UG",
+      "venue_id": "cda69869-c3be-42f3-8fb4-a7cbb2fe97f5"
+    },
+    {
+      "station_code": "70",
+      "exit_code": "A2",
+      "lat": 22.287738,
+      "lon": 114.14422,
+      "floor": "G",
+      "venue_id": "cda69869-c3be-42f3-8fb4-a7cbb2fe97f5"
+    },
+    {
+      "station_code": "70",
+      "exit_code": "B",
+      "lat": 22.285196,
+      "lon": 114.142285,
+      "floor": "C",
+      "venue_id": "cda69869-c3be-42f3-8fb4-a7cbb2fe97f5"
+    },
+    {
+      "station_code": "70",
+      "exit_code": "B1",
+      "lat": 22.286459,
+      "lon": 114.141744,
+      "floor": "G",
+      "venue_id": "cda69869-c3be-42f3-8fb4-a7cbb2fe97f5"
+    },
+    {
+      "station_code": "70",
+      "exit_code": "B2",
+      "lat": 22.28622,
+      "lon": 114.14178,
+      "floor": "R1",
+      "venue_id": "cda69869-c3be-42f3-8fb4-a7cbb2fe97f5"
+    },
+    {
+      "station_code": "70",
+      "exit_code": "B3",
+      "lat": 22.287584,
+      "lon": 114.141504,
+      "floor": "G",
+      "venue_id": "cda69869-c3be-42f3-8fb4-a7cbb2fe97f5"
+    },
+    {
+      "station_code": "70",
+      "exit_code": "C",
+      "lat": 22.285076,
+      "lon": 114.142408,
+      "floor": "C",
+      "venue_id": "cda69869-c3be-42f3-8fb4-a7cbb2fe97f5"
+    },
+    {
+      "station_code": "71",
+      "exit_code": "A",
+      "lat": 22.284746,
+      "lon": 114.215604,
+      "floor": "C",
+      "venue_id": "48f67114-1d14-47c3-8254-1384edfeb8cb"
+    },
+    {
+      "station_code": "71",
+      "exit_code": "A1",
+      "lat": 22.285077,
+      "lon": 114.215198,
+      "floor": "G",
+      "venue_id": "48f67114-1d14-47c3-8254-1384edfeb8cb"
+    },
+    {
+      "station_code": "71",
+      "exit_code": "A2",
+      "lat": 22.284806,
+      "lon": 114.215493,
+      "floor": "G",
+      "venue_id": "48f67114-1d14-47c3-8254-1384edfeb8cb"
+    },
+    {
+      "station_code": "71",
+      "exit_code": "B",
+      "lat": 22.284575,
+      "lon": 114.215606,
+      "floor": "C",
+      "venue_id": "48f67114-1d14-47c3-8254-1384edfeb8cb"
+    },
+    {
+      "station_code": "71",
+      "exit_code": "C",
+      "lat": 22.284574,
+      "lon": 114.216931,
+      "floor": "C",
+      "venue_id": "48f67114-1d14-47c3-8254-1384edfeb8cb"
+    },
+    {
+      "station_code": "71",
+      "exit_code": "D",
+      "lat": 22.284745,
+      "lon": 114.216687,
+      "floor": "C",
+      "venue_id": "48f67114-1d14-47c3-8254-1384edfeb8cb"
+    },
+    {
+      "station_code": "71",
+      "exit_code": "D1",
+      "lat": 22.285936,
+      "lon": 114.216603,
+      "floor": "C",
+      "venue_id": "48f67114-1d14-47c3-8254-1384edfeb8cb"
+    },
+    {
+      "station_code": "71",
+      "exit_code": "D2",
+      "lat": 22.285821,
+      "lon": 114.217071,
+      "floor": "C",
+      "venue_id": "48f67114-1d14-47c3-8254-1384edfeb8cb"
+    },
+    {
+      "station_code": "71",
+      "exit_code": "E",
+      "lat": 22.284744,
+      "lon": 114.216932,
+      "floor": "C",
+      "venue_id": "48f67114-1d14-47c3-8254-1384edfeb8cb"
+    },
+    {
+      "station_code": "71",
+      "exit_code": "E1",
+      "lat": 22.285499,
+      "lon": 114.217256,
+      "floor": "C",
+      "venue_id": "48f67114-1d14-47c3-8254-1384edfeb8cb"
+    },
+    {
+      "station_code": "71",
+      "exit_code": "E2",
+      "lat": 22.285335,
+      "lon": 114.216941,
+      "floor": "G",
+      "venue_id": "48f67114-1d14-47c3-8254-1384edfeb8cb"
+    },
+    {
+      "station_code": "71",
+      "exit_code": "E3",
+      "lat": 22.285376,
+      "lon": 114.216875,
+      "floor": "G",
+      "venue_id": "48f67114-1d14-47c3-8254-1384edfeb8cb"
+    },
+    {
+      "station_code": "72",
+      "exit_code": "A",
+      "lat": 22.444331,
+      "lon": 114.169924,
+      "floor": "C",
+      "venue_id": "b44cf139-5938-408b-af48-649dfd09694e"
+    },
+    {
+      "station_code": "72",
+      "exit_code": "A1",
+      "lat": 22.444262,
+      "lon": 114.169972,
+      "floor": "C",
+      "venue_id": "b44cf139-5938-408b-af48-649dfd09694e"
+    },
+    {
+      "station_code": "72",
+      "exit_code": "A2",
+      "lat": 22.444345,
+      "lon": 114.169763,
+      "floor": "C",
+      "venue_id": "b44cf139-5938-408b-af48-649dfd09694e"
+    },
+    {
+      "station_code": "72",
+      "exit_code": "A3",
+      "lat": 22.444133,
+      "lon": 114.170072,
+      "floor": "C",
+      "venue_id": "b44cf139-5938-408b-af48-649dfd09694e"
+    },
+    {
+      "station_code": "72",
+      "exit_code": "B",
+      "lat": 22.444184,
+      "lon": 114.17112,
+      "floor": "C",
+      "venue_id": "b44cf139-5938-408b-af48-649dfd09694e"
+    },
+    {
+      "station_code": "73",
+      "exit_code": "A",
+      "lat": 22.373565,
+      "lon": 114.178824,
+      "floor": "C",
+      "venue_id": "e279ca60-ec56-4186-8839-09c0048f60c2"
+    },
+    {
+      "station_code": "73",
+      "exit_code": "B",
+      "lat": 22.37295,
+      "lon": 114.179328,
+      "floor": "C",
+      "venue_id": "e279ca60-ec56-4186-8839-09c0048f60c2"
+    },
+    {
+      "station_code": "73",
+      "exit_code": "C",
+      "lat": 22.372638,
+      "lon": 114.178053,
+      "floor": "C",
+      "venue_id": "e279ca60-ec56-4186-8839-09c0048f60c2"
+    },
+    {
+      "station_code": "73",
+      "exit_code": "D",
+      "lat": 22.37303,
+      "lon": 114.178087,
+      "floor": "C",
+      "venue_id": "e279ca60-ec56-4186-8839-09c0048f60c2"
+    },
+    {
+      "station_code": "73",
+      "exit_code": "E",
+      "lat": 22.372611,
+      "lon": 114.177524,
+      "floor": "G",
+      "venue_id": "e279ca60-ec56-4186-8839-09c0048f60c2"
+    },
+    {
+      "station_code": "73",
+      "exit_code": "F",
+      "lat": 22.372403,
+      "lon": 114.177726,
+      "floor": "G",
+      "venue_id": "e279ca60-ec56-4186-8839-09c0048f60c2"
+    },
+    {
+      "station_code": "73",
+      "exit_code": "G",
+      "lat": 22.372314,
+      "lon": 114.177041,
+      "floor": "G",
+      "venue_id": "e279ca60-ec56-4186-8839-09c0048f60c2"
+    },
+    {
+      "station_code": "73",
+      "exit_code": "H",
+      "lat": 22.373436,
+      "lon": 114.179469,
+      "floor": "M",
+      "venue_id": "e279ca60-ec56-4186-8839-09c0048f60c2"
+    },
+    {
+      "station_code": "74",
+      "exit_code": "A",
+      "lat": 22.282677,
+      "lon": 114.191901,
+      "floor": "C",
+      "venue_id": "702fd880-192f-49a0-9daf-ad10c7eae5af"
+    },
+    {
+      "station_code": "74",
+      "exit_code": "A1",
+      "lat": 22.282912,
+      "lon": 114.191978,
+      "floor": "C",
+      "venue_id": "702fd880-192f-49a0-9daf-ad10c7eae5af"
+    },
+    {
+      "station_code": "74",
+      "exit_code": "A2",
+      "lat": 22.282922,
+      "lon": 114.191925,
+      "floor": "C",
+      "venue_id": "702fd880-192f-49a0-9daf-ad10c7eae5af"
+    },
+    {
+      "station_code": "74",
+      "exit_code": "B",
+      "lat": 22.282401,
+      "lon": 114.191724,
+      "floor": "C",
+      "venue_id": "702fd880-192f-49a0-9daf-ad10c7eae5af"
+    },
+    {
+      "station_code": "75",
+      "exit_code": "A",
+      "lat": 22.304344,
+      "lon": 114.252732,
+      "floor": "C",
+      "venue_id": "2212e1f9-9c77-429e-837d-67b918f34d03"
+    },
+    {
+      "station_code": "75",
+      "exit_code": "A1",
+      "lat": 22.304532,
+      "lon": 114.252828,
+      "floor": "C",
+      "venue_id": "2212e1f9-9c77-429e-837d-67b918f34d03"
+    },
+    {
+      "station_code": "75",
+      "exit_code": "A2",
+      "lat": 22.304447,
+      "lon": 114.252916,
+      "floor": "C",
+      "venue_id": "2212e1f9-9c77-429e-837d-67b918f34d03"
+    },
+    {
+      "station_code": "75",
+      "exit_code": "B",
+      "lat": 22.304047,
+      "lon": 114.252064,
+      "floor": "C",
+      "venue_id": "2212e1f9-9c77-429e-837d-67b918f34d03"
+    },
+    {
+      "station_code": "76",
+      "exit_code": "A",
+      "lat": 22.44681,
+      "lon": 114.0036,
+      "floor": "C",
+      "venue_id": "b62f4857-8453-44a9-a650-3a8bcb08a405"
+    },
+    {
+      "station_code": "76",
+      "exit_code": "B",
+      "lat": 22.44698,
+      "lon": 114.003397,
+      "floor": "C",
+      "venue_id": "b62f4857-8453-44a9-a650-3a8bcb08a405"
+    },
+    {
+      "station_code": "76",
+      "exit_code": "C",
+      "lat": 22.448112,
+      "lon": 114.004511,
+      "floor": "C",
+      "venue_id": "b62f4857-8453-44a9-a650-3a8bcb08a405"
+    },
+    {
+      "station_code": "76",
+      "exit_code": "D",
+      "lat": 22.449136,
+      "lon": 114.005366,
+      "floor": "C",
+      "venue_id": "b62f4857-8453-44a9-a650-3a8bcb08a405"
+    },
+    {
+      "station_code": "76",
+      "exit_code": "E1",
+      "lat": 22.449339,
+      "lon": 114.005659,
+      "floor": "C",
+      "venue_id": "b62f4857-8453-44a9-a650-3a8bcb08a405"
+    },
+    {
+      "station_code": "76",
+      "exit_code": "E2",
+      "lat": 22.449251,
+      "lon": 114.005765,
+      "floor": "C",
+      "venue_id": "b62f4857-8453-44a9-a650-3a8bcb08a405"
+    },
+    {
+      "station_code": "76",
+      "exit_code": "E3",
+      "lat": 22.449121,
+      "lon": 114.005919,
+      "floor": "C",
+      "venue_id": "b62f4857-8453-44a9-a650-3a8bcb08a405"
+    },
+    {
+      "station_code": "77",
+      "exit_code": "A",
+      "lat": 22.307552,
+      "lon": 114.260523,
+      "floor": "C",
+      "venue_id": "e0b46dd5-03c0-47b9-bca8-5a0e3e7d8a23"
+    },
+    {
+      "station_code": "77",
+      "exit_code": "A1",
+      "lat": 22.307713,
+      "lon": 114.260707,
+      "floor": "C",
+      "venue_id": "e0b46dd5-03c0-47b9-bca8-5a0e3e7d8a23"
+    },
+    {
+      "station_code": "77",
+      "exit_code": "A2",
+      "lat": 22.307587,
+      "lon": 114.260756,
+      "floor": "C",
+      "venue_id": "e0b46dd5-03c0-47b9-bca8-5a0e3e7d8a23"
+    },
+    {
+      "station_code": "77",
+      "exit_code": "B",
+      "lat": 22.307207,
+      "lon": 114.259357,
+      "floor": "C",
+      "venue_id": "e0b46dd5-03c0-47b9-bca8-5a0e3e7d8a23"
+    },
+    {
+      "station_code": "77",
+      "exit_code": "B1",
+      "lat": 22.307049,
+      "lon": 114.259183,
+      "floor": "C",
+      "venue_id": "e0b46dd5-03c0-47b9-bca8-5a0e3e7d8a23"
+    },
+    {
+      "station_code": "77",
+      "exit_code": "B2",
+      "lat": 22.307177,
+      "lon": 114.259133,
+      "floor": "C",
+      "venue_id": "e0b46dd5-03c0-47b9-bca8-5a0e3e7d8a23"
+    },
+    {
+      "station_code": "77",
+      "exit_code": "C",
+      "lat": 22.307592,
+      "lon": 114.259859,
+      "floor": "C",
+      "venue_id": "e0b46dd5-03c0-47b9-bca8-5a0e3e7d8a23"
+    },
+    {
+      "station_code": "78",
+      "exit_code": "A",
+      "lat": 22.317799,
+      "lon": 114.187909,
+      "floor": "G",
+      "venue_id": "bbcde31e-3b2d-46e5-9eca-dbc2ce387162"
+    },
+    {
+      "station_code": "78",
+      "exit_code": "B",
+      "lat": 22.317931,
+      "lon": 114.187456,
+      "floor": "C",
+      "venue_id": "bbcde31e-3b2d-46e5-9eca-dbc2ce387162"
+    },
+    {
+      "station_code": "78",
+      "exit_code": "C",
+      "lat": 22.316292,
+      "lon": 114.187451,
+      "floor": "C",
+      "venue_id": "bbcde31e-3b2d-46e5-9eca-dbc2ce387162"
+    },
+    {
+      "station_code": "78",
+      "exit_code": "D",
+      "lat": 22.315627,
+      "lon": 114.18795,
+      "floor": "C",
+      "venue_id": "bbcde31e-3b2d-46e5-9eca-dbc2ce387162"
+    },
+    {
+      "station_code": "78",
+      "exit_code": "D1",
+      "lat": 22.315322,
+      "lon": 114.187849,
+      "floor": "G",
+      "venue_id": "bbcde31e-3b2d-46e5-9eca-dbc2ce387162"
+    },
+    {
+      "station_code": "78",
+      "exit_code": "D2",
+      "lat": 22.315322,
+      "lon": 114.187966,
+      "floor": "G",
+      "venue_id": "bbcde31e-3b2d-46e5-9eca-dbc2ce387162"
+    },
+    {
+      "station_code": "79",
+      "exit_code": "A",
+      "lat": 22.407704,
+      "lon": 114.222297,
+      "floor": "B",
+      "venue_id": "1308e337-699a-4231-810e-2d03f541b4ac"
+    },
+    {
+      "station_code": "79",
+      "exit_code": "B",
+      "lat": 22.407665,
+      "lon": 114.222383,
+      "floor": "B",
+      "venue_id": "1308e337-699a-4231-810e-2d03f541b4ac"
+    },
+    {
+      "station_code": "8",
+      "exit_code": "A",
+      "lat": 22.382518,
+      "lon": 114.203044,
+      "floor": "C",
+      "venue_id": "902ee513-c6d8-47d6-bee2-f404347b03f4"
+    },
+    {
+      "station_code": "8",
+      "exit_code": "B",
+      "lat": 22.382404,
+      "lon": 114.203171,
+      "floor": "C",
+      "venue_id": "902ee513-c6d8-47d6-bee2-f404347b03f4"
+    },
+    {
+      "station_code": "8",
+      "exit_code": "C",
+      "lat": 22.383184,
+      "lon": 114.203719,
+      "floor": "C",
+      "venue_id": "902ee513-c6d8-47d6-bee2-f404347b03f4"
+    },
+    {
+      "station_code": "8",
+      "exit_code": "D",
+      "lat": 22.383041,
+      "lon": 114.203881,
+      "floor": "C",
+      "venue_id": "902ee513-c6d8-47d6-bee2-f404347b03f4"
+    },
+    {
+      "station_code": "80",
+      "exit_code": "A",
+      "lat": 22.298456,
+      "lon": 114.171994,
+      "floor": "C",
+      "venue_id": "2478fc07-c370-4aab-b1e3-ccb129865bbf"
+    },
+    {
+      "station_code": "80",
+      "exit_code": "A1",
+      "lat": 22.298318,
+      "lon": 114.171922,
+      "floor": "G",
+      "venue_id": "2478fc07-c370-4aab-b1e3-ccb129865bbf"
+    },
+    {
+      "station_code": "80",
+      "exit_code": "A2",
+      "lat": 22.298188,
+      "lon": 114.172462,
+      "floor": "G",
+      "venue_id": "2478fc07-c370-4aab-b1e3-ccb129865bbf"
+    },
+    {
+      "station_code": "80",
+      "exit_code": "B",
+      "lat": 22.298616,
+      "lon": 114.172165,
+      "floor": "C",
+      "venue_id": "2478fc07-c370-4aab-b1e3-ccb129865bbf"
+    },
+    {
+      "station_code": "80",
+      "exit_code": "B1",
+      "lat": 22.298746,
+      "lon": 114.172276,
+      "floor": "G",
+      "venue_id": "2478fc07-c370-4aab-b1e3-ccb129865bbf"
+    },
+    {
+      "station_code": "80",
+      "exit_code": "B2",
+      "lat": 22.298763,
+      "lon": 114.172566,
+      "floor": "G",
+      "venue_id": "2478fc07-c370-4aab-b1e3-ccb129865bbf"
+    },
+    {
+      "station_code": "80",
+      "exit_code": "C",
+      "lat": 22.297237,
+      "lon": 114.172068,
+      "floor": "C",
+      "venue_id": "2478fc07-c370-4aab-b1e3-ccb129865bbf"
+    },
+    {
+      "station_code": "80",
+      "exit_code": "C1",
+      "lat": 22.296909,
+      "lon": 114.17212,
+      "floor": "G",
+      "venue_id": "2478fc07-c370-4aab-b1e3-ccb129865bbf"
+    },
+    {
+      "station_code": "80",
+      "exit_code": "C2",
+      "lat": 22.297275,
+      "lon": 114.172101,
+      "floor": "G",
+      "venue_id": "2478fc07-c370-4aab-b1e3-ccb129865bbf"
+    },
+    {
+      "station_code": "80",
+      "exit_code": "D",
+      "lat": 22.297662,
+      "lon": 114.172256,
+      "floor": "C",
+      "venue_id": "2478fc07-c370-4aab-b1e3-ccb129865bbf"
+    },
+    {
+      "station_code": "80",
+      "exit_code": "D1",
+      "lat": 22.297638,
+      "lon": 114.17235,
+      "floor": "G",
+      "venue_id": "2478fc07-c370-4aab-b1e3-ccb129865bbf"
+    },
+    {
+      "station_code": "80",
+      "exit_code": "D2",
+      "lat": 22.297662,
+      "lon": 114.172751,
+      "floor": "G",
+      "venue_id": "2478fc07-c370-4aab-b1e3-ccb129865bbf"
+    },
+    {
+      "station_code": "80",
+      "exit_code": "D3",
+      "lat": 22.297682,
+      "lon": 114.17304,
+      "floor": "C",
+      "venue_id": "2478fc07-c370-4aab-b1e3-ccb129865bbf"
+    },
+    {
+      "station_code": "80",
+      "exit_code": "E",
+      "lat": 22.296182,
+      "lon": 114.172156,
+      "floor": "G",
+      "venue_id": "2478fc07-c370-4aab-b1e3-ccb129865bbf"
+    },
+    {
+      "station_code": "80",
+      "exit_code": "H",
+      "lat": 22.296714,
+      "lon": 114.172095,
+      "floor": "C",
+      "venue_id": "2478fc07-c370-4aab-b1e3-ccb129865bbf"
+    },
+    {
+      "station_code": "80",
+      "exit_code": "R",
+      "lat": 22.297302,
+      "lon": 114.172059,
+      "floor": "C",
+      "venue_id": "2478fc07-c370-4aab-b1e3-ccb129865bbf"
+    },
+    {
+      "station_code": "81",
+      "exit_code": "A",
+      "lat": 22.373941,
+      "lon": 114.116987,
+      "floor": "C",
+      "venue_id": "4f355998-ea7a-4867-aae7-f587ad4aff66"
+    },
+    {
+      "station_code": "81",
+      "exit_code": "A1",
+      "lat": 22.373774,
+      "lon": 114.116898,
+      "floor": "C",
+      "venue_id": "4f355998-ea7a-4867-aae7-f587ad4aff66"
+    },
+    {
+      "station_code": "81",
+      "exit_code": "A2",
+      "lat": 22.373889,
+      "lon": 114.116612,
+      "floor": "C",
+      "venue_id": "4f355998-ea7a-4867-aae7-f587ad4aff66"
+    },
+    {
+      "station_code": "81",
+      "exit_code": "A3",
+      "lat": 22.374124,
+      "lon": 114.116484,
+      "floor": "C",
+      "venue_id": "4f355998-ea7a-4867-aae7-f587ad4aff66"
+    },
+    {
+      "station_code": "81",
+      "exit_code": "A4",
+      "lat": 22.374068,
+      "lon": 114.116698,
+      "floor": "C",
+      "venue_id": "4f355998-ea7a-4867-aae7-f587ad4aff66"
+    },
+    {
+      "station_code": "81",
+      "exit_code": "B",
+      "lat": 22.373355,
+      "lon": 114.118251,
+      "floor": "C",
+      "venue_id": "4f355998-ea7a-4867-aae7-f587ad4aff66"
+    },
+    {
+      "station_code": "81",
+      "exit_code": "B1",
+      "lat": 22.37318,
+      "lon": 114.118267,
+      "floor": "C",
+      "venue_id": "4f355998-ea7a-4867-aae7-f587ad4aff66"
+    },
+    {
+      "station_code": "81",
+      "exit_code": "B2",
+      "lat": 22.37306,
+      "lon": 114.118557,
+      "floor": "C",
+      "venue_id": "4f355998-ea7a-4867-aae7-f587ad4aff66"
+    },
+    {
+      "station_code": "81",
+      "exit_code": "B3",
+      "lat": 22.373159,
+      "lon": 114.118715,
+      "floor": "C",
+      "venue_id": "4f355998-ea7a-4867-aae7-f587ad4aff66"
+    },
+    {
+      "station_code": "81",
+      "exit_code": "C",
+      "lat": 22.373355,
+      "lon": 114.118508,
+      "floor": "C",
+      "venue_id": "4f355998-ea7a-4867-aae7-f587ad4aff66"
+    },
+    {
+      "station_code": "81",
+      "exit_code": "D",
+      "lat": 22.373782,
+      "lon": 114.117297,
+      "floor": "P",
+      "venue_id": "4f355998-ea7a-4867-aae7-f587ad4aff66"
+    },
+    {
+      "station_code": "81",
+      "exit_code": "E",
+      "lat": 22.373333,
+      "lon": 114.11827,
+      "floor": "P",
+      "venue_id": "4f355998-ea7a-4867-aae7-f587ad4aff66"
+    },
+    {
+      "station_code": "82",
+      "exit_code": "A",
+      "lat": 22.359227,
+      "lon": 114.106925,
+      "floor": "U1",
+      "venue_id": "6e41ff22-45dc-4caf-94a0-146dcca99c4b"
+    },
+    {
+      "station_code": "82",
+      "exit_code": "A1",
+      "lat": 22.359164,
+      "lon": 114.10686,
+      "floor": "U1",
+      "venue_id": "6e41ff22-45dc-4caf-94a0-146dcca99c4b"
+    },
+    {
+      "station_code": "82",
+      "exit_code": "A2",
+      "lat": 22.359202,
+      "lon": 114.107033,
+      "floor": "U1",
+      "venue_id": "6e41ff22-45dc-4caf-94a0-146dcca99c4b"
+    },
+    {
+      "station_code": "82",
+      "exit_code": "B",
+      "lat": 22.358416,
+      "lon": 114.107088,
+      "floor": "U1",
+      "venue_id": "6e41ff22-45dc-4caf-94a0-146dcca99c4b"
+    },
+    {
+      "station_code": "82",
+      "exit_code": "C",
+      "lat": 22.358156,
+      "lon": 114.106947,
+      "floor": "G",
+      "venue_id": "6e41ff22-45dc-4caf-94a0-146dcca99c4b"
+    },
+    {
+      "station_code": "82",
+      "exit_code": "F",
+      "lat": 22.358829,
+      "lon": 114.107009,
+      "floor": "U4",
+      "venue_id": "6e41ff22-45dc-4caf-94a0-146dcca99c4b"
+    },
+    {
+      "station_code": "82",
+      "exit_code": "G",
+      "lat": 22.358853,
+      "lon": 114.10709,
+      "floor": "U2",
+      "venue_id": "6e41ff22-45dc-4caf-94a0-146dcca99c4b"
+    },
+    {
+      "station_code": "83",
+      "exit_code": "A",
+      "lat": 22.288901,
+      "lon": 113.941114,
+      "floor": "C",
+      "venue_id": "c270ead6-7bea-4034-90f5-aca854937177"
+    },
+    {
+      "station_code": "83",
+      "exit_code": "B",
+      "lat": 22.289062,
+      "lon": 113.940972,
+      "floor": "C",
+      "venue_id": "c270ead6-7bea-4034-90f5-aca854937177"
+    },
+    {
+      "station_code": "83",
+      "exit_code": "C",
+      "lat": 22.289668,
+      "lon": 113.941676,
+      "floor": "C",
+      "venue_id": "c270ead6-7bea-4034-90f5-aca854937177"
+    },
+    {
+      "station_code": "83",
+      "exit_code": "D",
+      "lat": 22.289432,
+      "lon": 113.941836,
+      "floor": "C",
+      "venue_id": "c270ead6-7bea-4034-90f5-aca854937177"
+    },
+    {
+      "station_code": "84",
+      "exit_code": "A",
+      "lat": 22.39434,
+      "lon": 113.972682,
+      "floor": "G",
+      "venue_id": "be57a185-148f-4c73-a5cc-bebdcab61954"
+    },
+    {
+      "station_code": "84",
+      "exit_code": "B",
+      "lat": 22.394021,
+      "lon": 113.97301,
+      "floor": "C",
+      "venue_id": "be57a185-148f-4c73-a5cc-bebdcab61954"
+    },
+    {
+      "station_code": "84",
+      "exit_code": "C1",
+      "lat": 22.394167,
+      "lon": 113.973639,
+      "floor": "G",
+      "venue_id": "be57a185-148f-4c73-a5cc-bebdcab61954"
+    },
+    {
+      "station_code": "84",
+      "exit_code": "C2",
+      "lat": 22.394461,
+      "lon": 113.973785,
+      "floor": "G",
+      "venue_id": "be57a185-148f-4c73-a5cc-bebdcab61954"
+    },
+    {
+      "station_code": "84",
+      "exit_code": "C3",
+      "lat": 22.394385,
+      "lon": 113.97342,
+      "floor": "C",
+      "venue_id": "be57a185-148f-4c73-a5cc-bebdcab61954"
+    },
+    {
+      "station_code": "84",
+      "exit_code": "D",
+      "lat": 22.395357,
+      "lon": 113.973399,
+      "floor": "C",
+      "venue_id": "be57a185-148f-4c73-a5cc-bebdcab61954"
+    },
+    {
+      "station_code": "84",
+      "exit_code": "F",
+      "lat": 22.396291,
+      "lon": 113.973403,
+      "floor": "C",
+      "venue_id": "be57a185-148f-4c73-a5cc-bebdcab61954"
+    },
+    {
+      "station_code": "84",
+      "exit_code": "F1",
+      "lat": 22.396435,
+      "lon": 113.973355,
+      "floor": "C",
+      "venue_id": "be57a185-148f-4c73-a5cc-bebdcab61954"
+    },
+    {
+      "station_code": "84",
+      "exit_code": "F2",
+      "lat": 22.396503,
+      "lon": 113.973386,
+      "floor": "G",
+      "venue_id": "be57a185-148f-4c73-a5cc-bebdcab61954"
+    },
+    {
+      "station_code": "85",
+      "exit_code": "A",
+      "lat": 22.370986,
+      "lon": 114.125969,
+      "floor": "G",
+      "venue_id": "0197b9ac-84d4-4683-8167-88507df0e5c2"
+    },
+    {
+      "station_code": "85",
+      "exit_code": "B",
+      "lat": 22.370632,
+      "lon": 114.124315,
+      "floor": "G",
+      "venue_id": "0197b9ac-84d4-4683-8167-88507df0e5c2"
+    },
+    {
+      "station_code": "86",
+      "exit_code": "A",
+      "lat": 22.450615,
+      "lon": 114.160881,
+      "floor": "C",
+      "venue_id": "7b7fd72b-7438-463d-91be-f0a02689e4d8"
+    },
+    {
+      "station_code": "86",
+      "exit_code": "B",
+      "lat": 22.451035,
+      "lon": 114.161319,
+      "floor": "FB",
+      "venue_id": "7b7fd72b-7438-463d-91be-f0a02689e4d8"
+    },
+    {
+      "station_code": "87",
+      "exit_code": "A1",
+      "lat": 22.36863,
+      "lon": 114.109815,
+      "floor": "G",
+      "venue_id": "552c1b98-6fc4-4788-9ff8-e1d858f293a4"
+    },
+    {
+      "station_code": "87",
+      "exit_code": "A2",
+      "lat": 22.368762,
+      "lon": 114.109928,
+      "floor": "G",
+      "venue_id": "552c1b98-6fc4-4788-9ff8-e1d858f293a4"
+    },
+    {
+      "station_code": "87",
+      "exit_code": "B1",
+      "lat": 22.3687,
+      "lon": 114.109038,
+      "floor": "G",
+      "venue_id": "552c1b98-6fc4-4788-9ff8-e1d858f293a4"
+    },
+    {
+      "station_code": "87",
+      "exit_code": "B2",
+      "lat": 22.368481,
+      "lon": 114.109274,
+      "floor": "C",
+      "venue_id": "552c1b98-6fc4-4788-9ff8-e1d858f293a4"
+    },
+    {
+      "station_code": "87",
+      "exit_code": "C1",
+      "lat": 22.367643,
+      "lon": 114.110288,
+      "floor": "G",
+      "venue_id": "552c1b98-6fc4-4788-9ff8-e1d858f293a4"
+    },
+    {
+      "station_code": "87",
+      "exit_code": "C2",
+      "lat": 22.367815,
+      "lon": 114.110109,
+      "floor": "G",
+      "venue_id": "552c1b98-6fc4-4788-9ff8-e1d858f293a4"
+    },
+    {
+      "station_code": "87",
+      "exit_code": "C3",
+      "lat": 22.367738,
+      "lon": 114.110491,
+      "floor": "L1",
+      "venue_id": "552c1b98-6fc4-4788-9ff8-e1d858f293a4"
+    },
+    {
+      "station_code": "87",
+      "exit_code": "C4",
+      "lat": 22.36757,
+      "lon": 114.110358,
+      "floor": "L1",
+      "venue_id": "552c1b98-6fc4-4788-9ff8-e1d858f293a4"
+    },
+    {
+      "station_code": "87",
+      "exit_code": "C5",
+      "lat": 22.367355,
+      "lon": 114.110543,
+      "floor": "G",
+      "venue_id": "552c1b98-6fc4-4788-9ff8-e1d858f293a4"
+    },
+    {
+      "station_code": "87",
+      "exit_code": "D",
+      "lat": 22.367197,
+      "lon": 114.110928,
+      "floor": "G",
+      "venue_id": "552c1b98-6fc4-4788-9ff8-e1d858f293a4"
+    },
+    {
+      "station_code": "87",
+      "exit_code": "E1",
+      "lat": 22.36786,
+      "lon": 114.110663,
+      "floor": "G",
+      "venue_id": "552c1b98-6fc4-4788-9ff8-e1d858f293a4"
+    },
+    {
+      "station_code": "87",
+      "exit_code": "E2",
+      "lat": 22.367951,
+      "lon": 114.110818,
+      "floor": "G",
+      "venue_id": "552c1b98-6fc4-4788-9ff8-e1d858f293a4"
+    },
+    {
+      "station_code": "88",
+      "exit_code": "A",
+      "lat": 22.413742,
+      "lon": 114.209919,
+      "floor": "C",
+      "venue_id": "915de180-af75-4fac-a3a6-b8371cf18015"
+    },
+    {
+      "station_code": "88",
+      "exit_code": "B",
+      "lat": 22.413371,
+      "lon": 114.210322,
+      "floor": "C",
+      "venue_id": "915de180-af75-4fac-a3a6-b8371cf18015"
+    },
+    {
+      "station_code": "88",
+      "exit_code": "C",
+      "lat": 22.414006,
+      "lon": 114.209902,
+      "floor": "C",
+      "venue_id": "915de180-af75-4fac-a3a6-b8371cf18015"
+    },
+    {
+      "station_code": "88",
+      "exit_code": "D",
+      "lat": 22.415091,
+      "lon": 114.210648,
+      "floor": "P",
+      "venue_id": "915de180-af75-4fac-a3a6-b8371cf18015"
+    },
+    {
+      "station_code": "89",
+      "exit_code": "A",
+      "lat": 22.277452,
+      "lon": 114.173208,
+      "floor": "C",
+      "venue_id": "43da5fe6-74dd-452a-9515-a6a97b453c2c"
+    },
+    {
+      "station_code": "89",
+      "exit_code": "A1",
+      "lat": 22.278076,
+      "lon": 114.173217,
+      "floor": "G",
+      "venue_id": "43da5fe6-74dd-452a-9515-a6a97b453c2c"
+    },
+    {
+      "station_code": "89",
+      "exit_code": "A2",
+      "lat": 22.277767,
+      "lon": 114.173256,
+      "floor": "G",
+      "venue_id": "43da5fe6-74dd-452a-9515-a6a97b453c2c"
+    },
+    {
+      "station_code": "89",
+      "exit_code": "A3",
+      "lat": 22.276801,
+      "lon": 114.173355,
+      "floor": "G",
+      "venue_id": "43da5fe6-74dd-452a-9515-a6a97b453c2c"
+    },
+    {
+      "station_code": "89",
+      "exit_code": "A4",
+      "lat": 22.277444,
+      "lon": 114.173313,
+      "floor": "G",
+      "venue_id": "43da5fe6-74dd-452a-9515-a6a97b453c2c"
+    },
+    {
+      "station_code": "89",
+      "exit_code": "A5",
+      "lat": 22.277477,
+      "lon": 114.173308,
+      "floor": "L1",
+      "venue_id": "43da5fe6-74dd-452a-9515-a6a97b453c2c"
+    },
+    {
+      "station_code": "89",
+      "exit_code": "B",
+      "lat": 22.277324,
+      "lon": 114.172864,
+      "floor": "C",
+      "venue_id": "43da5fe6-74dd-452a-9515-a6a97b453c2c"
+    },
+    {
+      "station_code": "89",
+      "exit_code": "B1",
+      "lat": 22.277374,
+      "lon": 114.172581,
+      "floor": "G",
+      "venue_id": "43da5fe6-74dd-452a-9515-a6a97b453c2c"
+    },
+    {
+      "station_code": "89",
+      "exit_code": "B2",
+      "lat": 22.277292,
+      "lon": 114.172583,
+      "floor": "G",
+      "venue_id": "43da5fe6-74dd-452a-9515-a6a97b453c2c"
+    },
+    {
+      "station_code": "89",
+      "exit_code": "C",
+      "lat": 22.277425,
+      "lon": 114.172865,
+      "floor": "C",
+      "venue_id": "43da5fe6-74dd-452a-9515-a6a97b453c2c"
+    },
+    {
+      "station_code": "89",
+      "exit_code": "D",
+      "lat": 22.276405,
+      "lon": 114.172459,
+      "floor": "C",
+      "venue_id": "43da5fe6-74dd-452a-9515-a6a97b453c2c"
+    },
+    {
+      "station_code": "9",
+      "exit_code": "A",
+      "lat": 22.374907,
+      "lon": 114.185767,
+      "floor": "C",
+      "venue_id": "997998c4-4e4a-4d68-8e9b-c0f1f987d523"
+    },
+    {
+      "station_code": "9",
+      "exit_code": "B",
+      "lat": 22.374644,
+      "lon": 114.185745,
+      "floor": "C",
+      "venue_id": "997998c4-4e4a-4d68-8e9b-c0f1f987d523"
+    },
+    {
+      "station_code": "9",
+      "exit_code": "C",
+      "lat": 22.374881,
+      "lon": 114.186347,
+      "floor": "C",
+      "venue_id": "997998c4-4e4a-4d68-8e9b-c0f1f987d523"
+    },
+    {
+      "station_code": "9",
+      "exit_code": "D",
+      "lat": 22.374618,
+      "lon": 114.186336,
+      "floor": "C",
+      "venue_id": "997998c4-4e4a-4d68-8e9b-c0f1f987d523"
+    },
+    {
+      "station_code": "9",
+      "exit_code": "E",
+      "lat": 22.374871,
+      "lon": 114.18658,
+      "floor": "P",
+      "venue_id": "997998c4-4e4a-4d68-8e9b-c0f1f987d523"
+    },
+    {
+      "station_code": "9",
+      "exit_code": "F",
+      "lat": 22.374869,
+      "lon": 114.18683,
+      "floor": "P",
+      "venue_id": "997998c4-4e4a-4d68-8e9b-c0f1f987d523"
+    },
+    {
+      "station_code": "90",
+      "exit_code": "A",
+      "lat": 22.248197,
+      "lon": 114.16795,
+      "floor": "C",
+      "venue_id": "2b6f740c-7f25-4893-8e13-c0e66714f3f4"
+    },
+    {
+      "station_code": "90",
+      "exit_code": "A1",
+      "lat": 22.248151,
+      "lon": 114.167705,
+      "floor": "G",
+      "venue_id": "2b6f740c-7f25-4893-8e13-c0e66714f3f4"
+    },
+    {
+      "station_code": "90",
+      "exit_code": "A2",
+      "lat": 22.248195,
+      "lon": 114.16804,
+      "floor": "G",
+      "venue_id": "2b6f740c-7f25-4893-8e13-c0e66714f3f4"
+    },
+    {
+      "station_code": "90",
+      "exit_code": "B",
+      "lat": 22.247728,
+      "lon": 114.166969,
+      "floor": "C",
+      "venue_id": "2b6f740c-7f25-4893-8e13-c0e66714f3f4"
+    },
+    {
+      "station_code": "91",
+      "exit_code": "A",
+      "lat": 22.305853,
+      "lon": 114.188752,
+      "floor": "G",
+      "venue_id": "26a47369-fde7-40a8-96d7-d6606cfe7411"
+    },
+    {
+      "station_code": "91",
+      "exit_code": "B",
+      "lat": 22.305209,
+      "lon": 114.188367,
+      "floor": "G",
+      "venue_id": "26a47369-fde7-40a8-96d7-d6606cfe7411"
+    },
+    {
+      "station_code": "91",
+      "exit_code": "C",
+      "lat": 22.304481,
+      "lon": 114.189935,
+      "floor": "C",
+      "venue_id": "26a47369-fde7-40a8-96d7-d6606cfe7411"
+    },
+    {
+      "station_code": "91",
+      "exit_code": "C1",
+      "lat": 22.304443,
+      "lon": 114.189772,
+      "floor": "M",
+      "venue_id": "26a47369-fde7-40a8-96d7-d6606cfe7411"
+    },
+    {
+      "station_code": "91",
+      "exit_code": "C2",
+      "lat": 22.304519,
+      "lon": 114.189824,
+      "floor": "G",
+      "venue_id": "26a47369-fde7-40a8-96d7-d6606cfe7411"
+    },
+    {
+      "station_code": "91",
+      "exit_code": "D",
+      "lat": 22.304432,
+      "lon": 114.190452,
+      "floor": "C",
+      "venue_id": "26a47369-fde7-40a8-96d7-d6606cfe7411"
+    },
+    {
+      "station_code": "91",
+      "exit_code": "D1",
+      "lat": 22.3042,
+      "lon": 114.190615,
+      "floor": "M",
+      "venue_id": "26a47369-fde7-40a8-96d7-d6606cfe7411"
+    },
+    {
+      "station_code": "91",
+      "exit_code": "D2",
+      "lat": 22.304049,
+      "lon": 114.190862,
+      "floor": "G",
+      "venue_id": "26a47369-fde7-40a8-96d7-d6606cfe7411"
+    },
+    {
+      "station_code": "92",
+      "exit_code": "A1",
+      "lat": 22.429405,
+      "lon": 114.243761,
+      "floor": "C",
+      "venue_id": "cfe255b3-1b4d-4221-b1b9-04aca11b1b13"
+    },
+    {
+      "station_code": "92",
+      "exit_code": "A2",
+      "lat": 22.429402,
+      "lon": 114.243763,
+      "floor": "G",
+      "venue_id": "cfe255b3-1b4d-4221-b1b9-04aca11b1b13"
+    },
+    {
+      "station_code": "92",
+      "exit_code": "B",
+      "lat": 22.428962,
+      "lon": 114.243876,
+      "floor": "C",
+      "venue_id": "cfe255b3-1b4d-4221-b1b9-04aca11b1b13"
+    },
+    {
+      "station_code": "93",
+      "exit_code": "A",
+      "lat": 22.341875,
+      "lon": 114.194486,
+      "floor": "G",
+      "venue_id": "0556c2c1-dc84-4935-8c10-8dc36ae6c3c6"
+    },
+    {
+      "station_code": "93",
+      "exit_code": "B",
+      "lat": 22.341863,
+      "lon": 114.193496,
+      "floor": "C",
+      "venue_id": "0556c2c1-dc84-4935-8c10-8dc36ae6c3c6"
+    },
+    {
+      "station_code": "93",
+      "exit_code": "B1",
+      "lat": 22.341819,
+      "lon": 114.192855,
+      "floor": "G",
+      "venue_id": "0556c2c1-dc84-4935-8c10-8dc36ae6c3c6"
+    },
+    {
+      "station_code": "93",
+      "exit_code": "B2",
+      "lat": 22.341823,
+      "lon": 114.193452,
+      "floor": "G",
+      "venue_id": "0556c2c1-dc84-4935-8c10-8dc36ae6c3c6"
+    },
+    {
+      "station_code": "93",
+      "exit_code": "B3",
+      "lat": 22.34194,
+      "lon": 114.193182,
+      "floor": "M",
+      "venue_id": "0556c2c1-dc84-4935-8c10-8dc36ae6c3c6"
+    },
+    {
+      "station_code": "93",
+      "exit_code": "C",
+      "lat": 22.341583,
+      "lon": 114.193479,
+      "floor": "C",
+      "venue_id": "0556c2c1-dc84-4935-8c10-8dc36ae6c3c6"
+    },
+    {
+      "station_code": "93",
+      "exit_code": "C1",
+      "lat": 22.341582,
+      "lon": 114.192956,
+      "floor": "G",
+      "venue_id": "0556c2c1-dc84-4935-8c10-8dc36ae6c3c6"
+    },
+    {
+      "station_code": "93",
+      "exit_code": "C2",
+      "lat": 22.341401,
+      "lon": 114.193187,
+      "floor": "G",
+      "venue_id": "0556c2c1-dc84-4935-8c10-8dc36ae6c3c6"
+    },
+    {
+      "station_code": "93",
+      "exit_code": "D1",
+      "lat": 22.341583,
+      "lon": 114.195058,
+      "floor": "G",
+      "venue_id": "0556c2c1-dc84-4935-8c10-8dc36ae6c3c6"
+    },
+    {
+      "station_code": "93",
+      "exit_code": "D2",
+      "lat": 22.341257,
+      "lon": 114.194679,
+      "floor": "G",
+      "venue_id": "0556c2c1-dc84-4935-8c10-8dc36ae6c3c6"
+    },
+    {
+      "station_code": "93",
+      "exit_code": "D3",
+      "lat": 22.341328,
+      "lon": 114.194619,
+      "floor": "M",
+      "venue_id": "0556c2c1-dc84-4935-8c10-8dc36ae6c3c6"
+    },
+    {
+      "station_code": "93",
+      "exit_code": "E",
+      "lat": 22.341875,
+      "lon": 114.194642,
+      "floor": "G",
+      "venue_id": "0556c2c1-dc84-4935-8c10-8dc36ae6c3c6"
+    },
+    {
+      "station_code": "94",
+      "exit_code": "A",
+      "lat": 22.297301,
+      "lon": 114.237567,
+      "floor": "C",
+      "venue_id": "7484e00c-834d-4c13-a14b-13c5fef29415"
+    },
+    {
+      "station_code": "94",
+      "exit_code": "A1",
+      "lat": 22.297286,
+      "lon": 114.237728,
+      "floor": "C",
+      "venue_id": "7484e00c-834d-4c13-a14b-13c5fef29415"
+    },
+    {
+      "station_code": "94",
+      "exit_code": "A2",
+      "lat": 22.296786,
+      "lon": 114.237743,
+      "floor": "U2",
+      "venue_id": "7484e00c-834d-4c13-a14b-13c5fef29415"
+    },
+    {
+      "station_code": "94",
+      "exit_code": "B",
+      "lat": 22.298408,
+      "lon": 114.236751,
+      "floor": "C",
+      "venue_id": "7484e00c-834d-4c13-a14b-13c5fef29415"
+    },
+    {
+      "station_code": "94",
+      "exit_code": "B1",
+      "lat": 22.298571,
+      "lon": 114.236787,
+      "floor": "C",
+      "venue_id": "7484e00c-834d-4c13-a14b-13c5fef29415"
+    },
+    {
+      "station_code": "94",
+      "exit_code": "B2",
+      "lat": 22.298814,
+      "lon": 114.236255,
+      "floor": "UP",
+      "venue_id": "7484e00c-834d-4c13-a14b-13c5fef29415"
+    },
+    {
+      "station_code": "95",
+      "exit_code": "A",
+      "lat": 22.313416,
+      "lon": 114.170662,
+      "floor": "C",
+      "venue_id": "b6c4a9ba-4017-43c9-ba2e-2adaf6b22afe"
+    },
+    {
+      "station_code": "95",
+      "exit_code": "A1",
+      "lat": 22.313809,
+      "lon": 114.170183,
+      "floor": "G",
+      "venue_id": "b6c4a9ba-4017-43c9-ba2e-2adaf6b22afe"
+    },
+    {
+      "station_code": "95",
+      "exit_code": "A2",
+      "lat": 22.313917,
+      "lon": 114.170769,
+      "floor": "G",
+      "venue_id": "b6c4a9ba-4017-43c9-ba2e-2adaf6b22afe"
+    },
+    {
+      "station_code": "95",
+      "exit_code": "B",
+      "lat": 22.313037,
+      "lon": 114.170573,
+      "floor": "C",
+      "venue_id": "b6c4a9ba-4017-43c9-ba2e-2adaf6b22afe"
+    },
+    {
+      "station_code": "95",
+      "exit_code": "B1",
+      "lat": 22.313063,
+      "lon": 114.170444,
+      "floor": "G",
+      "venue_id": "b6c4a9ba-4017-43c9-ba2e-2adaf6b22afe"
+    },
+    {
+      "station_code": "95",
+      "exit_code": "B2",
+      "lat": 22.313005,
+      "lon": 114.170107,
+      "floor": "G",
+      "venue_id": "b6c4a9ba-4017-43c9-ba2e-2adaf6b22afe"
+    },
+    {
+      "station_code": "95",
+      "exit_code": "C",
+      "lat": 22.311807,
+      "lon": 114.170708,
+      "floor": "G",
+      "venue_id": "b6c4a9ba-4017-43c9-ba2e-2adaf6b22afe"
+    },
+    {
+      "station_code": "95",
+      "exit_code": "D",
+      "lat": 22.312924,
+      "lon": 114.170898,
+      "floor": "G",
+      "venue_id": "b6c4a9ba-4017-43c9-ba2e-2adaf6b22afe"
+    },
+    {
+      "station_code": "96",
+      "exit_code": "A",
+      "lat": 22.446219,
+      "lon": 114.033824,
+      "floor": "C",
+      "venue_id": "bfc60c05-4e91-4b0a-96d9-e596e807a2bb"
+    },
+    {
+      "station_code": "96",
+      "exit_code": "B",
+      "lat": 22.44591,
+      "lon": 114.03338,
+      "floor": "G",
+      "venue_id": "bfc60c05-4e91-4b0a-96d9-e596e807a2bb"
+    },
+    {
+      "station_code": "96",
+      "exit_code": "C",
+      "lat": 22.445951,
+      "lon": 114.033834,
+      "floor": "C",
+      "venue_id": "bfc60c05-4e91-4b0a-96d9-e596e807a2bb"
+    },
+    {
+      "station_code": "96",
+      "exit_code": "E",
+      "lat": 22.445953,
+      "lon": 114.034661,
+      "floor": "C",
+      "venue_id": "bfc60c05-4e91-4b0a-96d9-e596e807a2bb"
+    },
+    {
+      "station_code": "96",
+      "exit_code": "F",
+      "lat": 22.44596,
+      "lon": 114.035228,
+      "floor": "C",
+      "venue_id": "bfc60c05-4e91-4b0a-96d9-e596e807a2bb"
+    },
+    {
+      "station_code": "96",
+      "exit_code": "G",
+      "lat": 22.446241,
+      "lon": 114.035278,
+      "floor": "C",
+      "venue_id": "bfc60c05-4e91-4b0a-96d9-e596e807a2bb"
+    },
+    {
+      "station_code": "96",
+      "exit_code": "G1",
+      "lat": 22.446294,
+      "lon": 114.035158,
+      "floor": "C",
+      "venue_id": "bfc60c05-4e91-4b0a-96d9-e596e807a2bb"
+    },
+    {
+      "station_code": "96",
+      "exit_code": "G2",
+      "lat": 22.446426,
+      "lon": 114.035343,
+      "floor": "C",
+      "venue_id": "bfc60c05-4e91-4b0a-96d9-e596e807a2bb"
+    },
+    {
+      "station_code": "96",
+      "exit_code": "H",
+      "lat": 22.445933,
+      "lon": 114.036556,
+      "floor": "C",
+      "venue_id": "bfc60c05-4e91-4b0a-96d9-e596e807a2bb"
+    },
+    {
+      "station_code": "96",
+      "exit_code": "J",
+      "lat": 22.446217,
+      "lon": 114.03639,
+      "floor": "C",
+      "venue_id": "bfc60c05-4e91-4b0a-96d9-e596e807a2bb"
+    },
+    {
+      "station_code": "96",
+      "exit_code": "K",
+      "lat": 22.445923,
+      "lon": 114.036487,
+      "floor": "C",
+      "venue_id": "bfc60c05-4e91-4b0a-96d9-e596e807a2bb"
+    }
+  ]
+}

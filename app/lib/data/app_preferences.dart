@@ -12,21 +12,42 @@ import 'package:path_provider/path_provider.dart';
 class AppPreferencesController extends ChangeNotifier {
   AppPreferencesController({
     bool initialLargeTextMode = false,
+    double initialWalkSpeedMps = defaultWalkSpeedMps,
     Future<Directory> Function()? supportDirProvider,
   }) : _largeTextMode = initialLargeTextMode,
+       _walkSpeedMps = clampWalkSpeed(initialWalkSpeedMps),
        _supportDirProvider = supportDirProvider ?? getApplicationSupportDirectory;
 
   static const String _fileName = 'app_preferences.json';
   static const double largeTextScaleFactor = 1.4;
+  static const double defaultWalkSpeedMps = 1.2;
+  static const double minWalkSpeedMps = 0.6;
+  static const double maxWalkSpeedMps = 2.0;
+
+  static double clampWalkSpeed(double speedMps) =>
+      speedMps.clamp(minWalkSpeedMps, maxWalkSpeedMps).toDouble();
+
+  /// Estimate walk minutes from straight-line distance using user walking speed.
+  static int estimateWalkMinutes(
+    double distanceMeters,
+    double walkSpeedMps, {
+    double detourFactor = 1.30,
+  }) {
+    final speed = clampWalkSpeed(walkSpeedMps);
+    final sec = (distanceMeters * detourFactor) / speed;
+    return (sec / 60.0).ceil().clamp(1, 999);
+  }
 
   final Future<Directory> Function() _supportDirProvider;
   bool _largeTextMode;
+  double _walkSpeedMps;
   FavouriteStop? _homeStop;
   final List<FavouriteStop> _favouriteStops = [];
   final List<FavouriteRoute> _favouriteRoutes = [];
   bool _loaded = false;
 
   bool get largeTextMode => _largeTextMode;
+  double get walkSpeedMps => _walkSpeedMps;
   bool get isLoaded => _loaded;
   FavouriteStop? get homeStop => _homeStop;
   List<FavouriteStop> get favouriteStops => List.unmodifiable(_favouriteStops);
@@ -57,6 +78,7 @@ class AppPreferencesController extends ChangeNotifier {
       await file.writeAsString(
         jsonEncode({
           'largeTextMode': _largeTextMode,
+          'walkSpeedMps': _walkSpeedMps,
           'homeStop': _homeStop?.toJson(),
           'favouriteStops': _favouriteStops.map((s) => s.toJson()).toList(),
           'favouriteRoutes': _favouriteRoutes.map((r) => r.toJson()).toList(),
@@ -77,6 +99,10 @@ class AppPreferencesController extends ChangeNotifier {
           final v = decoded['largeTextMode'];
           if (v is bool) {
             _largeTextMode = v;
+          }
+          final ws = decoded['walkSpeedMps'];
+          if (ws is num && ws.isFinite) {
+            _walkSpeedMps = clampWalkSpeed(ws.toDouble());
           }
           final home = decoded['homeStop'];
           if (home is Map<String, dynamic>) {
@@ -116,6 +142,14 @@ class AppPreferencesController extends ChangeNotifier {
   Future<void> setLargeTextMode(bool enabled) async {
     if (_largeTextMode == enabled) return;
     _largeTextMode = enabled;
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> setWalkSpeedMps(double speedMps) async {
+    final clamped = clampWalkSpeed(speedMps);
+    if ((_walkSpeedMps - clamped).abs() < 1e-6) return;
+    _walkSpeedMps = clamped;
     notifyListeners();
     await _persist();
   }

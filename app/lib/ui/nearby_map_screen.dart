@@ -20,6 +20,7 @@ import 'package:vector_map_tiles/vector_map_tiles.dart';
 import 'package:vector_map_tiles_pmtiles/vector_map_tiles_pmtiles.dart';
 
 import '../config/app_config.dart';
+import '../data/app_preferences.dart';
 import '../data/models.dart';
 import '../data/transit_repository.dart';
 import '../eta/eta_coordinator.dart';
@@ -1437,7 +1438,7 @@ class _PoleDetailSheet extends StatelessWidget {
                     ),
                   ),
                   for (final detail in grouped[key]!) ...[
-                    _buildPoleCard(detail),
+                    _buildPoleCard(context, detail),
                     const SizedBox(height: 10),
                   ],
                 ],
@@ -1449,7 +1450,7 @@ class _PoleDetailSheet extends StatelessWidget {
     );
   }
 
-  Widget _buildPoleCard(NearbyStopInfo detail) {
+  Widget _buildPoleCard(BuildContext context, NearbyStopInfo detail) {
     final s = detail.stop;
     final dis = detail.disambiguatorLabel;
     return Card(
@@ -1496,7 +1497,7 @@ class _PoleDetailSheet extends StatelessWidget {
                       Text(
                         '${s.operatorCode}'
                         '${dis.isNotEmpty ? ' · $dis' : ''}'
-                        '${detail.distanceMeters > 0 ? ' · ${detail.formattedDistance}' : ''}',
+                        '${detail.distanceMeters > 0 ? ' · ${detail.formattedDistance} (~${AppPreferencesController.estimateWalkMinutes(detail.distanceMeters, AppPreferencesScope.maybeOf(context)?.walkSpeedMps ?? AppPreferencesController.defaultWalkSpeedMps)} min walk)' : ''}',
                         style: const TextStyle(
                           fontSize: 11,
                           color: Color(0xFF64748B),

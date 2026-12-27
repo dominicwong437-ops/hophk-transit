@@ -1250,15 +1250,32 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                     ),
                     child: DropdownButton<double>(
                       key: const Key('planner_walk_speed_dropdown'),
-                      value: _walkSpeedMps,
+                      value: const [0.6, 0.8, 1.0, 1.2, 1.5, 1.8, 2.0]
+                              .contains(_walkSpeedMps)
+                          ? _walkSpeedMps
+                          : AppPreferencesController.defaultWalkSpeedMps,
                       isDense: true,
                       items: const [
+                        DropdownMenuItem(value: 0.6, child: Text('0.6 m/s')),
+                        DropdownMenuItem(value: 0.8, child: Text('0.8 m/s')),
                         DropdownMenuItem(value: 1.0, child: Text('1.0 m/s')),
                         DropdownMenuItem(value: 1.2, child: Text('1.2 m/s')),
                         DropdownMenuItem(value: 1.5, child: Text('1.5 m/s')),
+                        DropdownMenuItem(value: 1.8, child: Text('1.8 m/s')),
+                        DropdownMenuItem(value: 2.0, child: Text('2.0 m/s')),
                       ],
                       onChanged: (v) {
-                        if (v != null) setState(() => _walkSpeedMps = v);
+                        if (v == null) return;
+                        setState(() => _walkSpeedMps = v);
+                        final prefs = AppPreferencesScope.maybeOf(context);
+                        if (prefs != null) {
+                          unawaited(prefs.setWalkSpeedMps(v));
+                        }
+                        if (_result != null &&
+                            (_origin != null || _originPlace != null) &&
+                            (_destination != null || _destinationPlace != null)) {
+                          unawaited(_planJourney());
+                        }
                       },
                     ),
                   ),

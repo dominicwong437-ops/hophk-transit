@@ -1478,8 +1478,20 @@ class _ItineraryCard extends StatelessWidget {
   Widget _buildFareBreakdown(JourneyItinerary it) {
     final legs = it.transitLegs;
     if (legs.isEmpty) return const SizedBox.shrink();
-    final totalBbiCents = legs.fold<int>(0, (sum, l) => sum + l.bbiAppliedCents);
     final isJoyYou = it.fareProfile == FareProfile.joyYou;
+    var totalBbiSavingCents = 0;
+    for (final leg in legs) {
+      if (leg.bbiAppliedCents <= 0) continue;
+      if (leg.adultFareCents != null && leg.fareCents != null) {
+        final counterfactual = (isJoyYou && !leg.concessionExcluded)
+            ? computeJoyYouFareCents(leg.adultFareCents!)
+            : leg.adultFareCents!;
+        final saving = counterfactual - leg.fareCents!;
+        if (saving > 0) totalBbiSavingCents += saving;
+      } else {
+        totalBbiSavingCents += leg.bbiAppliedCents;
+      }
+    }
     final joyYouExcludedReasons = <String>[];
     if (isJoyYou) {
       for (final leg in legs) {
@@ -1532,9 +1544,9 @@ class _ItineraryCard extends StatelessWidget {
                   const SizedBox(width: 8),
                   Flexible(
                     child: Text(
-                      // Display pre-BBI per-leg fare so sum(displayed legs) - BBI == total.
+                      // Display actual paid final per-leg fare so sum(displayed legs) == total.
                       leg.fareKnown && leg.fareCents != null
-                          ? 'HK\$${((leg.fareCents! + leg.bbiAppliedCents) / 100).toStringAsFixed(1)}'
+                          ? 'HK\$${(leg.fareCents! / 100).toStringAsFixed(1)}'
                           : 'Unknown fare',
                       key: Key('fare_breakdown_leg_${leg.routeCode}'),
                       textAlign: TextAlign.end,
@@ -1550,7 +1562,7 @@ class _ItineraryCard extends StatelessWidget {
                 ],
               ),
             ),
-          if (totalBbiCents > 0)
+          if (totalBbiSavingCents > 0)
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Wrap(
@@ -1559,11 +1571,11 @@ class _ItineraryCard extends StatelessWidget {
                 alignment: WrapAlignment.spaceBetween,
                 children: [
                   const Text(
-                    'BBI discount',
+                    'BBI saving',
                     style: TextStyle(fontSize: 11, color: Color(0xFF5B21B6)),
                   ),
                   Text(
-                    '-HK\$${(totalBbiCents / 100).toStringAsFixed(1)}',
+                    'incl. BBI saving HK\$${(totalBbiSavingCents / 100).toStringAsFixed(1)}',
                     key: const Key('fare_breakdown_bbi'),
                     style: const TextStyle(
                       fontSize: 11,

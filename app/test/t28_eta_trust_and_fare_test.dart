@@ -322,7 +322,7 @@ void main() {
     // Fare breakdown assertions
     expect(find.byKey(const Key('itinerary_fare_breakdown')), findsOneWidget);
     expect(find.byKey(const Key('fare_breakdown_bbi')), findsOneWidget);
-    expect(find.text('-HK\$2.0'), findsOneWidget);
+    expect(find.text('incl. BBI saving HK\$2.0'), findsOneWidget);
     expect(find.byKey(const Key('fare_breakdown_joyyou_excluded')), findsOneWidget);
     expect(find.textContaining('7005 deluxe class'), findsOneWidget);
     expect(find.byKey(const Key('fare_breakdown_total')), findsOneWidget);
@@ -357,7 +357,7 @@ void main() {
     final repo = TransitRepository(dm);
     final coord = _FakeEtaCoordinator((_, __) async => _liveResult(ts: DateTime.utc(2026, 12, 27, 4, 0, 0)));
 
-    // Case 1: Adult itinerary with BBI. Displayed pre-BBI legs: 10.0 + 6.0 - 2.0 = 14.0.
+    // Case 1: Adult itinerary with BBI. Final displayed legs: 10.0 + 4.0 == 14.0; saving = 2.0.
     const adultItin = JourneyItinerary(
       legs: [
         TransitLeg(
@@ -376,6 +376,7 @@ void main() {
           waitSec: 120,
           inVehicleSec: 600,
           fareCents: 1000,
+          adultFareCents: 1000,
           fareKnown: true,
         ),
         TransitLeg(
@@ -394,6 +395,7 @@ void main() {
           waitSec: 180,
           inVehicleSec: 600,
           fareCents: 400, // post-BBI (6.0 - 2.0)
+          adultFareCents: 600,
           fareKnown: true,
           bbiAppliedCents: 200,
         ),
@@ -405,11 +407,12 @@ void main() {
       fareStatus: FareStatus.known,
       fareProfile: FareProfile.adult,
       transfers: 1,
-      signature: 't28f1-adult',
+      signature: 't28f2-adult',
     );
 
-    // Case 2: JoyYou itinerary with excluded A21 route + BBI leg.
-    // Displayed pre-BBI legs: A21=33.0 + 2=2.0 - 0.5 = 34.5.
+    // Case 2: JoyYou beforeConcession BBI fixture (prod order):
+    // A21 excluded (33.0) + 98D adult=1060, bbi=50, final=JoyYou(1010)=200 -> total=3500.
+    // Counterfactual without BBI: JoyYou(1060)=210 -> effective saving = 210 - 200 = 10 (HK$0.1).
     const joyYouItin = JourneyItinerary(
       legs: [
         TransitLeg(
@@ -447,8 +450,8 @@ void main() {
           toSeq: 3,
           waitSec: 180,
           inVehicleSec: 600,
-          fareCents: 150, // post-BBI (2.0 - 0.5)
-          adultFareCents: 1000,
+          fareCents: 200, // JoyYou(1060 - 50 = 1010) = 200
+          adultFareCents: 1060,
           fareKnown: true,
           concessionApplied: true,
           bbiAppliedCents: 50,
@@ -457,11 +460,11 @@ void main() {
       totalTimeSec: 3480,
       totalWalkMeters: 80,
       totalWalkSec: 65,
-      totalFareCents: 3450,
+      totalFareCents: 3500,
       fareStatus: FareStatus.known,
       fareProfile: FareProfile.joyYou,
       transfers: 1,
-      signature: 't28f1-joyyou',
+      signature: 't28f2-joyyou',
     );
 
     const stats = RoutingStats(
@@ -477,7 +480,7 @@ void main() {
 
     double parseHk(String s) => double.parse(s.replaceAll(RegExp(r'[^0-9.]'), ''));
 
-    // Verify Adult arithmetic
+    // Verify Adult arithmetic: sum(final legs) == total, saving == 2.0
     await tester.pumpWidget(
       MaterialApp(
         home: JourneyPlannerScreen(
@@ -493,15 +496,16 @@ void main() {
     await tester.pumpAndSettle();
     final aLeg1 = parseHk(tester.widget<Text>(find.byKey(const Key('fare_breakdown_leg_1'))).data!);
     final aLeg2 = parseHk(tester.widget<Text>(find.byKey(const Key('fare_breakdown_leg_2'))).data!);
-    final aBbi = parseHk(tester.widget<Text>(find.byKey(const Key('fare_breakdown_bbi'))).data!);
+    final aBbiText = tester.widget<Text>(find.byKey(const Key('fare_breakdown_bbi'))).data!;
     final aTotal = parseHk(tester.widget<Text>(find.byKey(const Key('fare_breakdown_total'))).data!);
-    expect(aLeg1 + aLeg2 - aBbi, closeTo(aTotal, 1e-6));
+    expect(aLeg1 + aLeg2, closeTo(aTotal, 1e-6));
+    expect(aBbiText, 'incl. BBI saving HK\$2.0');
 
-    // Verify JoyYou arithmetic + A21 exclusion reason
+    // Verify JoyYou beforeConcession math: 33.0 + 2.0 == 35.0; effective saving = 0.1 (NOT 0.5).
     await tester.pumpWidget(
       MaterialApp(
         home: JourneyPlannerScreen(
-          key: const ValueKey('t28f1_joyyou'),
+          key: const ValueKey('t28f2_joyyou'),
           databaseManager: dm,
           repository: repo,
           etaCoordinator: coord,
@@ -514,9 +518,12 @@ void main() {
     await tester.pumpAndSettle();
     final jLeg1 = parseHk(tester.widget<Text>(find.byKey(const Key('fare_breakdown_leg_A21'))).data!);
     final jLeg2 = parseHk(tester.widget<Text>(find.byKey(const Key('fare_breakdown_leg_98D'))).data!);
-    final jBbi = parseHk(tester.widget<Text>(find.byKey(const Key('fare_breakdown_bbi'))).data!);
+    final jBbiText = tester.widget<Text>(find.byKey(const Key('fare_breakdown_bbi'))).data!;
     final jTotal = parseHk(tester.widget<Text>(find.byKey(const Key('fare_breakdown_total'))).data!);
-    expect(jLeg1 + jLeg2 - jBbi, closeTo(jTotal, 1e-6));
+    expect(jLeg1, closeTo(33.0, 1e-6));
+    expect(jLeg2, closeTo(2.0, 1e-6));
+    expect(jLeg1 + jLeg2, closeTo(jTotal, 1e-6));
+    expect(jBbiText, 'incl. BBI saving HK\$0.1');
     expect(find.byKey(const Key('fare_breakdown_joyyou_excluded')), findsOneWidget);
     expect(find.textContaining('A21 (excluded route)'), findsOneWidget);
 

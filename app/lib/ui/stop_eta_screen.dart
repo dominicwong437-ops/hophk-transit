@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../data/app_preferences.dart';
 import '../data/models.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
+import '../eta/eta_trust.dart';
 import 'theme.dart';
 import 'widgets/eta_status_chip.dart';
 import 'widgets/operator_badge.dart';
@@ -17,29 +20,89 @@ class StopEtaScreen extends StatefulWidget {
     required this.stopEntry,
     required this.etaCoordinator,
     this.firstLast = const [],
+    this.autoRefreshInterval = kEtaAutoRefreshInterval,
+    this.nowFn,
   });
 
   final TransitRoute route;
   final RouteStopEntry stopEntry;
   final EtaCoordinator etaCoordinator;
   final List<FirstLastInfo> firstLast;
+  final Duration autoRefreshInterval;
+  final DateTime Function()? nowFn;
 
   @override
   State<StopEtaScreen> createState() => _StopEtaScreenState();
 }
 
-class _StopEtaScreenState extends State<StopEtaScreen> {
+class _StopEtaScreenState extends State<StopEtaScreen>
+    with WidgetsBindingObserver {
   EtaResult? _result;
   bool _loading = true;
+  bool _inFlight = false;
+  bool _appInForeground = true;
+  String? _lastRefreshError;
+  Timer? _autoRefreshTimer;
+
+  DateTime _now() => (widget.nowFn ?? DateTime.now)();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadEta();
+    _startAutoRefreshTimer();
   }
 
-  Future<void> _loadEta() async {
-    setState(() => _loading = true);
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final active = state == AppLifecycleState.resumed;
+    if (active == _appInForeground) return;
+    _appInForeground = active;
+    if (active) {
+      _startAutoRefreshTimer();
+      if (_isRouteVisible()) {
+        unawaited(_loadEta(isAutoRefresh: true));
+      }
+    } else {
+      _stopAutoRefreshTimer();
+    }
+  }
+
+  bool _isRouteVisible() {
+    if (!mounted) return false;
+    final route = ModalRoute.of(context);
+    return route == null || route.isCurrent;
+  }
+
+  void _startAutoRefreshTimer() {
+    _stopAutoRefreshTimer();
+    if (!_appInForeground) return;
+    if (widget.autoRefreshInterval <= Duration.zero) return;
+    _autoRefreshTimer = Timer.periodic(widget.autoRefreshInterval, (_) {
+      if (!mounted || !_appInForeground || !_isRouteVisible()) return;
+      unawaited(_loadEta(isAutoRefresh: true));
+    });
+  }
+
+  void _stopAutoRefreshTimer() {
+    _autoRefreshTimer?.cancel();
+    _autoRefreshTimer = null;
+  }
+
+  @override
+  void dispose() {
+    _stopAutoRefreshTimer();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  Future<void> _loadEta({bool isAutoRefresh = false}) async {
+    if (_inFlight) return;
+    _inFlight = true;
+    if (!isAutoRefresh || _result == null) {
+      if (mounted) setState(() => _loading = true);
+    }
     final query = EtaQuery(
       operatorCode: widget.route.operatorCode,
       routeCode: widget.route.routeCode,
@@ -57,12 +120,30 @@ class _StopEtaScreenState extends State<StopEtaScreen> {
       origZh: widget.route.origZh,
       destZh: widget.route.destZh,
     );
-    final res = await widget.etaCoordinator.fetchEta(query);
-    if (!mounted) return;
-    setState(() {
-      _result = res;
-      _loading = false;
-    });
+    try {
+      final res = await widget.etaCoordinator.fetchEta(query);
+      if (!mounted) return;
+      setState(() {
+        // Keep last good data on transient error so age grows without blanking.
+        if (res.status == EtaStatus.error && _result != null && _result!.entries.isNotEmpty) {
+          _lastRefreshError = res.message ?? 'Refresh failed — showing last arrivals';
+        } else {
+          _result = res;
+          _lastRefreshError = null;
+        }
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        if (_result != null) {
+          _lastRefreshError = 'Refresh failed — showing last arrivals';
+        }
+        _loading = false;
+      });
+    } finally {
+      _inFlight = false;
+    }
   }
 
   String _formatHktClock(DateTime? utcTime) {
@@ -187,76 +268,141 @@ class _StopEtaScreenState extends State<StopEtaScreen> {
                 child: Center(child: CircularProgressIndicator()),
               )
             else if (res != null) ...[
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                alignment: WrapAlignment.spaceBetween,
-                children: [
-                  EtaStatusChip(status: res.status),
-                  Text(
-                    'Updated ${_formatHktClock(res.dataTimestamp ?? res.fetchedAt)}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.grey.shade600,
-                    ),
-                  ),
-                ],
-              ),
-              if (res.isStale) ...[
-                const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFFF7ED),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFFFDBA74)),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(
-                        Icons.warning_amber_rounded,
-                        color: Color(0xFF9A3412),
-                        size: 18,
-                      ),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Operator timestamp is stale (>5 min old). Pull to refresh.',
+              () {
+                final age = etaAge(res, now: _now());
+                final trustStale = isEtaTrustStale(res, now: _now());
+                final sourceLabel = etaSourceKindLabel(res);
+                final ageLabel = formatEtaAgeLabel(age);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      alignment: WrapAlignment.spaceBetween,
+                      children: [
+                        EtaStatusChip(status: res.status),
+                        Text(
+                          sourceLabel,
+                          key: const Key('stop_eta_source_kind'),
                           style: TextStyle(
-                            color: Color(0xFF9A3412),
-                            fontSize: 13,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: trustStale
+                                ? Colors.grey.shade500
+                                : HopHkTheme.primaryInk,
+                          ),
+                        ),
+                        Text(
+                          '$ageLabel · ${_formatHktClock(res.dataTimestamp ?? res.fetchedAt)}',
+                          key: const Key('stop_eta_age_label'),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: trustStale
+                                ? Colors.grey.shade500
+                                : Colors.grey.shade600,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_lastRefreshError != null) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        key: const Key('stop_eta_refresh_error'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF2F2),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFFECACA)),
+                        ),
+                        child: Text(
+                          _lastRefreshError!,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF991B1B),
                           ),
                         ),
                       ),
                     ],
-                  ),
-                ),
-              ],
-              const SizedBox(height: 12),
-              if (res.status == EtaStatus.staticOnly)
-                _buildStaticOnlyCard(res)
-              else if (res.status == EtaStatus.error)
-                _buildErrorCard(res)
-              else if (res.entries.isEmpty)
-                _buildEmptyCard(res)
-              else ...[
-                ...res.entries.asMap().entries.map(
-                  (kv) => Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: _buildEtaEntryCard(kv.key + 1, kv.value, res.isStale),
-                  ),
-                ),
-                if (res.message != null && res.message!.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2, left: 4),
-                    child: Text(
-                      res.message!,
-                      key: const Key('stop_eta_attribution'),
-                      style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
-                    ),
-                  ),
-              ],
+                    if (trustStale) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        key: const Key('stop_eta_stale_banner'),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFF7ED),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFFDBA74)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.warning_amber_rounded,
+                              color: Color(0xFF9A3412),
+                              size: 18,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                res.isStale
+                                    ? 'Operator timestamp is stale (>5 min old). Pull to refresh.'
+                                    : 'ETA data is >2 min old (stale). Pull to refresh.',
+                                style: const TextStyle(
+                                  color: Color(0xFF9A3412),
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    if (res.status == EtaStatus.staticOnly)
+                      _buildStaticOnlyCard(res)
+                    else if (res.status == EtaStatus.error)
+                      _buildErrorCard(res)
+                    else if (res.entries.isEmpty)
+                      _buildEmptyCard(res)
+                    else ...[
+                      Opacity(
+                        key: const Key('stop_eta_entries_opacity'),
+                        opacity: trustStale ? 0.62 : 1.0,
+                        child: Column(
+                          children: [
+                            ...res.entries.asMap().entries.map(
+                              (kv) => Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: _buildEtaEntryCard(
+                                  kv.key + 1,
+                                  kv.value,
+                                  trustStale,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (res.message != null && res.message!.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2, left: 4),
+                          child: Text(
+                            res.message!,
+                            key: const Key('stop_eta_attribution'),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.grey.shade600,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ],
+                );
+              }(),
             ],
             if (widget.firstLast.isNotEmpty) ...[
               const SizedBox(height: 16),

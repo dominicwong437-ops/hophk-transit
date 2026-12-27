@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:isolate';
 
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +12,7 @@ import '../disruptions/disruption_models.dart';
 import '../disruptions/typhoon_warning_service.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
+import '../eta/eta_trust.dart';
 import '../eta/tram_ferry_mappings.dart';
 import '../places/place_models.dart';
 import '../places/place_search_service.dart';
@@ -63,6 +65,8 @@ class JourneyPlannerScreen extends StatefulWidget {
     this.externalOriginPlace,
     this.externalDestinationPlace,
     this.externalEndpointSeq = 0,
+    this.autoRefreshInterval = kEtaAutoRefreshInterval,
+    this.nowFn,
   });
 
   final DatabaseManager databaseManager;
@@ -98,11 +102,18 @@ class JourneyPlannerScreen extends StatefulWidget {
   final PlaceResult? externalDestinationPlace;
   final int externalEndpointSeq;
 
+  /// Foreground-only ETA auto-refresh interval (T28: 60s).
+  final Duration autoRefreshInterval;
+
+  /// Injectable clock for deterministic trust/staleness tests.
+  final DateTime Function()? nowFn;
+
   @override
   State<JourneyPlannerScreen> createState() => _JourneyPlannerScreenState();
 }
 
-class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
+class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
+    with WidgetsBindingObserver {
   late final PlaceSearchService _placeSearchService;
 
   TransitStop? _origin;
@@ -127,11 +138,16 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
 
   final Map<String, EtaResult> _legEtas = {};
   bool _enrichingEta = false;
+  bool _appInForeground = true;
+  Timer? _etaRefreshTimer;
   int _planGen = 0;
+
+  DateTime _now() => (widget.nowFn ?? DateTime.now)();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _typhoonWarning = widget.initialTyphoonWarning ?? TyphoonWarningState.clear;
     _placeSearchService = widget.placeSearchService ?? PlaceSearchService();
     _origin = widget.externalOrigin ?? widget.initialOrigin;
@@ -158,7 +174,45 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
           _enrichTopItineraries(_result!.itineraries, gen);
         }
       });
+      _startEtaRefreshTimer();
     }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final active = state == AppLifecycleState.resumed;
+    if (active == _appInForeground) return;
+    _appInForeground = active;
+    if (active) {
+      _startEtaRefreshTimer();
+      if (_result != null && widget.enableEtaEnrichment && _isRouteVisible()) {
+        unawaited(_enrichTopItineraries(_result!.itineraries, _planGen));
+      }
+    } else {
+      _stopEtaRefreshTimer();
+    }
+  }
+
+  bool _isRouteVisible() {
+    if (!mounted) return false;
+    final route = ModalRoute.of(context);
+    return route == null || route.isCurrent;
+  }
+
+  void _startEtaRefreshTimer() {
+    _stopEtaRefreshTimer();
+    if (!_appInForeground || !widget.enableEtaEnrichment) return;
+    if (widget.autoRefreshInterval <= Duration.zero) return;
+    _etaRefreshTimer = Timer.periodic(widget.autoRefreshInterval, (_) {
+      if (!mounted || !_appInForeground || !_isRouteVisible()) return;
+      if (_result == null || _enrichingEta) return;
+      unawaited(_enrichTopItineraries(_result!.itineraries, _planGen));
+    });
+  }
+
+  void _stopEtaRefreshTimer() {
+    _etaRefreshTimer?.cancel();
+    _etaRefreshTimer = null;
   }
 
   @override
@@ -250,6 +304,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
 
   @override
   void dispose() {
+    _stopEtaRefreshTimer();
+    WidgetsBinding.instance.removeObserver(this);
     if (widget.placeSearchService == null) {
       _placeSearchService.dispose();
     }
@@ -431,6 +487,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
       // Live ETA enrichment runs asynchronously after offline results render (never blocks!).
       if (widget.enableEtaEnrichment && res.itineraries.isNotEmpty) {
         _enrichTopItineraries(res.itineraries, gen);
+        _startEtaRefreshTimer();
+      } else {
+        _stopEtaRefreshTimer();
       }
     } catch (e) {
       if (!mounted || gen != _planGen) return;
@@ -447,6 +506,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
     List<JourneyItinerary> itineraries,
     int gen,
   ) async {
+    if (_enrichingEta) return;
     final graph = _cachedGraph;
     final queryByKey = <String, EtaQuery>{};
     for (final it in itineraries) {
@@ -509,7 +569,15 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
       }
       setState(() {
         for (var i = 0; i < keys.length; i++) {
-          _legEtas[keys[i]] = results[i];
+          final incoming = results[i];
+          final existing = _legEtas[keys[i]];
+          // Keep last good ETA on transient error so age grows instead of blanking.
+          if (incoming.status == EtaStatus.error &&
+              existing != null &&
+              existing.entries.isNotEmpty) {
+            continue;
+          }
+          _legEtas[keys[i]] = incoming;
         }
         if (coord != null) {
           _disruptionSnapshot = coord.currentSnapshot;
@@ -874,6 +942,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
                       legEtas: _legEtas,
                       etaKeyFor: _etaKey,
                       graph: activeGraph,
+                      now: _now(),
                       departureTime: _departureTime,
                       isPublicHoliday: _isPublicHoliday,
                       isDepartNow: departNow,
@@ -907,6 +976,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
                         legEtas: _legEtas,
                         etaKeyFor: _etaKey,
                         graph: activeGraph,
+                        now: _now(),
                         departureTime: _departureTime,
                         isPublicHoliday: _isPublicHoliday,
                         isDepartNow: departNow,
@@ -1177,6 +1247,7 @@ class _ItineraryCard extends StatelessWidget {
     required this.isDepartNow,
     required this.onShowInfo,
     this.graph,
+    this.now,
     this.typhoonAdvisory,
     this.initiallyExpanded = false,
     this.isFallback = false,
@@ -1191,6 +1262,7 @@ class _ItineraryCard extends StatelessWidget {
   final bool isDepartNow;
   final VoidCallback onShowInfo;
   final RoutingGraph? graph;
+  final DateTime? now;
   final TyphoonItineraryAdvisory? typhoonAdvisory;
   final bool initiallyExpanded;
   final bool isFallback;
@@ -1396,6 +1468,144 @@ class _ItineraryCard extends StatelessWidget {
               etaEvals: etaEvals,
               isLast: i + 1 == itinerary.legs.length,
             ),
+          const SizedBox(height: 8),
+          _buildFareBreakdown(itinerary),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFareBreakdown(JourneyItinerary it) {
+    final legs = it.transitLegs;
+    if (legs.isEmpty) return const SizedBox.shrink();
+    final totalBbiCents = legs.fold<int>(0, (sum, l) => sum + l.bbiAppliedCents);
+    final isJoyYou = it.fareProfile == FareProfile.joyYou;
+    final joyYouExcludedReasons = <String>[];
+    if (isJoyYou) {
+      for (final leg in legs) {
+        if (leg.deluxeConcessionExcluded) {
+          joyYouExcludedReasons.add('${leg.routeCode} deluxe class');
+        } else if (leg.operatorCode == 'AEL') {
+          joyYouExcludedReasons.add('${leg.routeCode} Airport Express');
+        }
+      }
+    }
+    final totalText = it.fareStatus == FareStatus.unknown || it.totalFareCents == null
+        ? 'Unknown fare'
+        : 'HK\$${(it.totalFareCents! / 100).toStringAsFixed(1)}';
+
+    return Container(
+      key: const Key('itinerary_fare_breakdown'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Fare Breakdown',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: HopHkTheme.primaryInk,
+            ),
+          ),
+          const SizedBox(height: 4),
+          for (final leg in legs)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${leg.operatorCode} ${leg.routeCode}',
+                      style: const TextStyle(fontSize: 11, color: Color(0xFF334155)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      leg.fareKnown && leg.fareCents != null
+                          ? 'HK\$${(leg.fareCents! / 100).toStringAsFixed(1)}'
+                          : 'Unknown fare',
+                      textAlign: TextAlign.end,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: leg.fareKnown && leg.fareCents != null
+                            ? const Color(0xFF334155)
+                            : const Color(0xFF92400E),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (totalBbiCents > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 2,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'BBI discount',
+                    style: TextStyle(fontSize: 11, color: Color(0xFF5B21B6)),
+                  ),
+                  Text(
+                    '-HK\$${(totalBbiCents / 100).toStringAsFixed(1)}',
+                    key: const Key('fare_breakdown_bbi'),
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF5B21B6),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (joyYouExcludedReasons.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                'JoyYou excluded: ${joyYouExcludedReasons.join(', ')}',
+                key: const Key('fare_breakdown_joyyou_excluded'),
+                style: const TextStyle(fontSize: 11, color: Color(0xFF9A3412)),
+              ),
+            ),
+          const Divider(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 2,
+            alignment: WrapAlignment.spaceBetween,
+            children: [
+              Text(
+                isJoyYou ? 'Total (JoyYou)' : 'Total (Adult)',
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: HopHkTheme.primaryInk,
+                ),
+              ),
+              Text(
+                totalText,
+                key: const Key('fare_breakdown_total'),
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: it.totalFareCents == null
+                      ? const Color(0xFF92400E)
+                      : const Color(0xFF065F46),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -1616,31 +1826,57 @@ class _ItineraryCard extends StatelessWidget {
                   runSpacing: 3,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Semantics(
-                      label: usingLive ? 'Live ETA' : 'Static headway estimate',
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            usingLive ? Icons.sensors : Icons.schedule,
-                            key: Key(usingLive ? 'leg_icon_live' : 'leg_icon_static'),
-                            size: 14,
-                            color: usingLive ? const Color(0xFF047857) : const Color(0xFF475569),
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            usingLive && liveCountdown != null
-                                ? liveCountdown
-                                : '~$estWaitMin min wait',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: usingLive ? const Color(0xFF065F46) : const Color(0xFF475569),
+                    () {
+                      final rawEta = legEtas[etaKeyFor(tLeg)];
+                      final legStale = rawEta != null && isEtaTrustStale(rawEta, now: now);
+                      final ageText = rawEta != null
+                          ? '${etaSourceKindLabel(rawEta)} · ${formatEtaAgeLabel(etaAge(rawEta, now: now))}'
+                          : 'Scheduled';
+                      return Semantics(
+                        label: usingLive ? 'Live ETA' : 'Static headway estimate',
+                        child: Wrap(
+                          spacing: 4,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Icon(
+                              usingLive ? Icons.sensors : Icons.schedule,
+                              key: Key(usingLive ? 'leg_icon_live' : 'leg_icon_static'),
+                              size: 14,
+                              color: legStale
+                                  ? Colors.grey.shade500
+                                  : (usingLive
+                                      ? const Color(0xFF047857)
+                                      : const Color(0xFF475569)),
                             ),
-                          ),
-                        ],
-                      ),
-                    ),
+                            Text(
+                              usingLive && liveCountdown != null
+                                  ? liveCountdown
+                                  : '~$estWaitMin min wait',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: legStale
+                                    ? Colors.grey.shade500
+                                    : (usingLive
+                                        ? const Color(0xFF065F46)
+                                        : const Color(0xFF475569)),
+                              ),
+                            ),
+                            Text(
+                              ageText,
+                              key: Key('leg_eta_trust_${tLeg.routeCode}'),
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: legStale
+                                    ? Colors.grey.shade500
+                                    : const Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }(),
                     Text(
                       estArrivalText,
                       key: Key('leg_est_arrival_${tLeg.routeCode}'),

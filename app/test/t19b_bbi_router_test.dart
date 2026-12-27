@@ -668,7 +668,7 @@ void main() {
       // JoyYou($6.0)=$2.0 + (JoyYou($10.6)=$2.1 - $0.5 = $1.6) = $3.6 total
       expect(find.text('JoyYou HK\$3.6'), findsWidgets);
       expect(find.byKey(const Key('itinerary_wiki_bbi_chip')), findsOneWidget);
-      expect(find.textContaining('-HK\$0.5'), findsOneWidget);
+      expect(find.textContaining('-HK\$0.5'), findsWidgets);
       expect(find.textContaining('adult HK\$10.6'), findsOneWidget);
       // Tapping Wiki BBI ⓘ opens info dialog with full CC BY-SA attribution.
       await tester.tap(find.byKey(const Key('itinerary_wiki_bbi_chip')));

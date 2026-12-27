@@ -45,7 +45,7 @@ class AppConfig {
   /// Opt-in offline HK Protomaps v4 `.pmtiles` pack config (T27c).
   /// Default state is Option E procedural grid (`0 MB`, zero network).
   static const String offlineMapManifestUrl =
-      'https://dominicwong437-ops.github.io/hophk-transit/v1/offline_map_manifest.json';
+      'https://github.com/dominicwong437-ops/hophk-transit/releases/download/map-v1/offline_map_manifest.json';
   static const String offlineMapAttributionLabel =
       '© OpenStreetMap contributors · Basemap © Protomaps';
   static const String offlineMapFallbackBadge =

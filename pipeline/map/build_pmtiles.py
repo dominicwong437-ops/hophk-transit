@@ -260,6 +260,7 @@ def build_manifest(
         "bbox": list(bbox),
         "min_zoom": min_zoom,
         "max_zoom": max_zoom,
+        "zoom_range": f"z{min_zoom}-z{max_zoom}",
         "schema": f"protomaps-v{source_version.split('.')[0]}" if source_version != "unknown" else "protomaps-v4",
         "source_version": source_version,
         "source_build_date": source_build_date,
@@ -346,6 +347,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-zoom", type=int, default=DEFAULT_MAX_ZOOM)
     parser.add_argument("--fallback-max-zoom", type=int, default=FALLBACK_MAX_ZOOM)
     parser.add_argument("--max-bytes", type=int, default=MAX_BYTES_DEFAULT)
+    parser.add_argument("--release-tag", default="map-v1", help="GitHub Release tag used in manifest url")
     parser.add_argument("--download-threads", type=int, default=4)
     args = parser.parse_args(argv)
 
@@ -404,6 +406,9 @@ def main(argv: list[str] | None = None) -> int:
     tiles_per_zoom = count_tiles_by_zoom(selected_path, header)
     landmark_checks = verify_landmark_tiles(pmtiles_bin, selected_path, selected_max_z)
 
+    release_base_url = (
+        f"https://github.com/dominicwong437-ops/hophk-transit/releases/download/{args.release_tag}"
+    )
     manifest = build_manifest(
         pmtiles_path=selected_path,
         version=src["build_date"],
@@ -411,6 +416,7 @@ def main(argv: list[str] | None = None) -> int:
         min_zoom=args.min_zoom,
         source_version=src["source_version"],
         source_build_date=src["build_date"],
+        release_base_url=release_base_url,
     )
     manifest_path = out_dir / "offline_map_manifest.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

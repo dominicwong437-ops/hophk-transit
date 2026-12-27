@@ -370,4 +370,79 @@ void main() {
     expect(await File(p.join(mapsDir.path, OfflineMapManager.tmpFileName)).exists(), isFalse);
     mgr.dispose();
   });
+
+  test('Item 8: offlineMapManifestUrl points to hosted map-v1 GitHub Release and passes allowlist', () {
+    expect(
+      AppConfig.offlineMapManifestUrl,
+      'https://github.com/dominicwong437-ops/hophk-transit/releases/download/map-v1/offline_map_manifest.json',
+    );
+    final uri = validateOfflineMapUrl(AppConfig.offlineMapManifestUrl);
+    expect(uri.scheme, 'https');
+    expect(uri.host, 'github.com');
+  });
+
+  test('Item 8: end-to-end fetchManifest -> downloadPack -> initialize reload and hash mismatch fallback', () async {
+    final payload = _fakePmTilesV3(extraBytes: 512);
+    final goodManifestJson = {
+      ..._manifestFor(payload).toJson(),
+      'zoom_range': 'z10-z15',
+    };
+    final mapsDir = Directory(p.join(tempDir.path, 'maps'));
+    var serveCorrupt = false;
+    final corruptPayload = Uint8List.fromList(payload)..[payload.length - 1] ^= 0xFF;
+
+    final client = MockClient.streaming((req, _) async {
+      if (req.url.toString() == AppConfig.offlineMapManifestUrl) {
+        return http.StreamedResponse(
+          Stream.value(utf8.encode(jsonEncode(goodManifestJson))),
+          200,
+        );
+      }
+      if (req.url.toString() == goodManifestJson['url']) {
+        return http.StreamedResponse(
+          Stream.value(serveCorrupt ? corruptPayload : payload),
+          200,
+        );
+      }
+      return http.StreamedResponse(Stream.value(utf8.encode('not found')), 404);
+    });
+
+    final mgr = OfflineMapManager(
+      mapsDirProvider: () async => mapsDir,
+      client: client,
+    );
+
+    // 1. Fetch manifest from hosted release URL & download valid pack.
+    final fetched = await mgr.fetchManifest();
+    expect(fetched.url, goodManifestJson['url']);
+    expect(await mgr.downloadPack(fetched), isTrue);
+    expect(mgr.state.status, OfflineMapStatus.ready);
+    expect(mgr.state.isReady, isTrue);
+    expect(mgr.state.attributionLabel, AppConfig.offlineMapAttributionLabel);
+
+    // 2. Reload from disk (offline) verifies bytes + SHA-256 + header and stays ready.
+    final reloaded = OfflineMapManager(mapsDirProvider: () async => mapsDir);
+    await reloaded.initialize();
+    expect(reloaded.state.status, OfflineMapStatus.ready);
+    expect(reloaded.state.isReady, isTrue);
+    reloaded.dispose();
+
+    // 3. Hash mismatch on a fresh manager fails closed to error (grid fallback) and cleans .tmp.
+    serveCorrupt = true;
+    final cleanDir = Directory(p.join(tempDir.path, 'maps_bad'));
+    final badMgr = OfflineMapManager(
+      mapsDirProvider: () async => cleanDir,
+      client: client,
+    );
+    final badManifest = await badMgr.fetchManifest();
+    expect(await badMgr.downloadPack(badManifest), isFalse);
+    expect(badMgr.state.status, OfflineMapStatus.error);
+    expect(badMgr.state.isReady, isFalse);
+    expect(badMgr.state.attributionLabel, AppConfig.mapTileAttributionLabel);
+    expect(await File(p.join(cleanDir.path, OfflineMapManager.tmpFileName)).exists(), isFalse);
+    expect(await File(p.join(cleanDir.path, OfflineMapManager.packFileName)).exists(), isFalse);
+
+    badMgr.dispose();
+    mgr.dispose();
+  });
 }

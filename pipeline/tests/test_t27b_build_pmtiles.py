@@ -51,6 +51,7 @@ def test_build_manifest_schema_sha256_and_attribution(tmp_path: Path):
     assert manifest["bbox"] == list(HK_BBOX)
     assert manifest["min_zoom"] == 10
     assert manifest["max_zoom"] == 14
+    assert manifest["zoom_range"] == "z10-z14"
     assert manifest["schema"] == "protomaps-v4"
     assert manifest["attribution"] == ATTRIBUTION
     assert "OpenStreetMap" in manifest["attribution"]

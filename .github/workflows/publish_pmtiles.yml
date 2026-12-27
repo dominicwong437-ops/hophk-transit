@@ -1,0 +1,172 @@
+name: Build & Publish Offline Map PMTiles (Item 8 / T27b)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Immutable GitHub Release tag for the HK PMTiles pack"
+        type: string
+        required: true
+        default: "map-v1"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hophk-pmtiles-publish
+  cancel-in-progress: false
+
+jobs:
+  publish_pmtiles:
+    name: Build, Verify (<40 MB Cap) & Release HK PMTiles (z10-z15)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+
+      - name: Validate release tag and enforce immutability (fail closed)
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG}"
+          if ! [[ "${TAG}" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+            echo "ERROR: Invalid release_tag format: ${TAG}" >&2
+            exit 1
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "ERROR: Immutable release ${TAG} already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          echo "release_tag=${TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Run T27b offline unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pytest
+          python3 -m pytest pipeline/tests/test_t27b_build_pmtiles.py -q
+
+      - name: Install go-pmtiles CLI v1.31.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/pmtiles_bin
+          curl -fSL -o /tmp/go-pmtiles.tar.gz \
+            "https://github.com/protomaps/go-pmtiles/releases/download/v1.31.2/go-pmtiles_1.31.2_Linux_x86_64.tar.gz"
+          tar -xzf /tmp/go-pmtiles.tar.gz -C /tmp/pmtiles_bin
+          chmod +x /tmp/pmtiles_bin/pmtiles
+          /tmp/pmtiles_bin/pmtiles version
+
+      - name: Build HK Protomaps v4 PMTiles (z10-z15, hard <40 MB cap)
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/hophk_map_build
+          mkdir -p /tmp/hophk_map_build
+          # Pass --fallback-max-zoom 15 so exceeding 40,000,000 B fails closed instead of silently downgrading.
+          python3 -m pipeline.map.build_pmtiles \
+            --pmtiles-bin /tmp/pmtiles_bin/pmtiles \
+            --out-dir /tmp/hophk_map_build \
+            --min-zoom 10 \
+            --max-zoom 15 \
+            --fallback-max-zoom 15 \
+            --max-bytes 40000000 \
+            --release-tag "${RELEASE_TAG}"
+
+      - name: Enforce hard size cap (<40 MB) and manifest integrity (fail closed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+
+          MAX_BYTES = 40_000_000  # Strictly < 40 MB and < 41,943,040 B (40 MiB)
+          out_dir = Path("/tmp/hophk_map_build")
+          mf_path = out_dir / "offline_map_manifest.json"
+          report_path = out_dir / "dry_run_report.json"
+          mf = json.loads(mf_path.read_text(encoding="utf-8"))
+          report = json.loads(report_path.read_text(encoding="utf-8"))
+          pm_path = Path(report["selected_file"])
+
+          if not pm_path.is_file():
+              raise SystemExit(f"ERROR: Missing built pmtiles at {pm_path}")
+          size = pm_path.stat().st_size
+          if size <= 0 or size >= MAX_BYTES:
+              raise SystemExit(f"ERROR: PMTiles size {size} bytes violates hard cap (< {MAX_BYTES})")
+          if mf["min_zoom"] != 10 or mf["max_zoom"] != 15:
+              raise SystemExit(f"ERROR: Unexpected zoom range {mf['min_zoom']}-{mf['max_zoom']} (expected 10-15)")
+          actual_sha = hashlib.sha256(pm_path.read_bytes()).hexdigest()
+          if actual_sha != mf["sha256"] or size != mf["bytes"]:
+              raise SystemExit("ERROR: Manifest bytes/sha256 mismatch against built file")
+          for key in ("bytes", "sha256", "bbox", "zoom_range", "attribution", "url"):
+              if not mf.get(key):
+                  raise SystemExit(f"ERROR: Manifest missing required field '{key}'")
+          if not all(c["ok"] for c in report.get("landmark_checks", [])):
+              raise SystemExit("ERROR: One or more HK landmark tile readback checks failed")
+
+          print(f"PASS: {pm_path.name} bytes={size} (< {MAX_BYTES}) sha256={actual_sha}")
+          print(json.dumps(mf, ensure_ascii=False, indent=2))
+          PY
+
+      - name: Create immutable GitHub Release with PMTiles & manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          NOTES_FILE="/tmp/hophk_map_build/release_notes.md"
+          python3 - <<'PY' > "${NOTES_FILE}"
+          import json
+          from pathlib import Path
+          mf = json.loads(Path("/tmp/hophk_map_build/offline_map_manifest.json").read_text(encoding="utf-8"))
+          print(f"# HopHK Transit Offline Map Pack — `{mf['pack_id']}` ({mf['version']})")
+          print()
+          print(f"- **Zoom range:** `{mf['zoom_range']}` (`min_zoom={mf['min_zoom']}`, `max_zoom={mf['max_zoom']}`)")
+          print(f"- **BBox:** `{mf['bbox']}`")
+          print(f"- **Bytes:** `{mf['bytes']}` (< 40 MB hard cap)")
+          print(f"- **SHA-256:** `{mf['sha256']}`")
+          print(f"- **Schema:** `{mf['schema']}` (`source_version={mf['source_version']}`)")
+          print(f"- **Attribution:** {mf['attribution']}")
+          print(f"- **Licence:** {mf['licence']}")
+          print()
+          print("Kept strictly separate from core Tier-A transit SQLite DB (ODbL boundary).")
+          PY
+          gh release create "${RELEASE_TAG}" \
+            /tmp/hophk_map_build/hk_z10_z15.pmtiles \
+            /tmp/hophk_map_build/offline_map_manifest.json \
+            --target "${GITHUB_SHA}" \
+            --title "HopHK Offline Map ${RELEASE_TAG} (HK Protomaps v4 z10-z15)" \
+            --notes-file "${NOTES_FILE}"
+
+      - name: Verify live Release assets (HTTP 200 + exact bytes + SHA-256)
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/hophk_map_verify
+          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
+          curl -fSL -o /tmp/hophk_map_verify/offline_map_manifest.json "${BASE}/offline_map_manifest.json"
+          curl -fSL -o /tmp/hophk_map_verify/hk_z10_z15.pmtiles "${BASE}/hk_z10_z15.pmtiles"
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          mf = json.loads(Path("/tmp/hophk_map_verify/offline_map_manifest.json").read_text(encoding="utf-8"))
+          pm = Path("/tmp/hophk_map_verify/hk_z10_z15.pmtiles").read_bytes()
+          sha = hashlib.sha256(pm).hexdigest()
+          if len(pm) != mf["bytes"]:
+              raise SystemExit(f"ERROR: Live size mismatch: {len(pm)} != {mf['bytes']}")
+          if sha != mf["sha256"]:
+              raise SystemExit(f"ERROR: Live SHA-256 mismatch: {sha} != {mf['sha256']}")
+          print(f"VERIFIED LIVE: bytes={len(pm)} sha256={sha}")
+          PY

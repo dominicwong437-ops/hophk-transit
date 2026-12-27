@@ -64,8 +64,8 @@ void main() {
     });
   });
 
-  group('UI Stage 1 — iOS 27 Liquid Glass 4-Tab Nav', () {
-    testWidgets('renders fixed 4 tabs (附近/規劃/搜尋/收藏) and switches index', (tester) async {
+  group('UI Stage 3 — iOS 27 Liquid Glass 3-Tab Nav', () {
+    testWidgets('renders fixed 3 tabs (搜尋/規劃/收藏) and switches index', (tester) async {
       var selected = 0;
       await tester.pumpWidget(
         MaterialApp(
@@ -82,9 +82,9 @@ void main() {
       );
 
       expect(find.byKey(const Key('glass_bottom_nav')), findsOneWidget);
-      expect(find.text('附近'), findsOneWidget);
-      expect(find.text('規劃'), findsOneWidget);
+      expect(find.text('附近'), findsNothing);
       expect(find.text('搜尋'), findsOneWidget);
+      expect(find.text('規劃'), findsOneWidget);
       expect(find.text('收藏'), findsOneWidget);
       expect(find.text('TAB_0'), findsOneWidget);
 
@@ -92,22 +92,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('TAB_1'), findsOneWidget);
 
-      await tester.tap(find.text('搜尋'));
-      await tester.pumpAndSettle();
-      expect(find.text('TAB_2'), findsOneWidget);
-
       await tester.tap(find.text('收藏'));
       await tester.pumpAndSettle();
-      expect(find.text('TAB_3'), findsOneWidget);
+      expect(find.text('TAB_2'), findsOneWidget);
     });
   });
 
-  group('UI Stage 1 — B Map-First Home', () {
-    testWidgets('renders map, search pill, settings/offline buttons, draggable sheet, badges & zero excluded features', (tester) async {
+  group('UI Stage 3 — B Map-First Home', () {
+    testWidgets('renders map, search pill, single settings gear, draggable sheet, badges & zero excluded features', (tester) async {
       HomeMapFirstScreen.lastViewedCenter = null;
       var openedSearch = false;
       var openedSettings = false;
-      var openedOffline = false;
 
       final dummyRepo = TransitRepository(DatabaseManager());
       final dummyEta = EtaCoordinator();
@@ -186,7 +181,7 @@ void main() {
               etaCoordinator: dummyEta,
               onOpenSearch: () => openedSearch = true,
               onOpenSettings: () => openedSettings = true,
-              onOpenOfflineMap: () => openedOffline = true,
+              onOpenOfflineMap: () {},
               initialDepartures: sampleRows,
             ),
           ),
@@ -206,13 +201,12 @@ void main() {
       expect(find.text('2 分鐘'), findsOneWidget);
       expect(find.text('3 分鐘 · 180m'), findsOneWidget);
 
-      // Verify actions fire cleanly.
+      // Verify actions fire cleanly and separate offline-map button is removed.
       await tester.tap(find.byKey(const Key('home_search_pill')));
       await tester.tap(find.byKey(const Key('home_settings_button')));
-      await tester.tap(find.byKey(const Key('home_offline_map_button')));
+      expect(find.byKey(const Key('home_offline_map_button')), findsNothing);
       expect(openedSearch, isTrue);
       expect(openedSettings, isTrue);
-      expect(openedOffline, isTrue);
 
       // Verify excluded features are absent.
       expect(find.textContaining('補貼'), findsNothing);

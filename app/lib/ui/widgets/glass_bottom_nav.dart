@@ -17,22 +17,17 @@ class GlassNavTab {
   final IconData selectedIcon;
 }
 
-/// Fixed tab order locked by Doll: 附近, 規劃, 搜尋, 收藏.
+/// Fixed 3-tab order locked by Doll (UI Stage 3): 搜尋, 規劃, 收藏.
 const List<GlassNavTab> kHopHkGlassTabs = [
   GlassNavTab(
-    label: '附近',
-    icon: Icons.map_outlined,
-    selectedIcon: Icons.map_rounded,
+    label: '搜尋',
+    icon: Icons.search_outlined,
+    selectedIcon: Icons.search_rounded,
   ),
   GlassNavTab(
     label: '規劃',
     icon: Icons.directions_outlined,
     selectedIcon: Icons.directions_rounded,
-  ),
-  GlassNavTab(
-    label: '搜尋',
-    icon: Icons.search_outlined,
-    selectedIcon: Icons.search_rounded,
   ),
   GlassNavTab(
     label: '收藏',

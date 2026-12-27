@@ -277,13 +277,6 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                   ),
                   const SizedBox(width: 8),
                   _FloatingCircleButton(
-                    key: const Key('home_offline_map_button'),
-                    icon: Icons.download_for_offline_outlined,
-                    tooltip: '離線地圖及資料',
-                    onTap: widget.onOpenOfflineMap,
-                  ),
-                  const SizedBox(width: 8),
-                  _FloatingCircleButton(
                     key: const Key('home_settings_button'),
                     icon: Icons.settings_outlined,
                     tooltip: '設定',

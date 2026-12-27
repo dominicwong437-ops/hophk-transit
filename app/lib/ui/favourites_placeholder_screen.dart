@@ -7,10 +7,13 @@ import 'route_detail_screen.dart';
 import 'theme/hophk_theme.dart';
 import 'widgets/operator_badge.dart';
 
-/// Minimal Favourites tab (`收藏`) wired for UI Stage 1 until Stage 3 redesigns it.
+/// Page 7: Favourites tab (`收藏`).
 ///
-/// Shows Doll-locked Home/Work commute prompt cards when unbound, plus existing
-/// pinned routes and stops from [AppPreferencesController].
+/// Layout locked by Doll (UI Stage 3):
+/// - Side-by-side **屋企 (`點擊設定`)** & **公司 (`點擊設定`)** commute prompt cards
+///   when unbound (showing the bound stop name when saved).
+/// - Pinned routes & pinned stops with official HK operator/MTR color badges
+///   and dot-only [ServiceStatusIndicator] (zero redundant status prose).
 class FavouritesTabScreen extends StatelessWidget {
   const FavouritesTabScreen({
     super.key,
@@ -28,28 +31,35 @@ class FavouritesTabScreen extends StatelessWidget {
     final prefs = AppPreferencesScope.maybeOf(context);
     final favRoutes = prefs?.favouriteRoutes ?? const [];
     final favStops = prefs?.favouriteStops ?? const [];
+    final homeStop = prefs?.homeStop;
 
     return Scaffold(
       appBar: AppBar(title: const Text('收藏')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),
         children: [
           Row(
             children: [
               Expanded(
                 child: _CommutePromptCard(
+                  key: const Key('favourites_home_card'),
                   icon: Icons.home_outlined,
-                  title: '回家',
-                  subtitle: '點擊設定常用車站',
+                  title: '屋企',
+                  subtitle: homeStop != null
+                      ? (homeStop.nameZh.isNotEmpty
+                          ? homeStop.nameZh
+                          : homeStop.nameEn)
+                      : '點擊設定',
                   onTap: onOpenPlanner,
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: _CommutePromptCard(
+                  key: const Key('favourites_work_card'),
                   icon: Icons.work_outline_rounded,
-                  title: '返工',
-                  subtitle: '點擊設定常用車站',
+                  title: '公司',
+                  subtitle: '點擊設定',
                   onTap: onOpenPlanner,
                 ),
               ),
@@ -84,6 +94,7 @@ class FavouritesTabScreen extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Card(
+                  key: Key('fav_route_${r.routeUid}'),
                   child: ListTile(
                     leading: OperatorRouteBadge(
                       operatorCode: r.operatorCode,
@@ -92,6 +103,22 @@ class FavouritesTabScreen extends StatelessWidget {
                     ),
                     title: Text(
                       r.destZh.isNotEmpty ? '往 ${r.destZh}' : '往 ${r.destEn}',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    trailing: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ServiceStatusIndicator(tone: ServiceStatusTone.normal),
+                        SizedBox(width: 6),
+                        Text(
+                          '班次',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: HopHkTheme.textSecondary,
+                          ),
+                        ),
+                      ],
                     ),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
@@ -121,10 +148,31 @@ class FavouritesTabScreen extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Card(
+                  key: Key('fav_stop_${s.stopUid}'),
                   child: ListTile(
-                    leading: const Icon(Icons.place_outlined),
-                    title: Text(s.nameZh.isNotEmpty ? s.nameZh : s.nameEn),
-                    subtitle: Text(s.operatorCode),
+                    leading: CircleAvatar(
+                      radius: 16,
+                      backgroundColor: HopHkTheme.operatorColor(s.operatorCode),
+                      child: const Icon(
+                        Icons.directions_bus_outlined,
+                        size: 16,
+                        color: Colors.white,
+                      ),
+                    ),
+                    title: Text(
+                      s.nameZh.isNotEmpty ? s.nameZh : s.nameEn,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      s.operatorCode,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: HopHkTheme.textSecondary,
+                      ),
+                    ),
+                    trailing: const ServiceStatusIndicator(
+                      tone: ServiceStatusTone.normal,
+                    ),
                   ),
                 ),
               ),
@@ -137,6 +185,7 @@ class FavouritesTabScreen extends StatelessWidget {
 
 class _CommutePromptCard extends StatelessWidget {
   const _CommutePromptCard({
+    super.key,
     required this.icon,
     required this.title,
     required this.subtitle,

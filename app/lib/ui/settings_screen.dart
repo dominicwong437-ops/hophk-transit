@@ -1,30 +1,42 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../config/app_config.dart';
+import '../data/app_preferences.dart';
 import '../data/database_manager.dart';
 import '../data/update_manager.dart';
+import '../map/offline_map_manager.dart';
+import '../map/route_shape.dart';
 import '../reminders/journey_reminder_service.dart';
+import '../routing/mtr_exit_recommender.dart';
+import 'theme/hophk_theme.dart';
 
-/// App Settings & Reminder Permission Controls.
+/// Unified Settings Hub (UI Stage 3).
 ///
-/// Surfaces:
-/// - Notification permission status (`granted` / `denied` / `permanentlyDenied`)
-///   with a request action or system app settings deep-link.
-/// - Exact-alarm permission status (Android 12+ / S24) with a system settings
-///   deep-link when not granted.
-/// - Active transit database version and manual update trigger.
+/// iOS-style grouped cards containing:
+/// 1. 通知與提醒 — 提醒管理 (Reminders), 通知權限, 精準鬧鐘權限.
+/// 2. 離線地圖及資料 — PMTiles z10–z15 & SQLite Schema v3 updater.
+/// 3. 步行與顯示 — 步行速度, 外觀主題 (`淺色高對比`).
+/// 4. 關於與授權 — CSDI TNC cl.3, OpenStreetMap/Protomaps ODbL, open-data notices.
+///
+/// Strictly ZERO excluded features (no weather, subsidy, eco, widget,
+/// barrier-free, voice search, or share journey).
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
     this.permissionSource = const PlatformReminderNotifier(),
     this.databaseManager,
     this.updateManager,
+    this.offlineMapManager,
     this.onDataUpdated,
+    this.activeReminders = const [],
   });
 
   final NotificationPermissionSource permissionSource;
   final DatabaseManager? databaseManager;
   final UpdateManager? updateManager;
+  final OfflineMapManager? offlineMapManager;
   final Future<void> Function()? onDataUpdated;
+  final List<String> activeReminders;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -90,7 +102,7 @@ class _SettingsScreenState extends State<SettingsScreen>
     if (updater == null) return;
     setState(() {
       _updating = true;
-      _updateMessage = 'Checking signed manifest...';
+      _updateMessage = '正在檢查簽署更新...';
       _updateIsError = false;
     });
     final res = await updater.checkAndApplyUpdate();
@@ -129,20 +141,49 @@ class _SettingsScreenState extends State<SettingsScreen>
 
   @override
   Widget build(BuildContext context) {
+    final prefs = AppPreferencesScope.maybeOf(context);
     final ver = widget.databaseManager?.isInitialized == true
         ? widget.databaseManager!.currentVersionInfo
         : null;
+    final walkSpeed =
+        prefs?.walkSpeedMps ?? AppPreferencesController.defaultWalkSpeedMps;
+    final isLargeText = prefs?.largeTextMode ?? false;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings & Reminders')),
+      appBar: AppBar(title: const Text('設定')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                const Text(
-                  'Notifications & Alarms',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                const _SectionHeader('通知與提醒'),
+                Card(
+                  key: const Key('settings_reminders_card'),
+                  child: ListTile(
+                    key: const Key('settings_reminders_tile'),
+                    leading: const Icon(Icons.notifications_active_outlined),
+                    title: const Text(
+                      '提醒管理',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      widget.activeReminders.isEmpty
+                          ? '管理落車提醒及出門提醒（暫無啟用提醒）'
+                          : '${widget.activeReminders.length} 個啟用提醒',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: HopHkTheme.textSecondary,
+                      ),
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => RemindersScreen(
+                          activeReminders: widget.activeReminders,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Card(
@@ -158,7 +199,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                             const SizedBox(width: 10),
                             const Expanded(
                               child: Text(
-                                'Notification permission',
+                                '通知權限',
                                 style: TextStyle(fontWeight: FontWeight.w600),
                               ),
                             ),
@@ -174,10 +215,10 @@ class _SettingsScreenState extends State<SettingsScreen>
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'Required for leave-by and alighting reminder alerts on Android 13+.',
+                          '用於 Android 13+ 落車提醒與出門提醒通知。',
                           style: TextStyle(
                             fontSize: 12,
-                            color: Color(0xFF475569),
+                            color: HopHkTheme.textSecondary,
                           ),
                         ),
                         const SizedBox(height: 10),
@@ -190,13 +231,13 @@ class _SettingsScreenState extends State<SettingsScreen>
                                 key: const Key('settings_notif_request_button'),
                                 onPressed: _requestNotificationPermission,
                                 icon: const Icon(Icons.notifications_active),
-                                label: const Text('Allow notifications'),
+                                label: const Text('允許通知'),
                               ),
                               OutlinedButton.icon(
                                 key: const Key('settings_notif_open_button'),
                                 onPressed: _openAppSettings,
                                 icon: const Icon(Icons.settings_outlined),
-                                label: const Text('App settings'),
+                                label: const Text('系統設定'),
                               ),
                             ],
                           )
@@ -206,11 +247,11 @@ class _SettingsScreenState extends State<SettingsScreen>
                             key: const Key('settings_notif_open_button'),
                             onPressed: _openAppSettings,
                             icon: const Icon(Icons.settings_outlined),
-                            label: const Text('Open app settings'),
+                            label: const Text('開啟系統設定'),
                           )
                         else
                           const Text(
-                            'Notifications are enabled for reminders.',
+                            '已允許傳送提醒通知。',
                             style: TextStyle(
                               fontSize: 12,
                               color: Color(0xFF15803D),
@@ -220,7 +261,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                     ),
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 Card(
                   key: const Key('settings_exact_alarm_card'),
                   child: Padding(
@@ -234,7 +275,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                             const SizedBox(width: 10),
                             const Expanded(
                               child: Text(
-                                'Exact alarms (Android 12+)',
+                                '精準鬧鐘權限',
                                 style: TextStyle(fontWeight: FontWeight.w600),
                               ),
                             ),
@@ -253,11 +294,11 @@ class _SettingsScreenState extends State<SettingsScreen>
                         const SizedBox(height: 6),
                         Text(
                           _exactAlarmGranted
-                              ? 'Leave-by reminders can fire at exact scheduled times.'
-                              : 'Without exact alarm permission, leave-by reminders use inexact scheduling.',
+                              ? '出門提醒可於準確時間觸發。'
+                              : '未授權時將改用約略時間排程。',
                           style: const TextStyle(
                             fontSize: 12,
-                            color: Color(0xFF475569),
+                            color: HopHkTheme.textSecondary,
                           ),
                         ),
                         if (!_exactAlarmGranted) ...[
@@ -266,19 +307,47 @@ class _SettingsScreenState extends State<SettingsScreen>
                             key: const Key('settings_exact_alarm_open_button'),
                             onPressed: _openExactAlarmSettings,
                             icon: const Icon(Icons.settings_outlined),
-                            label: const Text('Open alarm settings'),
+                            label: const Text('開啟鬧鐘設定'),
                           ),
                         ],
                       ],
                     ),
                   ),
                 ),
-                if (ver != null) ...[
-                  const SizedBox(height: 20),
-                  const Text(
-                    'Offline Transit Data',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                const SizedBox(height: 20),
+                const _SectionHeader('離線地圖及資料'),
+                Card(
+                  key: const Key('settings_offline_map_data_card'),
+                  child: ListTile(
+                    key: const Key('settings_offline_map_data_tile'),
+                    leading: const Icon(Icons.download_for_offline_outlined),
+                    title: const Text(
+                      '離線地圖及資料',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      ver != null
+                          ? '交通資料庫 ${ver.dataVersion} · Schema v3'
+                          : '香港離線地圖 PMTiles z10–z15 與資料庫管理',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: HopHkTheme.textSecondary,
+                      ),
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => OfflineMapDataScreen(
+                          databaseManager: widget.databaseManager,
+                          updateManager: widget.updateManager,
+                          offlineMapManager: widget.offlineMapManager,
+                          onDataUpdated: widget.onDataUpdated,
+                        ),
+                      ),
+                    ),
                   ),
+                ),
+                if (widget.updateManager != null && ver != null) ...[
                   const SizedBox(height: 8),
                   Card(
                     child: Padding(
@@ -287,7 +356,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Active version: ${ver.dataVersion}${ver.isSeed ? ' (sample/fixture DB)' : ''}',
+                            '目前版本：${ver.dataVersion}${ver.isSeed ? '（範例資料）' : ''}',
                             style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
                           if (_updateMessage != null) ...[
@@ -302,35 +371,489 @@ class _SettingsScreenState extends State<SettingsScreen>
                               ),
                             ),
                           ],
-                          if (widget.updateManager != null) ...[
-                            const SizedBox(height: 10),
-                            FilledButton.icon(
-                              key: const Key('settings_update_data_button'),
-                              onPressed: _updating ? null : _updateTransitData,
-                              icon: _updating
-                                  ? const SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: Colors.white,
-                                      ),
-                                    )
-                                  : const Icon(Icons.system_update_alt),
-                              label: Text(
-                                _updating
-                                    ? 'Updating...'
-                                    : 'Update transit data',
-                              ),
-                            ),
-                          ],
+                          const SizedBox(height: 10),
+                          FilledButton.icon(
+                            key: const Key('settings_update_data_button'),
+                            onPressed: _updating ? null : _updateTransitData,
+                            icon: _updating
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(Icons.system_update_alt),
+                            label: Text(_updating ? '更新中...' : '檢查資料更新'),
+                          ),
                         ],
                       ),
                     ),
                   ),
                 ],
+                const SizedBox(height: 20),
+                const _SectionHeader('步行與顯示'),
+                Card(
+                  key: const Key('settings_walk_display_card'),
+                  child: Column(
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.directions_walk),
+                        title: const Text(
+                          '步行速度',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        trailing: DropdownButtonHideUnderline(
+                          child: DropdownButton<double>(
+                            key: const Key('settings_walk_speed_dropdown'),
+                            value: const [0.6, 0.8, 1.0, 1.2, 1.5, 1.6, 1.8, 2.0]
+                                    .contains(walkSpeed)
+                                ? walkSpeed
+                                : AppPreferencesController.defaultWalkSpeedMps,
+                            items: const [
+                              DropdownMenuItem(value: 0.6, child: Text('0.6 m/s')),
+                              DropdownMenuItem(value: 0.8, child: Text('0.8 m/s')),
+                              DropdownMenuItem(value: 1.0, child: Text('1.0 m/s')),
+                              DropdownMenuItem(value: 1.2, child: Text('1.2 m/s')),
+                              DropdownMenuItem(value: 1.5, child: Text('1.5 m/s')),
+                              DropdownMenuItem(value: 1.6, child: Text('1.6 m/s')),
+                              DropdownMenuItem(value: 1.8, child: Text('1.8 m/s')),
+                              DropdownMenuItem(value: 2.0, child: Text('2.0 m/s')),
+                            ],
+                            onChanged: prefs == null
+                                ? null
+                                : (v) {
+                                    if (v != null) prefs.setWalkSpeedMps(v);
+                                  },
+                          ),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.contrast_outlined),
+                        title: const Text(
+                          '外觀主題',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          isLargeText ? '淺色高對比（大字模式）' : '淺色高對比',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: HopHkTheme.textSecondary,
+                          ),
+                        ),
+                        trailing: prefs != null
+                            ? Switch(
+                                key: const Key('settings_large_text_switch'),
+                                value: isLargeText,
+                                onChanged: (v) => prefs.setLargeTextMode(v),
+                              )
+                            : const Text('淺色高對比'),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+                const _SectionHeader('關於與授權'),
+                Card(
+                  key: const Key('settings_about_card'),
+                  child: ListTile(
+                    key: const Key('settings_about_tile'),
+                    leading: const Icon(Icons.info_outline_rounded),
+                    title: const Text(
+                      '關於與授權',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text(
+                      'CSDI TNC cl.3 · OpenStreetMap · Protomaps · v${AppConfig.appVersion}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: HopHkTheme.textSecondary,
+                      ),
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const AboutLicencesScreen(),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 24),
               ],
             ),
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader(this.title);
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, bottom: 8),
+      child: Text(
+        title,
+        style: const TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+          color: HopHkTheme.textSecondary,
+        ),
+      ),
+    );
+  }
+}
+
+/// Reminders management sub-page opened from the unified Settings hub.
+class RemindersScreen extends StatelessWidget {
+  const RemindersScreen({
+    super.key,
+    this.activeReminders = const [],
+  });
+
+  final List<String> activeReminders;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('提醒管理')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (activeReminders.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(20),
+                child: Column(
+                  children: [
+                    Icon(
+                      Icons.notifications_none_rounded,
+                      size: 40,
+                      color: HopHkTheme.textSecondary,
+                    ),
+                    SizedBox(height: 10),
+                    Text(
+                      '暫無啟用的提醒',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: HopHkTheme.textPrimary,
+                      ),
+                    ),
+                    SizedBox(height: 4),
+                    Text(
+                      '於「規劃」展開建議行程後，可設定「落車提醒」或「出門提醒」。',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: HopHkTheme.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            for (final item in activeReminders)
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.notifications_active_outlined),
+                  title: Text(item),
+                  trailing: const Text(
+                    '已啟用',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF15803D),
+                    ),
+                  ),
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Offline Map (PMTiles z10–z15) & Transit Database Manager sub-page.
+class OfflineMapDataScreen extends StatefulWidget {
+  const OfflineMapDataScreen({
+    super.key,
+    this.databaseManager,
+    this.updateManager,
+    this.offlineMapManager,
+    this.onDataUpdated,
+  });
+
+  final DatabaseManager? databaseManager;
+  final UpdateManager? updateManager;
+  final OfflineMapManager? offlineMapManager;
+  final Future<void> Function()? onDataUpdated;
+
+  @override
+  State<OfflineMapDataScreen> createState() => _OfflineMapDataScreenState();
+}
+
+class _OfflineMapDataScreenState extends State<OfflineMapDataScreen> {
+  bool _updating = false;
+  String? _statusMsg;
+
+  Future<void> _checkDbUpdate() async {
+    final updater = widget.updateManager;
+    if (updater == null) return;
+    setState(() {
+      _updating = true;
+      _statusMsg = '正在檢查更新...';
+    });
+    final res = await updater.checkAndApplyUpdate();
+    if (!mounted) return;
+    setState(() {
+      _updating = false;
+      _statusMsg = res.message;
+    });
+    if (res.status == UpdateStatus.updated && widget.onDataUpdated != null) {
+      await widget.onDataUpdated!();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ver = widget.databaseManager?.isInitialized == true
+        ? widget.databaseManager!.currentVersionInfo
+        : null;
+    final mapMgr = widget.offlineMapManager;
+    final mapState = mapMgr?.state;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('離線地圖及資料')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            key: const Key('offline_map_pmtiles_card'),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.map_outlined, color: HopHkTheme.primaryInk),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '香港離線地圖 PMTiles z10–z15',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    mapState?.isReady == true
+                        ? '已下載 · SHA-256 已驗證'
+                        : '尚未下載離線地圖（預設使用離線網格）',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: HopHkTheme.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    '© OpenStreetMap · Protomaps',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: HopHkTheme.textSecondary,
+                    ),
+                  ),
+                  if (mapMgr != null) ...[
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        if (mapState?.isReady == true)
+                          OutlinedButton.icon(
+                            onPressed: mapMgr.deletePack,
+                            icon: const Icon(Icons.delete_outline),
+                            label: const Text('刪除離線地圖'),
+                          )
+                        else
+                          FilledButton.icon(
+                            onPressed: () async {
+                              final manifest = await mapMgr.fetchManifest();
+                              await mapMgr.downloadPack(manifest);
+                              if (mounted) setState(() {});
+                            },
+                            icon: const Icon(Icons.download_outlined),
+                            label: const Text('下載離線地圖'),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            key: const Key('offline_transit_db_card'),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.storage_outlined, color: HopHkTheme.primaryInk),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '香港交通資料庫',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    ver != null
+                        ? '版本：${ver.dataVersion} · Schema v3'
+                        : 'Schema v3 · 離線可用',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: HopHkTheme.textSecondary,
+                    ),
+                  ),
+                  if (_statusMsg != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      _statusMsg!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: HopHkTheme.primaryInk,
+                      ),
+                    ),
+                  ],
+                  if (widget.updateManager != null) ...[
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      key: const Key('offline_check_data_update_button'),
+                      onPressed: _updating ? null : _checkDbUpdate,
+                      icon: const Icon(Icons.system_update_alt),
+                      label: Text(_updating ? '更新中...' : '檢查資料更新'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// About, Licences & Data Attribution sub-page.
+class AboutLicencesScreen extends StatelessWidget {
+  const AboutLicencesScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('關於與授權')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: const [
+          Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'HopHK Transit',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
+                  SizedBox(height: 4),
+                  Text(
+                    '版本 ${AppConfig.appVersion} · Schema v3',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: HopHkTheme.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'CSDI 空間數據及路線幾何（TNC cl.3）',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                  SizedBox(height: 6),
+                  Text(kRouteShapeAttribution),
+                  SizedBox(height: 8),
+                  Text(kMtrExitAttribution),
+                ],
+              ),
+            ),
+          ),
+          SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '離線地圖圖磚（ODbL）',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                  SizedBox(height: 6),
+                  Text('© OpenStreetMap contributors (ODbL) · Protomaps PMTiles'),
+                ],
+              ),
+            ),
+          ),
+          SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '開放數據聲明',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                  SizedBox(height: 6),
+                  Text(
+                    '公共交通靜態資料及實時到站預報來自香港特別行政區政府「資料一線通」DATA.GOV.HK 及各營辦商開放數據介面。社群轉乘優惠參考資料 © Hong Kong Bus/Rail Wiki contributors (CC BY-SA)。',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -22,6 +22,7 @@ class StopEtaScreen extends StatefulWidget {
     this.firstLast = const [],
     this.autoRefreshInterval = kEtaAutoRefreshInterval,
     this.nowFn,
+    this.walkDistanceMeters,
   });
 
   final TransitRoute route;
@@ -30,6 +31,7 @@ class StopEtaScreen extends StatefulWidget {
   final List<FirstLastInfo> firstLast;
   final Duration autoRefreshInterval;
   final DateTime Function()? nowFn;
+  final int? walkDistanceMeters;
 
   @override
   State<StopEtaScreen> createState() => _StopEtaScreenState();
@@ -175,29 +177,26 @@ class _StopEtaScreenState extends State<StopEtaScreen>
       lon: stop.lon,
     );
 
+    final stopDisplayName = stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn;
+    final titleText = widget.walkDistanceMeters != null
+        ? '$stopDisplayName · ${widget.walkDistanceMeters}m'
+        : stopDisplayName;
+
     return Scaffold(
       appBar: AppBar(
-        title: Text('${route.routeCode} · Stop #${widget.stopEntry.seq}'),
+        title: Text(
+          titleText,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
-          if (prefs != null) ...[
+          if (prefs != null)
             IconButton(
               key: const Key('stop_eta_fav_button'),
-              tooltip: isFav ? 'Remove favourite stop' : 'Favourite this stop',
+              tooltip: isFav ? '取消收藏車站' : '收藏此車站',
               onPressed: () => prefs.toggleFavouriteStop(favStop),
               icon: Icon(isFav ? Icons.star : Icons.star_border),
             ),
-            IconButton(
-              key: const Key('stop_eta_home_button'),
-              tooltip: isHome ? 'Clear Home stop' : 'Set as Home stop',
-              onPressed: () => prefs.setHomeStop(isHome ? null : favStop),
-              icon: Icon(isHome ? Icons.home : Icons.home_outlined),
-            ),
-          ],
-          IconButton(
-            tooltip: 'Refresh ETA',
-            onPressed: _loading ? null : _loadEta,
-            icon: const Icon(Icons.refresh),
-          ),
         ],
       ),
       body: RefreshIndicator(
@@ -240,19 +239,38 @@ class _StopEtaScreenState extends State<StopEtaScreen>
                           ],
                           const SizedBox(height: 6),
                           Text(
-                            'To ${route.destEn.isNotEmpty ? route.destEn : route.destZh} (${route.boundLabel})',
+                            '往 ${route.destEn.isNotEmpty ? route.destEn : route.destZh} (${route.boundLabel})',
                             style: TextStyle(
                               fontSize: 13,
                               color: Colors.grey.shade700,
                             ),
                           ),
                           const SizedBox(height: 4),
-                          Text(
-                            'Stop code: ${stop.stopCode}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.grey.shade600,
-                            ),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                'Stop code: ${stop.stopCode}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.grey.shade600,
+                                ),
+                              ),
+                              if (prefs != null)
+                                IconButton(
+                                  key: const Key('stop_eta_home_button'),
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: isHome ? '清除屋企車站' : '設為屋企車站',
+                                  onPressed: () =>
+                                      prefs.setHomeStop(isHome ? null : favStop),
+                                  icon: Icon(
+                                    isHome ? Icons.home : Icons.home_outlined,
+                                    size: 18,
+                                  ),
+                                ),
+                            ],
                           ),
                         ],
                       ),
@@ -261,6 +279,47 @@ class _StopEtaScreenState extends State<StopEtaScreen>
                 ),
               ),
             ),
+            if (!_loading && res != null && res.entries.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Card(
+                key: const Key('stop_eta_multi_summary_card'),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    children: [
+                      ServiceStatusIndicator(
+                        tone: res.status == EtaStatus.error
+                            ? ServiceStatusTone.red
+                            : (res.entries.any((e) => e.isDelayed)
+                                ? ServiceStatusTone.amber
+                                : ServiceStatusTone.normal),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${res.entries.take(3).map((e) => e.etaTime != null ? e.etaTime!.difference(_now()).inMinutes.clamp(0, 180) : null).whereType<int>().join(' · ')} 分',
+                          key: const Key('stop_eta_multi_minutes'),
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF0F2D46),
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '重新整理到站時間',
+                        onPressed: _loadEta,
+                        icon: const Icon(Icons.refresh, size: 20),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             if (_loading)
               const Padding(

@@ -332,7 +332,19 @@ class _HopHkAppState extends State<HopHkApp> {
                             etaCoordinator: _etaCoordinator,
                             dbRevision: _dbRevision,
                             onOpenSearch: () =>
-                                setState(() => _selectedTab = 2),
+                                Navigator.of(shellContext).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => RouteSearchScreen(
+                                  databaseManager: _dbManager,
+                                  repository: _repository,
+                                  updateManager: _updateManager,
+                                  etaCoordinator: _etaCoordinator,
+                                  dbRevision: _dbRevision,
+                                  permissionSource: widget.permissionSource ??
+                                      const PlatformReminderNotifier(),
+                                ),
+                              ),
+                            ),
                             onOpenSettings: () =>
                                 Navigator.of(shellContext).push(
                               MaterialPageRoute<void>(
@@ -352,17 +364,16 @@ class _HopHkAppState extends State<HopHkApp> {
                             onOpenOfflineMap: () =>
                                 Navigator.of(shellContext).push(
                               MaterialPageRoute<void>(
-                                builder: (_) => NearbyMapScreen(
-                                  repository: _repository,
-                                  etaCoordinator: _etaCoordinator,
-                                  placeSearchService: _placeSearchService,
-                                  onSetPlannerOrigin: _setPlannerOrigin,
-                                  onSetPlannerDestination:
-                                      _setPlannerDestination,
-                                  onSetPlannerOriginPlace:
-                                      _setPlannerOriginPlace,
-                                  onSetPlannerDestinationPlace:
-                                      _setPlannerDestinationPlace,
+                                builder: (_) => SettingsScreen(
+                                  permissionSource: widget.permissionSource ??
+                                      const PlatformReminderNotifier(),
+                                  databaseManager: _dbManager,
+                                  updateManager: _updateManager,
+                                  onDataUpdated: () async {
+                                    if (mounted) {
+                                      setState(() => _dbRevision++);
+                                    }
+                                  },
                                 ),
                               ),
                             ),
@@ -380,15 +391,6 @@ class _HopHkAppState extends State<HopHkApp> {
                             externalDestinationPlace:
                                 _plannerExternalDestinationPlace,
                             externalEndpointSeq: _plannerExternalSeq,
-                          ),
-                          RouteSearchScreen(
-                            databaseManager: _dbManager,
-                            repository: _repository,
-                            updateManager: _updateManager,
-                            etaCoordinator: _etaCoordinator,
-                            dbRevision: _dbRevision,
-                            permissionSource: widget.permissionSource ??
-                                const PlatformReminderNotifier(),
                           ),
                           FavouritesTabScreen(
                             repository: _repository,

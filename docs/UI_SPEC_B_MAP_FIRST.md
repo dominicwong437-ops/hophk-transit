@@ -32,25 +32,26 @@
 
 ---
 
-## 2. 導覽架構（Bottom Navigation — 4 個主分頁）
+## 2. 導覽架構（Bottom Navigation — 最終 3 個主分頁，Stage 3 定案）
 
-維持最多 4 個底部主分頁，確保單手操作及長者大字模式不擠迫：
+為避免主頁與搜尋重複，合併「附近」與「搜尋」，以 iOS 27 Liquid Glass 浮動膠囊列固定 **3 個主分頁**：
 
 | 分頁 | 繁體中文標籤 | Icon | 對應頁面 |
 |---|---|---|---|
-| 1 | **附近** | `Icons.map_outlined` / `Icons.map` | Page 1：Home（B Map-First） |
-| 2 | **規劃** | `Icons.directions_outlined` / `Icons.directions` | Page 5：Journey Planner |
-| 3 | **搜尋** | `Icons.search` | Page 2：Search |
-| 4 | **收藏** | `Icons.star_outline` / `Icons.star` | Page 7：Favourites / Saved |
+| 1 | **搜尋** | `Icons.search_outlined` / `Icons.search_rounded` | Page 1+2：B Map-First 首頁（上方 `45%` 地圖 + 搜尋膠囊 + 單一設定齒輪，下方 `55%` 可拖曳 `附近班次` 面板） |
+| 2 | **規劃** | `Icons.directions_outlined` / `Icons.directions_rounded` | Page 5+6：Journey Planner |
+| 3 | **收藏** | `Icons.star_outline_rounded` / `Icons.star_rounded` | Page 7：Favourites / Saved（屋企／公司卡片 + 收藏路線／車站） |
 
 **次級頁面入口（不佔 Bottom Nav）：**
-- **Page 3（Route Detail）**：由「搜尋／附近／站點到站／收藏」點選路線進入
-- **Page 4（Stop ETA）**：由「附近地圖／收藏／搜尋站點／路線詳情站點」進入
-- **Page 6（Journey Result Detail）**：由「規劃」點選建議行程進入
-- **Page 8（Reminders）**：首頁／規劃 AppBar 鈴鐺圖示（有啟用提醒時顯示小紅點）及「收藏」捷徑進入
-- **Page 9（Offline Map & Data Manager）**：「設定」主入口，或首次啟動／空狀態「更新資料」按鈕直達
-- **Page 10（Settings）**：首頁／收藏右上角齒輪圖示進入
-- **Page 11（About / Licences / Attribution）**：「設定」底部入口及各頁面 `ⓘ` 資訊按鈕進入
+- **搜尋疊層／結果頁（Page 2）**：由首頁頂部浮動搜尋膠囊 (`搜尋車站、路線或地點`) 進入，顯示最近搜尋、路線／車站／地點結果，以及顯示目前 `data_version` 與一鍵更新 CTA 的非空白空狀態。
+- **Page 3（Route Detail）**：由「搜尋／附近／站點到站／收藏／行程 `N 站 ›`」進入。
+- **Page 4（Stop ETA）**：由「附近地圖／收藏／搜尋站點／路線詳情站點」進入。
+- **Page 6（Journey Result Detail）**：由「規劃」展開行程卡片檢視。
+- **統一設定中心（Page 10 — Settings Hub）**：由首頁搜尋膠囊旁**單一齒輪圖示**進入，內含：
+  - **通知與提醒**：`提醒管理`（Page 8 — 啟用／取消 `落車提醒` 與 `出門提醒`）、`通知權限`、`精準鬧鐘權限`。
+  - **離線地圖及資料**（Page 9）：香港離線地圖 PMTiles (`z10–z15`) 下載／狀態／SHA-256 驗證／更新／刪除 + `© OpenStreetMap · Protomaps`；香港交通資料庫目前 `data_version` + Schema v3 + `檢查資料更新`。
+  - **步行與顯示**：`步行速度`、`外觀主題`（`淺色高對比`）。
+  - **關於與授權**（Page 11）：CSDI TNC cl.3 步行與路線幾何署名、`pmtiles`/ODbL/Protomaps、開放數據聲明、應用程式版本。
 
 ---
 

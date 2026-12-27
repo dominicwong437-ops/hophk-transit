@@ -39,6 +39,8 @@ def test_seed_schema_and_caps() -> None:
         cf = row["covered_frac"]
         assert isinstance(cf, (int, float)) and 0.0 <= cf <= 1.0
         assert any(row[f] > 0 for f in ("signalized", "zebra", "footbridge", "subway", "stairs", "escalator", "lift")) or cf > 0.0
+    assert profiles["MTR:CAB"]["signalized"] > 0
+    assert profiles["MTR:MOK"]["signalized"] > 0
 
 
 def test_load_walk_penalty_to_sqlite_round_trip() -> None:

@@ -27,10 +27,10 @@ import 'widgets/unified_place_stop_picker.dart';
 
 /// Top-level isolate entry point so planning never blocks the UI thread on live DBs.
 RoutingResult _runPlanInIsolate(
-  (RoutingGraph, RoutingQuery) args,
+  (RoutingGraph, RoutingQuery, Map<String, WalkPenaltyProfile>) args,
 ) {
-  final (graph, query) = args;
-  return JourneyRouter(graph).plan(query);
+  final (graph, query, walkPenalties) = args;
+  return JourneyRouter(graph, walkPenalties: walkPenalties).plan(query);
 }
 
 String _fmtDuration(int sec) {
@@ -517,9 +517,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       // Run in a background isolate on large live-scale graphs to keep UI jank-free.
       final RoutingResult res;
       if (graph.stops.length > 200) {
-        res = await Isolate.run(() => _runPlanInIsolate((graph, query)));
+        final pen = _walkPenalties;
+        res = await Isolate.run(() => _runPlanInIsolate((graph, query, pen)));
       } else {
-        res = JourneyRouter(graph).plan(query);
+        res = JourneyRouter(graph, walkPenalties: _walkPenalties).plan(query);
       }
 
       if (!mounted || gen != _planGen) return;

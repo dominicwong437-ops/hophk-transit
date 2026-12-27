@@ -13,6 +13,7 @@ import 'dart:math' as math;
 
 import 'bbi_engine.dart';
 import 'routing_graph.dart';
+import 'walk_penalty.dart';
 import 'routing_models.dart';
 import 'schedule_and_fare.dart';
 import 'walk_model.dart';
@@ -52,10 +53,15 @@ class _SearchState {
 }
 
 class JourneyRouter {
-  JourneyRouter(this.graph, {this.defaultConfig = const RoutingConfig()});
+  JourneyRouter(
+    this.graph, {
+    this.defaultConfig = const RoutingConfig(),
+    this.walkPenalties = const {},
+  });
 
   final RoutingGraph graph;
   final RoutingConfig defaultConfig;
+  final Map<String, WalkPenaltyProfile> walkPenalties;
 
   static const int _maxStatesPerStopPerRound = 4;
   static const int _maxTotalExpandedPerRound = 2500;
@@ -63,7 +69,7 @@ class JourneyRouter {
   RoutingResult plan(RoutingQuery query) {
     final sw = Stopwatch()..start();
     final cfg = query.config ?? defaultConfig;
-    final walk = WalkModel(cfg);
+    final walk = WalkModel(cfg, walkPenalties: walkPenalties);
     final baseTimeSec = query.departureTime.hour * 3600 +
         query.departureTime.minute * 60 +
         query.departureTime.second;

@@ -465,7 +465,7 @@ void main() {
 
       expect(find.byType(JourneyPlannerScreen, skipOffstage: false), findsOneWidget);
       expect(hkoCalls, greaterThanOrEqualTo(1));
-      await tester.tap(find.text('Planner'));
+      await tester.tap(find.text('規劃'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const Key('planner_typhoon_banner')), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());

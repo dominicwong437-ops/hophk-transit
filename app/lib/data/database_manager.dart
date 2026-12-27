@@ -183,6 +183,31 @@ class DatabaseManager {
     );
   }
 
+  /// Route count below which an active database is treated as a sample/fixture
+  /// seed even if pointer metadata is unavailable.
+  static const int kLiveRouteCountFloor = 100;
+
+  /// Returns true when the active DB is the bundled fixture seed (by seed
+  /// marker, `dataVersion == AppConfig.seedDataVersion`, or route count below
+  /// [kLiveRouteCountFloor]).
+  Future<bool> isFixtureSeedActive() async {
+    final state = _pointerState;
+    if (state != null &&
+        (state.active.isSeed ||
+            state.active.dataVersion == AppConfig.seedDataVersion)) {
+      return true;
+    }
+    final db = _db;
+    if (db == null) return false;
+    try {
+      final rows = await db.rawQuery('SELECT COUNT(*) AS c FROM route;');
+      final count = (rows.first['c'] as int?) ?? 0;
+      return count < kLiveRouteCountFloor;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Initializes storage directories, opens the active verified DB,
   /// or automatically rolls back to LKG / bundled seed on corruption.
   Future<DatabaseVersionInfo> initialize() async {

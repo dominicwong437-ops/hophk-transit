@@ -7,7 +7,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -17,6 +19,7 @@ class MainActivity : FlutterActivity() {
     private val reqPostNotifications = 2901
     private val prefsName = "hophk_reminders_prefs"
     private val prefsKeyIds = "scheduled_ids"
+    private val prefsKeyAskedNotif = "asked_post_notifications"
 
     private var pendingPermResult: MethodChannel.Result? = null
 
@@ -28,7 +31,16 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "requestPermission" -> handleRequestPermission(result)
+                    "getNotificationPermissionStatus" -> result.success(notificationPermissionStatus())
                     "canScheduleExactAlarms" -> result.success(canExactAlarms())
+                    "openAppSettings" -> {
+                        openAppDetailsSettings()
+                        result.success(true)
+                    }
+                    "openExactAlarmSettings" -> {
+                        openExactAlarmSettingsScreen()
+                        result.success(true)
+                    }
                     "showNotification" -> {
                         val title = call.argument<String>("title") ?: "HopHK Transit"
                         val body = call.argument<String>("body") ?: ""
@@ -58,6 +70,25 @@ class MainActivity : FlutterActivity() {
             }
     }
 
+    private fun notificationPermissionStatus(): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return "granted"
+        }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return "granted"
+        }
+        val prefs = getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+        val askedBefore = prefs.getBoolean(prefsKeyAskedNotif, false)
+        val canAskAgain = shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+        return if (askedBefore && !canAskAgain) {
+            "permanentlyDenied"
+        } else {
+            "denied"
+        }
+    }
+
     private fun handleRequestPermission(result: MethodChannel.Result) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             result.success(true)
@@ -69,9 +100,39 @@ class MainActivity : FlutterActivity() {
             result.success(true)
             return
         }
+        getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(prefsKeyAskedNotif, true)
+            .apply()
         pendingPermResult?.success(false)
         pendingPermResult = result
         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), reqPostNotifications)
+    }
+
+    private fun openAppDetailsSettings() {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun openExactAlarmSettingsScreen() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                data = Uri.fromParts("package", packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                startActivity(intent)
+                return
+            } catch (_: Exception) {
+            }
+        }
+        openAppDetailsSettings()
     }
 
     override fun onRequestPermissionsResult(

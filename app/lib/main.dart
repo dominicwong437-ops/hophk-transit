@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_common_ffi.dart';
 
@@ -11,6 +13,7 @@ import 'disruptions/typhoon_warning_service.dart';
 import 'eta/eta_coordinator.dart';
 import 'places/place_models.dart';
 import 'places/place_search_service.dart';
+import 'reminders/journey_reminder_service.dart';
 import 'ui/journey_planner_screen.dart';
 import 'ui/nearby_map_screen.dart';
 import 'ui/route_search_screen.dart';
@@ -33,6 +36,7 @@ class HopHkApp extends StatefulWidget {
     this.disruptionCoordinator,
     this.typhoonWarningService,
     this.preferencesController,
+    this.permissionSource,
   });
 
   final DatabaseManager? databaseManager;
@@ -42,6 +46,7 @@ class HopHkApp extends StatefulWidget {
   final DisruptionCoordinator? disruptionCoordinator;
   final TyphoonWarningService? typhoonWarningService;
   final AppPreferencesController? preferencesController;
+  final NotificationPermissionSource? permissionSource;
 
   @override
   State<HopHkApp> createState() => _HopHkAppState();
@@ -59,6 +64,9 @@ class _HopHkAppState extends State<HopHkApp> {
 
   bool _ready = false;
   String? _bootError;
+  bool _seedAutoUpdating = false;
+  String? _seedAutoUpdateError;
+  int _dbRevision = 0;
   int _selectedTab = 0;
   TransitStop? _plannerExternalOrigin;
   TransitStop? _plannerExternalDestination;
@@ -91,9 +99,46 @@ class _HopHkAppState extends State<HopHkApp> {
       }
       if (!mounted) return;
       setState(() => _ready = true);
+
+      final isFixture = await _dbManager.isFixtureSeedActive();
+      if (isFixture && mounted) {
+        unawaited(_runSeedAutoUpdate());
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _bootError = 'Failed to initialize transit database: $e');
+    }
+  }
+
+  Future<void> _runSeedAutoUpdate() async {
+    if (_seedAutoUpdating || !mounted) return;
+    setState(() {
+      _seedAutoUpdating = true;
+      _seedAutoUpdateError = null;
+    });
+    try {
+      final res = await _updateManager.checkAndApplyUpdate();
+      if (!mounted) return;
+      if (res.isSuccess) {
+        setState(() {
+          _seedAutoUpdating = false;
+          _seedAutoUpdateError = null;
+          if (res.status == UpdateStatus.updated) {
+            _dbRevision++;
+          }
+        });
+      } else {
+        setState(() {
+          _seedAutoUpdating = false;
+          _seedAutoUpdateError = res.message;
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _seedAutoUpdating = false;
+        _seedAutoUpdateError = '$e';
+      });
     }
   }
 
@@ -203,36 +248,114 @@ class _HopHkAppState extends State<HopHkApp> {
               ),
             )
           : Scaffold(
-              body: IndexedStack(
-                index: _selectedTab,
+              body: Column(
                 children: [
-                  RouteSearchScreen(
-                    databaseManager: _dbManager,
-                    repository: _repository,
-                    updateManager: _updateManager,
-                    etaCoordinator: _etaCoordinator,
-                  ),
-                  JourneyPlannerScreen(
-                    databaseManager: _dbManager,
-                    repository: _repository,
-                    etaCoordinator: _etaCoordinator,
-                    placeSearchService: _placeSearchService,
-                    disruptionCoordinator: _disruptionCoordinator,
-                    typhoonWarningService: _typhoonWarningService,
-                    externalOrigin: _plannerExternalOrigin,
-                    externalDestination: _plannerExternalDestination,
-                    externalOriginPlace: _plannerExternalOriginPlace,
-                    externalDestinationPlace: _plannerExternalDestinationPlace,
-                    externalEndpointSeq: _plannerExternalSeq,
-                  ),
-                  NearbyMapScreen(
-                    repository: _repository,
-                    etaCoordinator: _etaCoordinator,
-                    placeSearchService: _placeSearchService,
-                    onSetPlannerOrigin: _setPlannerOrigin,
-                    onSetPlannerDestination: _setPlannerDestination,
-                    onSetPlannerOriginPlace: _setPlannerOriginPlace,
-                    onSetPlannerDestinationPlace: _setPlannerDestinationPlace,
+                  if (_seedAutoUpdating)
+                    SafeArea(
+                      bottom: false,
+                      child: Container(
+                        key: const Key('seed_auto_update_banner'),
+                        width: double.infinity,
+                        color: const Color(0xFFE0F2FE),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        child: const Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Downloading live Hong Kong transit data...',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF075985),
+                              ),
+                            ),
+                            SizedBox(height: 6),
+                            LinearProgressIndicator(minHeight: 3),
+                          ],
+                        ),
+                      ),
+                    )
+                  else if (_seedAutoUpdateError != null)
+                    SafeArea(
+                      bottom: false,
+                      child: Container(
+                        key: const Key('seed_auto_update_error_banner'),
+                        width: double.infinity,
+                        color: const Color(0xFFFEF3C7),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.cloud_off_outlined,
+                              size: 16,
+                              color: Color(0xFF92400E),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Using sample data. Update failed: $_seedAutoUpdateError',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF92400E),
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              key: const Key('seed_auto_update_retry_button'),
+                              onPressed: _runSeedAutoUpdate,
+                              child: const Text('Retry'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  Expanded(
+                    child: IndexedStack(
+                      index: _selectedTab,
+                      children: [
+                        RouteSearchScreen(
+                          databaseManager: _dbManager,
+                          repository: _repository,
+                          updateManager: _updateManager,
+                          etaCoordinator: _etaCoordinator,
+                          dbRevision: _dbRevision,
+                          permissionSource: widget.permissionSource ??
+                              const PlatformReminderNotifier(),
+                        ),
+                        JourneyPlannerScreen(
+                          databaseManager: _dbManager,
+                          repository: _repository,
+                          etaCoordinator: _etaCoordinator,
+                          placeSearchService: _placeSearchService,
+                          disruptionCoordinator: _disruptionCoordinator,
+                          typhoonWarningService: _typhoonWarningService,
+                          externalOrigin: _plannerExternalOrigin,
+                          externalDestination: _plannerExternalDestination,
+                          externalOriginPlace: _plannerExternalOriginPlace,
+                          externalDestinationPlace:
+                              _plannerExternalDestinationPlace,
+                          externalEndpointSeq: _plannerExternalSeq,
+                        ),
+                        NearbyMapScreen(
+                          repository: _repository,
+                          etaCoordinator: _etaCoordinator,
+                          placeSearchService: _placeSearchService,
+                          onSetPlannerOrigin: _setPlannerOrigin,
+                          onSetPlannerDestination: _setPlannerDestination,
+                          onSetPlannerOriginPlace: _setPlannerOriginPlace,
+                          onSetPlannerDestinationPlace:
+                              _setPlannerDestinationPlace,
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),

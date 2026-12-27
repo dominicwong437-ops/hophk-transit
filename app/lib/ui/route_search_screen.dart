@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../config/app_config.dart';
 import '../data/app_preferences.dart';
 import '../data/database_manager.dart';
 import '../data/models.dart';
@@ -7,7 +8,9 @@ import '../data/transit_repository.dart';
 import '../data/update_manager.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
+import '../reminders/journey_reminder_service.dart';
 import 'route_detail_screen.dart';
+import 'settings_screen.dart';
 import 'theme.dart';
 import 'widgets/eta_status_chip.dart';
 import 'widgets/operator_badge.dart';
@@ -23,6 +26,8 @@ class RouteSearchScreen extends StatefulWidget {
     required this.etaCoordinator,
     this.initialQuery = '',
     this.initialOperatorFilter = 'ALL',
+    this.dbRevision = 0,
+    this.permissionSource = const PlatformReminderNotifier(),
   });
 
   final DatabaseManager databaseManager;
@@ -31,6 +36,8 @@ class RouteSearchScreen extends StatefulWidget {
   final EtaCoordinator etaCoordinator;
   final String initialQuery;
   final String initialOperatorFilter;
+  final int dbRevision;
+  final NotificationPermissionSource permissionSource;
 
   @override
   State<RouteSearchScreen> createState() => _RouteSearchScreenState();
@@ -66,6 +73,14 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
     _searchController = TextEditingController(text: widget.initialQuery);
     _selectedOperator = widget.initialOperatorFilter;
     _runSearch();
+  }
+
+  @override
+  void didUpdateWidget(covariant RouteSearchScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.dbRevision != oldWidget.dbRevision) {
+      _runSearch();
+    }
   }
 
   @override
@@ -187,6 +202,23 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                     ),
                   )
                 : const Icon(Icons.system_update_alt),
+          ),
+          IconButton(
+            key: const Key('open_settings_button'),
+            tooltip: 'Settings & reminder permissions',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => SettingsScreen(
+                    permissionSource: widget.permissionSource,
+                    databaseManager: widget.databaseManager,
+                    updateManager: widget.updateManager,
+                    onDataUpdated: _runSearch,
+                  ),
+                ),
+              );
+            },
+            icon: const Icon(Icons.settings_outlined),
           ),
         ],
       ),
@@ -342,12 +374,56 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
                 : _routes.isEmpty
-                ? const Center(
+                ? Center(
                     child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text(
-                        'No matching routes or stops found.',
-                        style: TextStyle(fontSize: 14, color: Color(0xFF475569)),
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        key: const Key('empty_search_state'),
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.search_off_outlined,
+                            size: 36,
+                            color: Colors.grey.shade500,
+                          ),
+                          const SizedBox(height: 10),
+                          const Text(
+                            'No matching routes or stops found.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF334155),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Active data: ${ver.dataVersion}${ver.isSeed || ver.dataVersion == AppConfig.seedDataVersion ? ' (sample/fixture DB)' : ''}',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          FilledButton.icon(
+                            key: const Key('empty_search_update_button'),
+                            onPressed: _updating ? null : _checkForUpdates,
+                            icon: _updating
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(Icons.system_update_alt),
+                            label: Text(
+                              _updating ? 'Updating...' : 'Update transit data',
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   )

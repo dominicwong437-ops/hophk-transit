@@ -33,6 +33,16 @@ enum AlarmSchedulingMode { exact, inexactFallback }
 
 enum ReminderPermissionResult { granted, denied }
 
+enum NotificationPermissionStatus { granted, denied, permanentlyDenied }
+
+abstract class NotificationPermissionSource {
+  Future<NotificationPermissionStatus> getNotificationPermissionStatus();
+  Future<ReminderPermissionResult> requestNotificationPermission();
+  Future<bool> canScheduleExactAlarms();
+  Future<void> openAppSettings();
+  Future<void> openExactAlarmSettings();
+}
+
 class ReminderPosition {
   const ReminderPosition({
     required this.lat,
@@ -119,11 +129,31 @@ abstract class ReminderNotifier {
 
 /// Real Android MethodChannel notifier (`app.hophk.hophk_transit/reminders`) with
 /// graceful in-app vibration fallback when the platform channel is unavailable (e.g. tests).
-class PlatformReminderNotifier implements ReminderNotifier {
+class PlatformReminderNotifier
+    implements ReminderNotifier, NotificationPermissionSource {
   const PlatformReminderNotifier();
 
   static const MethodChannel _channel =
       MethodChannel('app.hophk.hophk_transit/reminders');
+
+  @override
+  Future<NotificationPermissionStatus> getNotificationPermissionStatus() async {
+    try {
+      final raw =
+          await _channel.invokeMethod<String>('getNotificationPermissionStatus');
+      switch (raw) {
+        case 'granted':
+          return NotificationPermissionStatus.granted;
+        case 'permanentlyDenied':
+          return NotificationPermissionStatus.permanentlyDenied;
+        case 'denied':
+        default:
+          return NotificationPermissionStatus.denied;
+      }
+    } catch (_) {
+      return NotificationPermissionStatus.denied;
+    }
+  }
 
   @override
   Future<ReminderPermissionResult> requestNotificationPermission() async {
@@ -144,6 +174,20 @@ class PlatformReminderNotifier implements ReminderNotifier {
     } catch (_) {
       return false;
     }
+  }
+
+  @override
+  Future<void> openAppSettings() async {
+    try {
+      await _channel.invokeMethod<void>('openAppSettings');
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> openExactAlarmSettings() async {
+    try {
+      await _channel.invokeMethod<void>('openExactAlarmSettings');
+    } catch (_) {}
   }
 
   @override
@@ -185,13 +229,24 @@ class PlatformReminderNotifier implements ReminderNotifier {
 }
 
 /// Default in-app notifier using Flutter HapticFeedback.vibrate() + inexact fallback.
-class DefaultInAppReminderNotifier implements ReminderNotifier {
+class DefaultInAppReminderNotifier
+    implements ReminderNotifier, NotificationPermissionSource {
+  @override
+  Future<NotificationPermissionStatus> getNotificationPermissionStatus() async =>
+      NotificationPermissionStatus.granted;
+
   @override
   Future<ReminderPermissionResult> requestNotificationPermission() async =>
       ReminderPermissionResult.granted;
 
   @override
   Future<bool> canScheduleExactAlarms() async => false;
+
+  @override
+  Future<void> openAppSettings() async {}
+
+  @override
+  Future<void> openExactAlarmSettings() async {}
 
   @override
   Future<void> triggerImmediate({required String title, required String body}) async {

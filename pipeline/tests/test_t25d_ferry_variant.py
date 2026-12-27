@@ -15,15 +15,15 @@ def test_real_seed_loads_and_central_cheung_chau_ord_vs_fast_golden():
     conn = sqlite3.connect(":memory:")
     report = load_ferry_variants_to_sqlite(conn, seed_path=DEFAULT_SEED_PATH)
     assert report["quarantine"] == []
-    assert report["source_count"] == 7
+    assert report["source_count"] == 8
     assert report["by_confidence"] == {"operator_web": report["variant_count"]}
-    assert set(report["by_route"].keys()) == {"7005", "7006", "7007", "7008", "7009", "7014"}
+    assert set(report["by_route"].keys()) == {"7005", "7006", "7007", "7008", "7009", "7014", "7030", "7031"}
 
-    # All official effective_from dates updated (2026-04-01; sunferry_mw 2026-08-10 per TD)
+    # All official effective_from dates updated (2026-04-01; sunferry_mw 2026-08-10; starferry 2023-04-03)
     eff_dates = conn.execute(
         "SELECT source_url, effective_from FROM ferry_variant_source"
     ).fetchall()
-    assert all(eff in ("2026-04-01", "2026-08-10") for _, eff in eff_dates), eff_dates
+    assert all(eff in ("2026-04-01", "2026-08-10", "2023-04-03") for _, eff in eff_dates), eff_dates
 
     # Every row has non-empty from_stop_code and to_stop_code
     empty_segs = conn.execute(
@@ -287,5 +287,5 @@ def test_build_db_populates_isolated_ferry_variant_counts(tmp_path: Path):
     out_db = tmp_path / "hophk_t25d.db"
     out_mf = tmp_path / "manifest.json"
     mf = build_database(out_db, out_mf, data_version="20261227T024000Z")
-    assert mf["table_counts"]["ferry_variant"] == 48
-    assert mf["table_counts"]["ferry_variant_source"] == 7
+    assert mf["table_counts"]["ferry_variant"] == 66
+    assert mf["table_counts"]["ferry_variant_source"] == 8

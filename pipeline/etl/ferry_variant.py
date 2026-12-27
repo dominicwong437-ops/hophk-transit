@@ -31,7 +31,7 @@ ALLOWED_CONFIDENCE = frozenset({"operator_web", "community_wiki"})
 CONFIDENCE_RANK = {"community_wiki": 1, "operator_web": 2}
 ALLOWED_BOUNDS = frozenset({"O", "I"})
 ALLOWED_VARIANTS = frozenset({"ORD", "FAST"})
-ALLOWED_CLASSES = frozenset({"STD", "DELUXE"})
+ALLOWED_CLASSES = frozenset({"STD", "DELUXE", "UPPER", "LOWER"})
 ALLOWED_DAY_TYPES = frozenset({"WEEKDAY", "SAT", "SUN_PH"})
 
 MAX_FARE_CENTS = 100_000

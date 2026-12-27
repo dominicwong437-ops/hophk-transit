@@ -1597,6 +1597,19 @@ class _ItineraryCard extends StatelessWidget {
                       ),
                     ),
                   ),
+                if (tLeg.upperDeckFareCents != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      '上層 HK\$${(tLeg.upperDeckFareCents! / 100).toStringAsFixed(1)}',
+                      key: Key('ferry_upper_fare_${tLeg.routeCode}'),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF64748B),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
                 const SizedBox(height: 3),
                 Wrap(
                   spacing: 8,

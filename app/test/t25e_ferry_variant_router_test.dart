@@ -217,4 +217,49 @@ void main() {
     expect(cenLeg.ferryVariantCode, isNull);
     expect(cenLeg.adultFareCents, isNull); // must NOT misapply PC-HLC $21 fare to Central-HLC
   });
+
+  test('Star Ferry 7030 uses LOWER cheapest + UPPER line; 7031 Wan Chai uses UPPER single fare', () {
+    final graph = RoutingGraph(
+      stops: const [
+        RoutingStop(stopUid: 'FERRY:101119', operatorCode: 'FERRY', mode: 'FERRY', stopCode: '101119', nameZh: '尖沙咀天星碼頭', nameEn: 'TST Star Ferry Pier', lat: 22.2938, lon: 114.1686),
+        RoutingStop(stopUid: 'FERRY:101339', operatorCode: 'FERRY', mode: 'FERRY', stopCode: '101339', nameZh: '中環7號碼頭', nameEn: 'Central Pier 7', lat: 22.2870, lon: 114.1612),
+        RoutingStop(stopUid: 'FERRY:101118', operatorCode: 'FERRY', mode: 'FERRY', stopCode: '101118', nameZh: '灣仔碼頭', nameEn: 'Wan Chai Pier', lat: 22.2830, lon: 114.1750),
+      ],
+      routes: const [
+        RoutingRoute(routeUid: 'FERRY:7030:O:1', operatorCode: 'FERRY', mode: 'FERRY', routeCode: '7030', bound: 'O', svcType: '1', origZh: '尖沙咀', origEn: 'Tsim Sha Tsui', destZh: '中環', destEn: 'Central'),
+        RoutingRoute(routeUid: 'FERRY:7031:O:1', operatorCode: 'FERRY', mode: 'FERRY', routeCode: '7031', bound: 'O', svcType: '1', origZh: '尖沙咀', origEn: 'Tsim Sha Tsui', destZh: '灣仔', destEn: 'Wan Chai'),
+      ],
+      routeStops: const [
+        RoutingRouteStop(routeUid: 'FERRY:7030:O:1', seq: 1, stopUid: 'FERRY:101119', schedOffsetSec: 0),
+        RoutingRouteStop(routeUid: 'FERRY:7030:O:1', seq: 2, stopUid: 'FERRY:101339', schedOffsetSec: 540),
+        RoutingRouteStop(routeUid: 'FERRY:7031:O:1', seq: 1, stopUid: 'FERRY:101119', schedOffsetSec: 0),
+        RoutingRouteStop(routeUid: 'FERRY:7031:O:1', seq: 2, stopUid: 'FERRY:101118', schedOffsetSec: 480),
+      ],
+      ferryVariants: const [
+        RoutingFerryVariant(routeCode: '7030', bound: 'O', fromStopCode: '101119', toStopCode: '101339', variantCode: 'ORD', fareClass: 'UPPER', dayType: 'WEEKDAY', fareFullCents: 500, concessionEligible: true, durationMinSec: 540, durationMaxSec: 540),
+        RoutingFerryVariant(routeCode: '7030', bound: 'O', fromStopCode: '101119', toStopCode: '101339', variantCode: 'ORD', fareClass: 'LOWER', dayType: 'WEEKDAY', fareFullCents: 400, concessionEligible: true, durationMinSec: 540, durationMaxSec: 540),
+        RoutingFerryVariant(routeCode: '7031', bound: 'O', fromStopCode: '101119', toStopCode: '101118', variantCode: 'ORD', fareClass: 'UPPER', dayType: 'WEEKDAY', fareFullCents: 500, concessionEligible: true, durationMinSec: 480, durationMaxSec: 480),
+      ],
+    );
+
+    final resCen = JourneyRouter(graph).plan(RoutingQuery(
+      origin: VenueAnchor.centroid(id: 'TST', nameEn: 'TST', lat: 22.2938, lon: 114.1686),
+      destination: VenueAnchor.centroid(id: 'CEN7', nameEn: 'Central Pier 7', lat: 22.2870, lon: 114.1612),
+      departureTime: DateTime(2026, 12, 28, 10, 0),
+    ));
+    final legCen = resCen.itineraries.first.legs.whereType<TransitLeg>().first;
+    expect(legCen.adultFareCents, 400); // LOWER cheapest
+    expect(legCen.upperDeckFareCents, 500); // UPPER shown as fare-class line
+    expect(legCen.inVehicleSec, 540);
+
+    final resWc = JourneyRouter(graph).plan(RoutingQuery(
+      origin: VenueAnchor.centroid(id: 'TST', nameEn: 'TST', lat: 22.2938, lon: 114.1686),
+      destination: VenueAnchor.centroid(id: 'WC', nameEn: 'Wan Chai Pier', lat: 22.2830, lon: 114.1750),
+      departureTime: DateTime(2026, 12, 28, 10, 0),
+    ));
+    final legWc = resWc.itineraries.first.legs.whereType<TransitLeg>().first;
+    expect(legWc.adultFareCents, 500); // UPPER single fare
+    expect(legWc.upperDeckFareCents, isNull); // no duplicate line
+    expect(legWc.inVehicleSec, 480);
+  });
 }

@@ -863,12 +863,21 @@ class JourneyRouter {
                   final vRows = entry.value;
                   final stdRow = vRows.cast<RoutingFerryVariant?>().firstWhere(
                         (r) => r?.fareClass == 'STD',
-                        orElse: () => vRows.first,
+                        orElse: () => vRows.cast<RoutingFerryVariant?>().firstWhere(
+                              (r) => r?.fareClass == 'LOWER',
+                              orElse: () => vRows.first,
+                            ),
                       )!;
                   final deluxeRow = vRows.cast<RoutingFerryVariant?>().firstWhere(
                         (r) => r?.fareClass == 'DELUXE',
                         orElse: () => null,
                       );
+                  final upperRow = stdRow.fareClass == 'LOWER'
+                      ? vRows.cast<RoutingFerryVariant?>().firstWhere(
+                            (r) => r?.fareClass == 'UPPER',
+                            orElse: () => null,
+                          )
+                      : null;
                   // First/last gating per variant when published.
                   if (stdRow.firstTime != null && stdRow.lastTime != null) {
                     final fSec = parseServiceSeconds(stdRow.firstTime);
@@ -935,6 +944,7 @@ class JourneyRouter {
                       deluxeFareCents: deluxeRow?.fareFullCents,
                       deluxeConcessionExcluded:
                           deluxeRow != null && deluxeRow.concessionEligible == false,
+                      upperDeckFareCents: upperRow?.fareFullCents,
                     ),
                     inVehSec: math.max(30, vInVeh),
                     fareCents: vComputed.finalFareCents,

@@ -1,6 +1,6 @@
 # HopHK Transit — Project State
 
-- **last_seq:** 28 (room `DWZpShJrE598`; prior rooms `BkdeeBU6RLb1` closed at seq 60, `UtflIiO0IsYI` handover-archived at seq 85, `66YxwAI1DENA` closed at seq 54, `8KuLXDDOrzyh` closed at seq 40)
+- **last_seq:** 33 (room `DWZpShJrE598`; prior rooms `BkdeeBU6RLb1` closed at seq 60, `UtflIiO0IsYI` handover-archived at seq 85, `66YxwAI1DENA` closed at seq 54, `8KuLXDDOrzyh` closed at seq 40)
 - **updated_at:** 2026-12-27
 
 ## Locked Decisions
@@ -61,4 +61,5 @@
 | T25b | NLB `HOLIDAY` + Saturday `WEEKDAY`/`WK` `_dayTypePriority` fix + discriminating tests; live TD GTFS ferry spike (`0/58` ferry routes have duration spread `>=10 min`; `252` ferry `fare_rules` rows) -> STOP & REPORT GATE | PASS / CLOSED (`476825a`, dual PASS `BkdeeBU6RLb1 seq 50+52`; Doll chose A+B) |
 | T25c | Option A: `tram_ferry.py` `fare_stage` (TD GTFS `fare_rules`/`fare_attributes`) + `first_last` per `day_type` + `route_stop.sched_offset_sec` (DDL v3, v2 LKG loader compat, router offset diff w/ `5.8 m/s` fallback); Option B: official source audit; reconciled live dry-run (`FERRY 240+12+0=252`, `103/104` missing `FERRY:7000029:O:1`) | PASS / CLOSED (`369dc48`, dual PASS `DWZpShJrE598 seq 12–13`) |
 | T25d | Isolated ferry variant supplement (`ferry_variant_seed.json`, `ferry_variant_source` + `ferry_variant` DDL v3, segment keys, TD `service_details` durations, `7007`/`7009` `FAST`, `7014` PC↔HLC null round-trip) | PASS / CLOSED (`19e6b75`, dual PASS `DWZpShJrE598 seq 27–28`) |
-| T25e | Ferry variant wiring: `td_service_details` provenance tidy, optional `ferry_variant` loader (v2 LKG safe), competing `7005` `ORD`/`FAST` legs + `DELUXE` JoyYou-excluded option, `7014` segment guard, UI `快船`/`普通船` + `豪華位` | IN REVIEW (`DWZpShJrE598`; NO T26, NO v3 publish, NO `.pmtiles`) |
+| T25e | Ferry variant wiring: `td_service_details` provenance tidy, optional `ferry_variant` loader (v2 LKG safe), competing `7005` `ORD`/`FAST` legs + `DELUXE` JoyYou-excluded option, `7014` segment guard, UI `快船`/`普通船` + `豪華位` | PASS / CLOSED (`2443ea7`, dual PASS `DWZpShJrE598 seq 30+32`) |
+| T25f | Star Ferry upper/lower deck (`7030` `UPPER`/`LOWER` Mon–Fri `$5.0/$4.0`, Sat–Sun–PH `$6.5/$5.6`; `7031` upper-only `$5.0/$6.5`), DDL v3 `fare_class` CHECK, router `LOWER` cheapest + `上層 HK$X.X` line; `2027-01-25` increase flagged in seed gaps | IN REVIEW (`DWZpShJrE598`; NO T26, NO v3 publish, NO `.pmtiles`) |

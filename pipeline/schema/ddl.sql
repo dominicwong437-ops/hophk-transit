@@ -266,7 +266,7 @@ CREATE TABLE IF NOT EXISTS ferry_variant (
     from_stop_code TEXT NOT NULL,
     to_stop_code TEXT NOT NULL,
     variant_code TEXT NOT NULL CHECK (variant_code IN ('ORD', 'FAST')),
-    fare_class TEXT NOT NULL CHECK (fare_class IN ('STD', 'DELUXE')),
+    fare_class TEXT NOT NULL CHECK (fare_class IN ('STD', 'DELUXE', 'UPPER', 'LOWER')),
     day_type TEXT NOT NULL CHECK (day_type IN ('WEEKDAY', 'SAT', 'SUN_PH')),
     fare_full_cents INTEGER NOT NULL CHECK (fare_full_cents >= 0),
     fare_half_cents INTEGER CHECK (fare_half_cents IS NULL OR fare_half_cents >= 0),

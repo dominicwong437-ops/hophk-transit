@@ -624,6 +624,7 @@ class TransitLeg extends JourneyLeg {
     this.ferryVariantCode,
     this.deluxeFareCents,
     this.deluxeConcessionExcluded = false,
+    this.upperDeckFareCents,
     this.timeLabel = TimeLabel.estimated,
   });
 
@@ -670,6 +671,7 @@ class TransitLeg extends JourneyLeg {
   final String? ferryVariantCode;
   final int? deluxeFareCents;
   final bool deluxeConcessionExcluded;
+  final int? upperDeckFareCents;
   final TimeLabel timeLabel;
 
   @override

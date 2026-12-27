@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:sqflite_common_ffi/sqflite_common_ffi.dart';
 
 import 'data/app_preferences.dart';
 import 'data/database_manager.dart';
@@ -17,6 +18,8 @@ import 'ui/theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
   runApp(const HopHkApp());
 }
 

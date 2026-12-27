@@ -129,6 +129,13 @@ class DatabaseManager {
   Directory? _rootDir;
   Database? _db;
   _ActivePointerState? _pointerState;
+  bool fts5Available = true;
+
+  /// Returns true ONLY when the SQLite error specifically indicates the FTS5
+  /// virtual-table module is unavailable (not corruption or missing tables).
+  static bool isMissingFts5ModuleError(Object error) {
+    return error.toString().toLowerCase().contains('no such module: fts5');
+  }
 
   static const List<String> _requiredTables = [
     'route',
@@ -377,8 +384,20 @@ class DatabaseManager {
         }
       }
 
-      // Probe FTS5 virtual table readability.
-      await conn.rawQuery('SELECT COUNT(*) AS c FROM stop_fts;');
+      // Probe FTS5 virtual table readability. Tolerate ONLY missing fts5 module
+      // (defence-in-depth fallback); genuine corruption/missing tables still fail.
+      try {
+        await conn.rawQuery('SELECT COUNT(*) AS c FROM stop_fts;');
+        fts5Available = true;
+      } catch (e) {
+        if (isMissingFts5ModuleError(e)) {
+          fts5Available = false;
+          // ignore: avoid_print
+          print('[DatabaseManager] WARNING: FTS5 module unavailable; search will fall back to LIKE ($e)');
+        } else {
+          rethrow;
+        }
+      }
     } on DatabaseIntegrityException {
       rethrow;
     } catch (e) {

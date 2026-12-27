@@ -622,6 +622,12 @@ class TransitRepository {
   /// urban queries never truncate alphabetically before clustering or sorting.
   static const int kMaxSpatialCandidateLimit = 30000;
 
+  /// Returns true ONLY when the SQLite error specifically indicates the R-Tree
+  /// virtual-table module is unavailable.
+  static bool isMissingRtreeModuleError(Object error) {
+    return error.toString().toLowerCase().contains('no such module: rtree');
+  }
+
   /// Queries active physical stops (exact poles never merged) intersecting the
   /// geographic bounding box via `stop_rtree` + `stop_rowid_map` + `stop`.
   ///
@@ -672,42 +678,62 @@ class TransitRepository {
       double loLon,
       double hiLon,
       int rowLimit,
-    ) {
+    ) async {
       final centerLat = (latLo + latHi) * 0.5;
       final centerLon = (loLon + hiLon) * 0.5;
       final cosLat = math.cos(centerLat * math.pi / 180.0);
       final cosLatSq = cosLat * cosLat;
-      return _db.rawQuery(
-        '''
-        SELECT s.stop_uid, s.operator, s.mode, s.stop_code,
-               s.name_zh, s.name_en, s.lat, s.lon, s.coord_source
-        FROM stop_rtree r
-        JOIN stop_rowid_map m ON m.rowid = r.id
-        JOIN stop s ON s.stop_uid = m.stop_uid
-        WHERE s.active = 1
-          AND r.max_lat >= ?
-          AND r.min_lat <= ?
-          AND r.max_lon >= ?
-          AND r.min_lon <= ?
-          $modeClause
-        ORDER BY ((s.lat - ?) * (s.lat - ?) + (s.lon - ?) * (s.lon - ?) * ?) ASC,
-                 s.stop_uid ASC
-        LIMIT ?;
-        ''',
-        [
-          latLo,
-          latHi,
-          loLon,
-          hiLon,
-          if (normMode != null) ...[normMode, normMode],
-          centerLat,
-          centerLat,
-          centerLon,
-          centerLon,
-          cosLatSq,
-          rowLimit,
-        ],
-      );
+      final args = [
+        latLo,
+        latHi,
+        loLon,
+        hiLon,
+        if (normMode != null) ...[normMode, normMode],
+        centerLat,
+        centerLat,
+        centerLon,
+        centerLon,
+        cosLatSq,
+        rowLimit,
+      ];
+      try {
+        return await _db.rawQuery(
+          '''
+          SELECT s.stop_uid, s.operator, s.mode, s.stop_code,
+                 s.name_zh, s.name_en, s.lat, s.lon, s.coord_source
+          FROM stop_rtree r
+          JOIN stop_rowid_map m ON m.rowid = r.id
+          JOIN stop s ON s.stop_uid = m.stop_uid
+          WHERE s.active = 1
+            AND r.max_lat >= ?
+            AND r.min_lat <= ?
+            AND r.max_lon >= ?
+            AND r.min_lon <= ?
+            $modeClause
+          ORDER BY ((s.lat - ?) * (s.lat - ?) + (s.lon - ?) * (s.lon - ?) * ?) ASC,
+                   s.stop_uid ASC
+          LIMIT ?;
+          ''',
+          args,
+        );
+      } catch (e) {
+        if (!isMissingRtreeModuleError(e)) rethrow;
+        return _db.rawQuery(
+          '''
+          SELECT s.stop_uid, s.operator, s.mode, s.stop_code,
+                 s.name_zh, s.name_en, s.lat, s.lon, s.coord_source
+          FROM stop s
+          WHERE s.active = 1
+            AND s.lat BETWEEN ? AND ?
+            AND s.lon BETWEEN ? AND ?
+            $modeClause
+          ORDER BY ((s.lat - ?) * (s.lat - ?) + (s.lon - ?) * (s.lon - ?) * ?) ASC,
+                   s.stop_uid ASC
+          LIMIT ?;
+          ''',
+          args,
+        );
+      }
     }
 
     final List<Map<String, Object?>> rows;

@@ -1487,6 +1487,8 @@ class _ItineraryCard extends StatelessWidget {
           joyYouExcludedReasons.add('${leg.routeCode} deluxe class');
         } else if (leg.operatorCode == 'AEL') {
           joyYouExcludedReasons.add('${leg.routeCode} Airport Express');
+        } else if (leg.concessionExcluded) {
+          joyYouExcludedReasons.add('${leg.routeCode} (excluded route)');
         }
       }
     }
@@ -1530,9 +1532,11 @@ class _ItineraryCard extends StatelessWidget {
                   const SizedBox(width: 8),
                   Flexible(
                     child: Text(
+                      // Display pre-BBI per-leg fare so sum(displayed legs) - BBI == total.
                       leg.fareKnown && leg.fareCents != null
-                          ? 'HK\$${(leg.fareCents! / 100).toStringAsFixed(1)}'
+                          ? 'HK\$${((leg.fareCents! + leg.bbiAppliedCents) / 100).toStringAsFixed(1)}'
                           : 'Unknown fare',
+                      key: Key('fare_breakdown_leg_${leg.routeCode}'),
                       textAlign: TextAlign.end,
                       style: TextStyle(
                         fontSize: 11,

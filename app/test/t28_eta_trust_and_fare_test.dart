@@ -338,4 +338,189 @@ void main() {
     await tester.runAsync(() => dm.close());
     tempDir.deleteSync(recursive: true);
   });
+
+  testWidgets('T28-fix1: fare breakdown reconciles sum(legs) - BBI == total (Adult + JoyYou) and shows A-route exclusion', (tester) async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    late Directory tempDir;
+    late DatabaseManager dm;
+    await tester.runAsync(() async {
+      tempDir = Directory.systemTemp.createTempSync('hophk_t28f1_');
+      final seedBytes = await File('assets/seed/hophk_seed.db').readAsBytes();
+      dm = DatabaseManager(
+        dbFactory: databaseFactoryFfi,
+        rootDirectory: tempDir,
+        seedBytesLoader: () async => seedBytes,
+      );
+      await dm.initialize();
+    });
+    final repo = TransitRepository(dm);
+    final coord = _FakeEtaCoordinator((_, __) async => _liveResult(ts: DateTime.utc(2026, 12, 27, 4, 0, 0)));
+
+    // Case 1: Adult itinerary with BBI. Displayed pre-BBI legs: 10.0 + 6.0 - 2.0 = 14.0.
+    const adultItin = JourneyItinerary(
+      legs: [
+        TransitLeg(
+          routeUid: 'KMB:1:O:1',
+          operatorCode: 'KMB',
+          mode: 'bus',
+          routeCode: '1',
+          bound: 'O',
+          routeClass: RouteClass.regular,
+          fromStopUid: 'KMB:A',
+          fromStopName: 'Stop A',
+          toStopUid: 'KMB:B',
+          toStopName: 'Stop B',
+          fromSeq: 1,
+          toSeq: 2,
+          waitSec: 120,
+          inVehicleSec: 600,
+          fareCents: 1000,
+          fareKnown: true,
+        ),
+        TransitLeg(
+          routeUid: 'CTB:2:O:1',
+          operatorCode: 'CTB',
+          mode: 'bus',
+          routeCode: '2',
+          bound: 'O',
+          routeClass: RouteClass.regular,
+          fromStopUid: 'CTB:B',
+          fromStopName: 'Stop B',
+          toStopUid: 'CTB:C',
+          toStopName: 'Stop C',
+          fromSeq: 1,
+          toSeq: 2,
+          waitSec: 180,
+          inVehicleSec: 600,
+          fareCents: 400, // post-BBI (6.0 - 2.0)
+          fareKnown: true,
+          bbiAppliedCents: 200,
+        ),
+      ],
+      totalTimeSec: 1500,
+      totalWalkMeters: 50,
+      totalWalkSec: 40,
+      totalFareCents: 1400,
+      fareStatus: FareStatus.known,
+      fareProfile: FareProfile.adult,
+      transfers: 1,
+      signature: 't28f1-adult',
+    );
+
+    // Case 2: JoyYou itinerary with excluded A21 route + BBI leg.
+    // Displayed pre-BBI legs: A21=33.0 + 2=2.0 - 0.5 = 34.5.
+    const joyYouItin = JourneyItinerary(
+      legs: [
+        TransitLeg(
+          routeUid: 'CTB:A21:O:1',
+          operatorCode: 'CTB',
+          mode: 'bus',
+          routeCode: 'A21',
+          bound: 'O',
+          routeClass: RouteClass.airport,
+          fromStopUid: 'CTB:X',
+          fromStopName: 'Hung Hom',
+          toStopUid: 'CTB:Y',
+          toStopName: 'Airport',
+          fromSeq: 1,
+          toSeq: 5,
+          waitSec: 300,
+          inVehicleSec: 2400,
+          fareCents: 3300,
+          adultFareCents: 3300,
+          fareKnown: true,
+          concessionExcluded: true,
+        ),
+        TransitLeg(
+          routeUid: 'KMB:98D:O:1',
+          operatorCode: 'KMB',
+          mode: 'bus',
+          routeCode: '98D',
+          bound: 'O',
+          routeClass: RouteClass.regular,
+          fromStopUid: 'KMB:Y',
+          fromStopName: 'Y',
+          toStopUid: 'KMB:Z',
+          toStopName: 'Z',
+          fromSeq: 1,
+          toSeq: 3,
+          waitSec: 180,
+          inVehicleSec: 600,
+          fareCents: 150, // post-BBI (2.0 - 0.5)
+          adultFareCents: 1000,
+          fareKnown: true,
+          concessionApplied: true,
+          bbiAppliedCents: 50,
+        ),
+      ],
+      totalTimeSec: 3480,
+      totalWalkMeters: 80,
+      totalWalkSec: 65,
+      totalFareCents: 3450,
+      fareStatus: FareStatus.known,
+      fareProfile: FareProfile.joyYou,
+      transfers: 1,
+      signature: 't28f1-joyyou',
+    );
+
+    const stats = RoutingStats(
+      elapsedMicros: 500,
+      expandedStates: 2,
+      prunedSchedule: 0,
+      prunedBacktrack: 0,
+      prunedDominance: 0,
+      walkCacheHits: 0,
+      walkCacheMisses: 0,
+      candidatesBeforePareto: 2,
+    );
+
+    double parseHk(String s) => double.parse(s.replaceAll(RegExp(r'[^0-9.]'), ''));
+
+    // Verify Adult arithmetic
+    await tester.pumpWidget(
+      MaterialApp(
+        home: JourneyPlannerScreen(
+          databaseManager: dm,
+          repository: repo,
+          etaCoordinator: coord,
+          initialResult: const RoutingResult(itineraries: [adultItin], stats: stats),
+          enableEtaEnrichment: false,
+          autoRefreshInterval: Duration.zero,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final aLeg1 = parseHk(tester.widget<Text>(find.byKey(const Key('fare_breakdown_leg_1'))).data!);
+    final aLeg2 = parseHk(tester.widget<Text>(find.byKey(const Key('fare_breakdown_leg_2'))).data!);
+    final aBbi = parseHk(tester.widget<Text>(find.byKey(const Key('fare_breakdown_bbi'))).data!);
+    final aTotal = parseHk(tester.widget<Text>(find.byKey(const Key('fare_breakdown_total'))).data!);
+    expect(aLeg1 + aLeg2 - aBbi, closeTo(aTotal, 1e-6));
+
+    // Verify JoyYou arithmetic + A21 exclusion reason
+    await tester.pumpWidget(
+      MaterialApp(
+        home: JourneyPlannerScreen(
+          key: const ValueKey('t28f1_joyyou'),
+          databaseManager: dm,
+          repository: repo,
+          etaCoordinator: coord,
+          initialResult: const RoutingResult(itineraries: [joyYouItin], stats: stats),
+          enableEtaEnrichment: false,
+          autoRefreshInterval: Duration.zero,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final jLeg1 = parseHk(tester.widget<Text>(find.byKey(const Key('fare_breakdown_leg_A21'))).data!);
+    final jLeg2 = parseHk(tester.widget<Text>(find.byKey(const Key('fare_breakdown_leg_98D'))).data!);
+    final jBbi = parseHk(tester.widget<Text>(find.byKey(const Key('fare_breakdown_bbi'))).data!);
+    final jTotal = parseHk(tester.widget<Text>(find.byKey(const Key('fare_breakdown_total'))).data!);
+    expect(jLeg1 + jLeg2 - jBbi, closeTo(jTotal, 1e-6));
+    expect(find.byKey(const Key('fare_breakdown_joyyou_excluded')), findsOneWidget);
+    expect(find.textContaining('A21 (excluded route)'), findsOneWidget);
+
+    await tester.runAsync(() => dm.close());
+    tempDir.deleteSync(recursive: true);
+  });
 }

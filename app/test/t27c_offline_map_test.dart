@@ -25,12 +25,18 @@ Uint8List _fakePmTilesV3({int extraBytes = 64}) {
   return bytes;
 }
 
-OfflineMapManifest _manifestFor(Uint8List payload, {String? shaOverride, int? bytesOverride}) {
+OfflineMapManifest _manifestFor(
+  Uint8List payload, {
+  String? shaOverride,
+  int? bytesOverride,
+  String? urlOverride,
+}) {
   return OfflineMapManifest(
     schemaVersion: 1,
     packId: 'hk-protomaps-v1',
     version: '20261226',
-    url: 'https://example.com/hk_z10_z15.pmtiles',
+    url: urlOverride ??
+        'https://github.com/dominicwong437-ops/hophk-transit/releases/download/map-v1/hk_z10_z15.pmtiles',
     bytes: bytesOverride ?? payload.length,
     sha256: shaOverride ?? sha256.convert(payload).toString(),
     bbox: const [113.82, 22.14, 114.45, 22.58],
@@ -240,5 +246,128 @@ void main() {
 
     mgr.dispose();
     await tester.runAsync(() => dm.close());
+  });
+
+  test('T27c-fix1: rejects HTTP and arbitrary hosts and >40MB manifest bytes', () async {
+    final payload = _fakePmTilesV3(extraBytes: 32);
+    final good = _manifestFor(payload).toJson();
+
+    // Cleartext HTTP rejected
+    expect(
+      () => OfflineMapManifest.fromJson({
+        ...good,
+        'url': 'http://github.com/dominicwong437-ops/hophk-transit/releases/download/map-v1/hk.pmtiles',
+      }),
+      throwsFormatException,
+    );
+    // Arbitrary HTTPS host rejected
+    expect(
+      () => OfflineMapManifest.fromJson({
+        ...good,
+        'url': 'https://evil.example.com/hk.pmtiles',
+      }),
+      throwsFormatException,
+    );
+    // >40 MB cap rejected (even though previously 80 MB was allowed)
+    expect(
+      () => OfflineMapManifest.fromJson({
+        ...good,
+        'bytes': AppConfig.offlineMapDefaultMaxBytes + 1,
+      }),
+      throwsFormatException,
+    );
+
+    // GitHub Pages URL for this repo IS allowed
+    final pagesManifest = OfflineMapManifest.fromJson({
+      ...good,
+      'url': 'https://dominicwong437-ops.github.io/hophk-transit/v1/hk.pmtiles',
+    });
+    expect(pagesManifest.url, contains('dominicwong437-ops.github.io'));
+
+    // Defense-in-depth in downloadPack() for direct constructor bypass
+    final badManifest = _manifestFor(payload, urlOverride: 'https://evil.example.com/hk.pmtiles');
+    var requests = 0;
+    final client = MockClient((_) async {
+      requests++;
+      return http.Response('nope', 200);
+    });
+    final mgr = OfflineMapManager(
+      mapsDirProvider: () async => Directory(p.join(tempDir.path, 'maps')),
+      client: client,
+    );
+    expect(await mgr.downloadPack(badManifest), isFalse);
+    expect(requests, 0);
+    mgr.dispose();
+  });
+
+  test('T27c-fix1: aborts oversize stream immediately and cleans .tmp', () async {
+    final payload = _fakePmTilesV3(extraBytes: 64);
+    final manifest = _manifestFor(payload);
+    final mapsDir = Directory(p.join(tempDir.path, 'maps'));
+    final client = MockClient.streaming((req, _) async {
+      final controller = StreamController<List<int>>();
+      controller.add(payload); // == manifest.bytes
+      controller.add(Uint8List(16)); // exceeds manifest.bytes!
+      controller.close();
+      return http.StreamedResponse(controller.stream, 200);
+    });
+    final mgr = OfflineMapManager(
+      mapsDirProvider: () async => mapsDir,
+      client: client,
+    );
+    final ok = await mgr.downloadPack(manifest);
+    expect(ok, isFalse);
+    expect(mgr.state.status, OfflineMapStatus.error);
+    expect(mgr.state.errorMessage, contains('exceeded allowed size'));
+    expect(await File(p.join(mapsDir.path, OfflineMapManager.tmpFileName)).exists(), isFalse);
+    mgr.dispose();
+  });
+
+  test('T27c-fix1: initialize() rejects truncated file with valid PMTiles header', () async {
+    final fullPayload = _fakePmTilesV3(extraBytes: 256);
+    final manifest = _manifestFor(fullPayload);
+    final mapsDir = Directory(p.join(tempDir.path, 'maps'));
+    await mapsDir.create(recursive: true);
+
+    // Truncated file that still starts with valid PMTiles\x03 magic and >= 127 bytes.
+    final truncated = fullPayload.sublist(0, fullPayload.length - 40);
+    await File(p.join(mapsDir.path, OfflineMapManager.packFileName)).writeAsBytes(truncated);
+    await File(p.join(mapsDir.path, OfflineMapManager.manifestFileName))
+        .writeAsString(jsonEncode(manifest.toJson()));
+
+    final mgr = OfflineMapManager(mapsDirProvider: () async => mapsDir);
+    await mgr.initialize();
+    expect(mgr.state.status, OfflineMapStatus.corrupt);
+    expect(mgr.state.errorMessage, contains('truncated'));
+
+    // Also reject same-length file with flipped byte (SHA-256 mismatch on init).
+    final flipped = Uint8List.fromList(fullPayload)..[140] ^= 0xAA;
+    await File(p.join(mapsDir.path, OfflineMapManager.packFileName)).writeAsBytes(flipped);
+    await mgr.initialize();
+    expect(mgr.state.status, OfflineMapStatus.corrupt);
+    expect(mgr.state.errorMessage, contains('SHA-256'));
+    mgr.dispose();
+  });
+
+  test('T27c-fix1: stream timeout aborts cleanly and removes .tmp', () async {
+    final payload = _fakePmTilesV3(extraBytes: 64);
+    final manifest = _manifestFor(payload);
+    final mapsDir = Directory(p.join(tempDir.path, 'maps'));
+    final client = MockClient.streaming((req, _) async {
+      final controller = StreamController<List<int>>();
+      controller.add(payload.sublist(0, 32));
+      // Intentionally never closes -> triggers streamTimeout.
+      return http.StreamedResponse(controller.stream, 200);
+    });
+    final mgr = OfflineMapManager(
+      mapsDirProvider: () async => mapsDir,
+      client: client,
+      streamTimeout: const Duration(milliseconds: 60),
+    );
+    final ok = await mgr.downloadPack(manifest);
+    expect(ok, isFalse);
+    expect(mgr.state.status, OfflineMapStatus.error);
+    expect(await File(p.join(mapsDir.path, OfflineMapManager.tmpFileName)).exists(), isFalse);
+    mgr.dispose();
   });
 }

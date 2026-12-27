@@ -19,8 +19,19 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../config/app_config.dart';
+import 'package:hophk_transit/data/manifest_verifier.dart';
 
 enum OfflineMapStatus { absent, downloading, ready, corrupt, error }
+
+/// Restricts offline map pack URLs to HTTPS on this repo's GitHub Pages or Releases,
+/// reusing the exact allowlist of [ManifestVerifier].
+Uri validateOfflineMapUrl(String rawUrl) {
+  final verifier = ManifestVerifier(
+    keyRegistry: AppConfig.defaultPinnedKeyRegistry(),
+    githubRepository: AppConfig.githubRepository,
+  );
+  return verifier.validateRemoteUrl(rawUrl, label: 'offline map url');
+}
 
 class OfflineMapManifest {
   const OfflineMapManifest({
@@ -77,11 +88,18 @@ class OfflineMapManifest {
     if (version is! String || version.isEmpty) {
       throw const FormatException('Missing version');
     }
-    if (url is! String || !url.startsWith('http')) {
+    if (url is! String) {
       throw const FormatException('Invalid url');
     }
-    if (bytes is! int || bytes <= 0 || bytes > AppConfig.offlineMapDefaultMaxBytes * 2) {
-      throw FormatException('Invalid bytes: $bytes');
+    try {
+      validateOfflineMapUrl(url);
+    } on ManifestVerificationException catch (e) {
+      throw FormatException(e.message);
+    }
+    if (bytes is! int || bytes <= 0 || bytes > AppConfig.offlineMapDefaultMaxBytes) {
+      throw FormatException(
+        'Invalid bytes: $bytes (max ${AppConfig.offlineMapDefaultMaxBytes})',
+      );
     }
     if (sha is! String || !_sha256Hex.hasMatch(sha.toLowerCase())) {
       throw const FormatException('Invalid sha256');
@@ -171,6 +189,7 @@ class OfflineMapManager extends ChangeNotifier {
     http.Client? client,
     Future<bool> Function(File file)? archiveValidator,
     this.manifestUrl = AppConfig.offlineMapManifestUrl,
+    this.streamTimeout = AppConfig.updateHttpTimeout,
   })  : _mapsDirProvider = mapsDirProvider ?? _defaultMapsDir,
         _client = client,
         _archiveValidator = archiveValidator ?? defaultValidatePmTilesHeader;
@@ -183,6 +202,7 @@ class OfflineMapManager extends ChangeNotifier {
   final http.Client? _client;
   final Future<bool> Function(File file) _archiveValidator;
   final String manifestUrl;
+  final Duration streamTimeout;
 
   OfflineMapState _state = const OfflineMapState(status: OfflineMapStatus.absent);
   OfflineMapState get state => _state;
@@ -264,13 +284,59 @@ class OfflineMapManager extends ChangeNotifier {
 
     OfflineMapManifest? manifest;
     final metaFile = File(p.join(dir.path, manifestFileName));
-    if (await metaFile.exists()) {
-      try {
-        final decoded = jsonDecode(await metaFile.readAsString());
-        if (decoded is Map<String, dynamic>) {
-          manifest = OfflineMapManifest.fromJson(decoded);
-        }
-      } catch (_) {}
+    if (!await metaFile.exists()) {
+      _emit(
+        OfflineMapState(
+          status: OfflineMapStatus.corrupt,
+          packPath: packFile.path,
+          errorMessage: 'Offline map manifest missing. Using transit grid fallback.',
+        ),
+      );
+      return;
+    }
+    try {
+      final decoded = jsonDecode(await metaFile.readAsString());
+      if (decoded is Map<String, dynamic>) {
+        manifest = OfflineMapManifest.fromJson(decoded);
+      }
+    } catch (_) {
+      manifest = null;
+    }
+    if (manifest == null) {
+      _emit(
+        OfflineMapState(
+          status: OfflineMapStatus.corrupt,
+          packPath: packFile.path,
+          errorMessage: 'Offline map manifest invalid. Using transit grid fallback.',
+        ),
+      );
+      return;
+    }
+
+    final actualLen = await packFile.length();
+    if (actualLen != manifest.bytes) {
+      _emit(
+        OfflineMapState(
+          status: OfflineMapStatus.corrupt,
+          packPath: packFile.path,
+          manifest: manifest,
+          errorMessage: 'Offline map file truncated ($actualLen / ${manifest.bytes} B).',
+        ),
+      );
+      return;
+    }
+
+    final digest = await sha256.bind(packFile.openRead()).first;
+    if (digest.toString().toLowerCase() != manifest.sha256.toLowerCase()) {
+      _emit(
+        OfflineMapState(
+          status: OfflineMapStatus.corrupt,
+          packPath: packFile.path,
+          manifest: manifest,
+          errorMessage: 'Offline map SHA-256 mismatch. Using transit grid fallback.',
+        ),
+      );
+      return;
     }
 
     _emit(
@@ -329,6 +395,31 @@ class OfflineMapManager extends ChangeNotifier {
     }
 
     try {
+      validateOfflineMapUrl(manifest.url);
+    } on ManifestVerificationException catch (e) {
+      _emit(
+        OfflineMapState(
+          status: prevState.isReady ? OfflineMapStatus.ready : OfflineMapStatus.error,
+          packPath: prevState.isReady ? prevState.packPath : null,
+          manifest: prevState.manifest,
+          errorMessage: e.message,
+        ),
+      );
+      return false;
+    }
+    if (manifest.bytes <= 0 || manifest.bytes > AppConfig.offlineMapDefaultMaxBytes) {
+      _emit(
+        OfflineMapState(
+          status: prevState.isReady ? OfflineMapStatus.ready : OfflineMapStatus.error,
+          packPath: prevState.isReady ? prevState.packPath : null,
+          manifest: prevState.manifest,
+          errorMessage: 'Pack exceeds 40 MB cap (${manifest.bytes} B).',
+        ),
+      );
+      return false;
+    }
+
+    try {
       if (await tmpFile.exists()) await tmpFile.delete();
       final req = http.Request('GET', Uri.parse(manifest.url));
       final streamed = await client.send(req).timeout(AppConfig.updateHttpTimeout);
@@ -345,15 +436,36 @@ class OfflineMapManager extends ChangeNotifier {
         return false;
       }
 
-      sink = tmpFile.openWrite();
+      final activeSink = tmpFile.openWrite();
+      sink = activeSink;
       final digestSink = _DigestSink();
       final hashInput = sha256.startChunkedConversion(digestSink);
       var received = 0;
 
-      await for (final chunk in streamed.stream) {
-        sink.add(chunk);
-        hashInput.add(chunk);
+      final maxAllowed = manifest.bytes < AppConfig.offlineMapDefaultMaxBytes
+          ? manifest.bytes
+          : AppConfig.offlineMapDefaultMaxBytes;
+
+      await for (final chunk in streamed.stream.timeout(streamTimeout)) {
         received += chunk.length;
+        if (received > maxAllowed) {
+          await activeSink.flush();
+          await activeSink.close();
+          sink = null;
+          hashInput.close();
+          await cleanupTmp();
+          _emit(
+            OfflineMapState(
+              status: prevState.isReady ? OfflineMapStatus.ready : OfflineMapStatus.error,
+              packPath: prevState.isReady ? prevState.packPath : null,
+              manifest: prevState.manifest,
+              errorMessage: 'Download aborted: stream exceeded allowed size ($maxAllowed B).',
+            ),
+          );
+          return false;
+        }
+        activeSink.add(chunk);
+        hashInput.add(chunk);
         if (manifest.bytes > 0) {
           final pct = (received / manifest.bytes).clamp(0.0, 1.0);
           _emit(
@@ -366,8 +478,8 @@ class OfflineMapManager extends ChangeNotifier {
           );
         }
       }
-      await sink.flush();
-      await sink.close();
+      await activeSink.flush();
+      await activeSink.close();
       sink = null;
       hashInput.close();
 

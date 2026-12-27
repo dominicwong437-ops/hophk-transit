@@ -46,8 +46,21 @@
   - Saturday: `['SAT', 'SATURDAY', 'WK_SAT', 'WEEKDAY', 'WK', 'ALL']`
   - Added discriminating unit test covering Mon–Fri, Saturday, Sunday, and Public Holiday.
 
-## 4. Concrete Options After STOP GATE (for Muse + Gemini + Doll)
+## 4. Option B Audit — Official Fast / Ordinary / Deluxe Supplement Sources (Licence-First, No Scraping)
 
-1. **Option A (Recommended near-term):** Populate **single-variant** ferry `fare_stage` (from the **252** verified Tier-A TD GTFS `fare_rules` rows) + `first_last` in `tram_ferry.py` without inventing `ORD`/`FAST` variants; honestly label fast/deluxe fares as unavailable until an official Tier-A source provides them.
-2. **Option B (Curated operator supplement):** Audit official Sun Ferry / HKKF PDF/web fare & timetable sheets for a separate, explicitly-sourced fast/ordinary supplement (keeping TD GTFS core tables pure Tier-A).
-3. **Option C (Proceed to `.pmtiles` T24 Option 1):** Defer ferry fast/ordinary splitting and move directly to implementing Doll-approved `.pmtiles` opt-in offline vector map pack (`T24` Option 1).
+| Operator | Official Timetable / Fare Source | Format & Tier | Licence / Machine-Readable Verdict | Fast/Ordinary/Deluxe Status |
+|---|---|---|---|---|
+| **Sun Ferry** (`7005`, `7006`, `7019`, `7020`) | `https://www.sunferry.com.hk/` (Central–Cheung Chau / Mui Wo) & DATA.GOV.HK `sunferry-eta-eta` | HTML/PDF fare & timetable; JSON ETA | **No** Tier-A machine-readable fast/ordinary fare JSON feed on DATA.GOV.HK (only live ETA JSON exists; inter-island spec PDF HTTP 404). Operator web pages are **not** Tier-A open data -> **NO scraping**. | `gap` (no Tier-A fast/ordinary/deluxe table) |
+| **HKKF** (`7007`, `7008`, `7009`, `7014`) | `https://www.hkkf.com.hk/` & DATA.GOV.HK `hkkf-hkkfdata-hkkf-eta-data` | HTML/PDF timetable; JSON ETA (`HKKF_ETA_Data_Dictionary.pdf` v1.3) | Live ETA JSON is Tier-A (`DATA.GOV.HK`), **no** separate Tier-A fast/ordinary fare table API. | `gap` (no Tier-A fast/ordinary fare table) |
+| **Fortune Ferry / HK Water Taxi** | `https://www.hongkongwatertaxi.com.hk/` | Cloudflare HTTP 403 from VM | Blocked / unverified -> `gap`. | `gap` |
+| **Star Ferry / Kaito** | TD GTFS static only | GTFS | No live ETA feed (`audited-none`). | Single-variant static only |
+
+- **Official JoyYou ($2 / 20%) citation:** Under the HKSAR Government Public Transport Fare Concession Scheme (`兩蚊兩折`, effective 2026-04-03; Transport Department `https://www.td.gov.hk/`), standard franchised/licensed ferry classes are eligible (`$2` if adult fare `<= $10`, `20%` otherwise). **Deluxe class (`豪華位`)** upgrades/surcharges are **excluded** from the concession.
+- **Verdict for Option B:** No Tier-A machine-readable fast/ordinary/deluxe fare supplement exists on DATA.GOV.HK today. We MUST keep core static DB tables strict Tier-A only (`TD GTFS` 252 `fare_rules` via Option A in `pipeline/etl/tram_ferry.py`).
+
+## 5. `T25c` Option A Implementation Summary
+
+- **`pipeline/etl/tram_ferry.py`:**
+  - Now populates `fare_stage` from TD GTFS `fare_attributes.txt` + `fare_rules.txt` (mapping `origin_id`/`destination_id` to `from_seq`/`to_seq`, quarantining missing/invalid/unmapped rows with explicit reasons, `day_type="ALL"` since TD GTFS `fare_rules` has no day_type split).
+  - Now populates `first_last` per `day_type` (`WEEKDAY`, `SATURDAY`, `SUNDAY`, `ALL`) from `calendar.txt` + `trips.txt` + `stop_times.txt`.
+- **Remaining hold:** v3 live publish remains held for Doll gate; `.pmtiles` (`T24` Option 1) queued next after `T25c` dual PASS.

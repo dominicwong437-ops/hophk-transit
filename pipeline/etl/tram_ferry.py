@@ -427,11 +427,157 @@ def load_tram_ferry_to_sqlite(
         "INSERT OR REPLACE INTO route_stop (route_uid, seq, stop_uid, has_eta) VALUES (?, ?, ?, ?)",
         rs_rows,
     )
+
+    # Map (route_uid, stop_id) -> seq and max seq per route_uid for fare_stage mapping
+    seq_by_route_stop: dict[tuple[str, str], int] = {}
+    max_seq_by_route: dict[str, int] = {}
+    for route_uid, seq_int, stop_uid, _ in rs_rows:
+        _, _, raw_stop_id = stop_uid.partition(":")
+        seq_by_route_stop[(route_uid, raw_stop_id)] = seq_int
+        if seq_int > max_seq_by_route.get(route_uid, 0):
+            max_seq_by_route[route_uid] = seq_int
+
+    # Populate fare_stage from TD GTFS fare_attributes.txt + fare_rules.txt
+    fare_attrs: dict[str, int] = {}
+    for fa in _read_csv(gtfs_en_dir / "fare_attributes.txt"):
+        fid = fa.get("fare_id", "").strip()
+        raw_price = fa.get("price", "").strip()
+        if not fid:
+            continue
+        try:
+            cents = int(round(float(raw_price) * 100))
+        except ValueError:
+            quarantine.append(
+                {"entity": "fare_attr", "id": fid, "reason": f"invalid_fare_price:{raw_price}"}
+            )
+            continue
+        if cents < 0:
+            quarantine.append(
+                {"entity": "fare_attr", "id": fid, "reason": f"negative_fare_price:{raw_price}"}
+            )
+            continue
+        fare_attrs[fid] = cents
+
+    fare_stage_rows: list[tuple[Any, ...]] = []
+    for fr in _read_csv(gtfs_en_dir / "fare_rules.txt"):
+        rid = fr.get("route_id", "").strip()
+        if rid not in accepted_routes:
+            continue
+        fid = fr.get("fare_id", "").strip()
+        if not fid or fid not in fare_attrs:
+            quarantine.append(
+                {"entity": "fare_rule", "id": f"{rid}:{fid}", "reason": "missing_or_unknown_fare_id"}
+            )
+            continue
+        cents = fare_attrs[fid]
+        orig_id = fr.get("origin_id", "").strip()
+        dest_id = fr.get("destination_id", "").strip()
+        meta = accepted_routes[rid]
+        source_id = meta["source_id"]
+        for ruid in route_uids_by_route_id.get(rid, set()):
+            if ruid in tainted_routes or ruid not in max_seq_by_route:
+                continue
+            max_seq = max_seq_by_route[ruid]
+            if not orig_id and not dest_id:
+                from_seq, to_seq = 1, max_seq
+            else:
+                from_seq = seq_by_route_stop.get((ruid, orig_id)) if orig_id else 1
+                to_seq = seq_by_route_stop.get((ruid, dest_id)) if dest_id else max_seq
+                if from_seq is None or to_seq is None:
+                    quarantine.append(
+                        {
+                            "entity": "fare_rule",
+                            "id": f"{ruid}:{fid}:{orig_id}->{dest_id}",
+                            "reason": "unmapped_fare_zone",
+                        }
+                    )
+                    continue
+                if from_seq > to_seq:
+                    continue
+            fare_stage_rows.append(
+                (ruid, from_seq, to_seq, "ALL", cents, None, source_id, None, None)
+            )
+
+    if fare_stage_rows:
+        conn.executemany(
+            """
+            INSERT OR REPLACE INTO fare_stage (
+                route_uid, from_seq, to_seq, day_type, fare_full_cents, fare_half_cents,
+                source_id, concession_eligible, bbi_group
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            fare_stage_rows,
+        )
+
+    # Populate first_last per day_type from calendar.txt + trips.txt + stop_times.txt
+    service_day_type: dict[str, str] = {}
+    for cal in _read_csv(gtfs_en_dir / "calendar.txt"):
+        sid = cal.get("service_id", "").strip()
+        if not sid:
+            continue
+        wk = any(cal.get(d, "").strip() == "1" for d in ("monday", "tuesday", "wednesday", "thursday", "friday"))
+        sat = cal.get("saturday", "").strip() == "1"
+        sun = cal.get("sunday", "").strip() == "1"
+        if wk and sat and sun:
+            dt = "ALL"
+        elif sun and not wk and not sat:
+            dt = "SUNDAY"
+        elif sat and not wk and not sun:
+            dt = "SATURDAY"
+        elif wk and not sun:
+            dt = "WEEKDAY"
+        else:
+            dt = "ALL"
+        service_day_type[sid] = dt
+
+    trip_service: dict[str, str] = {
+        t.get("trip_id", "").strip(): t.get("service_id", "").strip()
+        for t in trips_en
+        if t.get("route_id", "").strip() in accepted_routes
+    }
+    first_last_bounds: dict[tuple[str, str], list[str]] = {}
+    for st in stop_times_en:
+        tid = st.get("trip_id", "").strip()
+        if tid not in trip_to_route_uid:
+            continue
+        ruid, _ = trip_to_route_uid[tid]
+        if ruid in tainted_routes:
+            continue
+        dep = (st.get("departure_time") or st.get("arrival_time") or "").strip()
+        if not dep:
+            continue
+        seq_raw = st.get("stop_sequence", "").strip()
+        if seq_raw != "1":
+            continue
+        dt = service_day_type.get(trip_service.get(tid, ""), "ALL")
+        key = (ruid, dt)
+        if key not in first_last_bounds:
+            first_last_bounds[key] = [dep, dep]
+        else:
+            if dep < first_last_bounds[key][0]:
+                first_last_bounds[key][0] = dep
+            if dep > first_last_bounds[key][1]:
+                first_last_bounds[key][1] = dep
+
+    first_last_rows = [
+        (ruid, dt, bounds[0], bounds[1])
+        for (ruid, dt), bounds in first_last_bounds.items()
+    ]
+    if first_last_rows:
+        conn.executemany(
+            """
+            INSERT OR REPLACE INTO first_last (
+                route_uid, day_type, first_time, last_time
+            ) VALUES (?, ?, ?, ?)
+            """,
+            first_last_rows,
+        )
+
     conn.commit()
 
     table_counts = {
         tbl: conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
-        for tbl in ("route", "stop", "route_stop", "source_provenance")
+        for tbl in ("route", "stop", "route_stop", "fare_stage", "first_last", "source_provenance")
     }
     return {
         "operator_route_counts": dict(sorted(operator_route_counts.items())),

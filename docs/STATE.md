@@ -1,6 +1,6 @@
 # HopHK Transit — Project State
 
-- **last_seq:** 48 (room `BkdeeBU6RLb1`; prior rooms `UtflIiO0IsYI` handover-archived at seq 85, `66YxwAI1DENA` closed at seq 54, `8KuLXDDOrzyh` closed at seq 40)
+- **last_seq:** 53 (room `BkdeeBU6RLb1`; prior rooms `UtflIiO0IsYI` handover-archived at seq 85, `66YxwAI1DENA` closed at seq 54, `8KuLXDDOrzyh` closed at seq 40)
 - **updated_at:** 2026-12-26
 
 ## Locked Decisions
@@ -58,4 +58,5 @@
 | T22 | Persisted Favourites (exact `stopUid` pole binding w/ `lat`/`lon`, routes surfaced in `RouteSearchScreen`, Home shortcut) + Tier-A HKO `warnsum` `TyphoonWarningService` wired in `HopHkApp` (`actionCode==CANCEL`, `unavailable` on error/no-cache, 5m TTL) & outlying-island return advisory (T8+ banner, stable ferry demotion, `first_last` last-sailing w/ `(+1d)` wrap, sheltered fallback, golden test) | PASS / CLOSED (`0dca8d4` + `d531a51` + `5267557` + `3a2f040` + `4e3c711`, dual PASS `BkdeeBU6RLb1 seq 44–45`) |
 | T24 | Offline Map Audit (`docs/OFFLINE_MAP_AUDIT.md`: doc-only comparison of OSM/PMTiles/MBTiles/CSDI/Grid, licences, sizes, Doll decision gate) | PASS / CLOSED (`0dca8d4`, dual PASS `BkdeeBU6RLb1 seq 23–24`; Doll approved Option 1 `.pmtiles` opt-in pack + Option E grid fallback for a future dispatch) |
 | T25a | Ferry Variants (`ORD`/`FAST`/deluxe JoyYou rules, T20 vessel-type ETA check) & NLB Day-Type Fare Audit (`docs/FERRY_NLB_FARE_VARIANT_AUDIT.md`, doc-only) | PASS / CLOSED (`7174cc6`, dual PASS `BkdeeBU6RLb1 seq 47–48`) |
-| T25b | NLB `HOLIDAY` + Saturday `WEEKDAY`/`WK` `_dayTypePriority` fix + discriminating tests; live TD GTFS ferry spike (`0/58` ferry routes have duration spread `>=10 min`; `252` ferry `fare_rules` rows) -> **STOP & REPORT GATE** (no invented `ORD`/`FAST` variants) | IN REVIEW (`BkdeeBU6RLb1`; awaiting Muse+Gemini+Doll option pick) |
+| T25b | NLB `HOLIDAY` + Saturday `WEEKDAY`/`WK` `_dayTypePriority` fix + discriminating tests; live TD GTFS ferry spike (`0/58` ferry routes have duration spread `>=10 min`; `252` ferry `fare_rules` rows) -> STOP & REPORT GATE | PASS / CLOSED (`476825a`, dual PASS `BkdeeBU6RLb1 seq 50+52`; Doll chose A+B) |
+| T25c | Option A: `tram_ferry.py` `fare_stage` (TD GTFS `fare_rules`/`fare_attributes`) + `first_last` per `day_type` (`calendar`/`trips`/`stop_times`); Option B: Sun Ferry/HKKF fast/ordinary/deluxe official source audit (no Tier-A supplement exists -> honest `gap`, no scraping) | IN REVIEW (`BkdeeBU6RLb1`; NO v3 publish, NO `.pmtiles`) |

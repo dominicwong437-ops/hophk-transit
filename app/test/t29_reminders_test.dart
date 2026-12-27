@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hophk_transit/data/database_manager.dart';
 import 'package:hophk_transit/data/transit_repository.dart';
@@ -391,5 +392,67 @@ void main() {
     await loc.dispose();
     await tester.runAsync(() => dm.close());
     tempDir.deleteSync(recursive: true);
+  });
+
+  test('T29-fix2: PlatformReminderNotifier MethodChannel contract test', () async {
+    const channel = MethodChannel('app.hophk.hophk_transit/reminders');
+    final recorded = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      recorded.add(call);
+      switch (call.method) {
+        case 'requestPermission':
+          return true;
+        case 'canScheduleExactAlarms':
+          return false;
+        case 'showNotification':
+          return true;
+        case 'scheduleNotification':
+          return 'inexactFallback';
+        case 'cancelAll':
+          return true;
+        default:
+          return null;
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    const notifier = PlatformReminderNotifier();
+    expect(await notifier.requestNotificationPermission(), ReminderPermissionResult.granted);
+    expect(await notifier.canScheduleExactAlarms(), isFalse);
+    await notifier.triggerImmediate(title: 'Alight', body: 'Approaching stop');
+    final alertTime = DateTime.utc(2026, 12, 27, 6, 30, 0);
+    final mode = await notifier.scheduleNotification(
+      ReminderAlert(
+        id: 'leave_by:KMB',
+        title: 'Time to leave',
+        body: 'Leave in 5m',
+        scheduledAt: alertTime,
+        mode: AlarmSchedulingMode.inexactFallback,
+        isAlighting: false,
+      ),
+    );
+    expect(mode, AlarmSchedulingMode.inexactFallback);
+    await notifier.cancelAll();
+
+    expect(recorded.map((c) => c.method).toList(), [
+      'requestPermission',
+      'canScheduleExactAlarms',
+      'showNotification',
+      'scheduleNotification',
+      'cancelAll',
+    ]);
+    final showArgs = recorded[2].arguments as Map<Object?, Object?>;
+    expect(showArgs['title'], 'Alight');
+    expect(showArgs['body'], 'Approaching stop');
+    final schedArgs = recorded[3].arguments as Map<Object?, Object?>;
+    expect(schedArgs['id'], 'leave_by:KMB');
+    expect(schedArgs['triggerAtMs'], alertTime.millisecondsSinceEpoch);
+
+    // Verify receiver declared exported="false" in AndroidManifest.xml
+    final manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+    expect(manifest, contains('android:name=".ReminderReceiver"'));
+    expect(manifest, contains('android:exported="false"'));
   });
 }

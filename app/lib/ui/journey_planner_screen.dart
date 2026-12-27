@@ -1555,6 +1555,27 @@ class _ItineraryCard extends StatelessWidget {
                       '$stopsCount stop${stopsCount == 1 ? '' : 's'}$modeTag',
                       style: const TextStyle(fontSize: 11, color: Color(0xFF475569), fontWeight: FontWeight.w600),
                     ),
+                    if (tLeg.ferryVariantCode != null)
+                      Container(
+                        key: Key('ferry_variant_${tLeg.routeCode}_${tLeg.ferryVariantCode}'),
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: tLeg.ferryVariantCode == 'FAST'
+                              ? const Color(0xFF0284C7).withValues(alpha: 0.14)
+                              : const Color(0xFF475569).withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          tLeg.ferryVariantCode == 'FAST' ? '快船' : '普通船',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: tLeg.ferryVariantCode == 'FAST'
+                                ? const Color(0xFF0369A1)
+                                : const Color(0xFF334155),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 3),
@@ -1562,6 +1583,20 @@ class _ItineraryCard extends StatelessWidget {
                   '${tLeg.fromStopName}$fromCode → ${tLeg.toStopName}$toCode',
                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                 ),
+                if (tLeg.deluxeFareCents != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      '豪華位 HK\$${(tLeg.deluxeFareCents! / 100).toStringAsFixed(1)}'
+                      '${tLeg.deluxeConcessionExcluded ? ' · 不適用兩蚊兩折' : ''}',
+                      key: Key('ferry_deluxe_fare_${tLeg.routeCode}'),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF64748B),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
                 const SizedBox(height: 3),
                 Wrap(
                   spacing: 8,

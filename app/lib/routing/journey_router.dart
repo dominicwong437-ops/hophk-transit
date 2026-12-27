@@ -784,50 +784,177 @@ class JourneyRouter {
                 legCorridors: crossedCorridors,
               );
 
-              final tLeg = TransitLeg(
-                routeUid: route.routeUid,
-                operatorCode: route.operatorCode,
-                mode: route.mode,
-                routeCode: route.routeCode,
-                bound: route.bound,
-                routeClass: rClass,
-                fromStopUid: fromStop.stopUid,
-                fromStopName: fromStop.nameEn.isNotEmpty ? fromStop.nameEn : fromStop.stopUid,
-                fromSeq: srv.seq,
-                toStopUid: targetStop.stopUid,
-                toStopName: targetStop.nameEn.isNotEmpty ? targetStop.nameEn : targetStop.stopUid,
-                toSeq: targetRs.seq,
-                waitSec: waitSec,
-                inVehicleSec: inVehSec,
-                fareCents: legFare,
-                fareKnown: legFareKnown,
-                adultFareCents: legAdultFareCents,
-                fareSource: fare.source,
-                bbiAppliedCents: bbiAppliedCents,
-                bbiRuleId: bbiRuleId,
-                bbiSourceId: bbiSourceId,
-                bbiConfidence: bbiConfidence,
-                bbiSourceUrl: bbiSourceUrl,
-                concessionApplied: concessionApplied,
-                concessionExcluded: legConcessionExcluded,
-                headwayEstimated: fromFreq,
-                headwaySec: matchedHeadwaySec,
-                peakCongestionSec: peakCongestion,
-                cautionBadges: badges,
-                disruptionWarnings: disEval.warnings,
-                disruptionDelaySec: disEval.delayPenaltySec,
-                isSuspended: disEval.isSuspended,
-              );
+              final isFerry = modeKey == 'ferry';
+              final segVariants = isFerry
+                  ? (graph.ferryVariantsBySegment[
+                          '${route.routeCode}|${route.bound}|${fromStop.stopCode}|${targetStop.stopCode}'] ??
+                      const <RoutingFerryVariant>[])
+                  : const <RoutingFerryVariant>[];
+              final fDayType = (query.isPublicHoliday ||
+                      query.departureTime.weekday == DateTime.sunday)
+                  ? 'SUN_PH'
+                  : (query.departureTime.weekday == DateTime.saturday
+                      ? 'SAT'
+                      : 'WEEKDAY');
+              final dayVariants = segVariants
+                  .where((v) => v.dayType == fDayType)
+                  .toList(growable: false);
 
+              final List<({
+                TransitLeg leg,
+                int inVehSec,
+                int? fareCents,
+                bool fareKnown,
+              })> legOptions;
+
+              if (dayVariants.isEmpty) {
+                legOptions = [
+                  (
+                    leg: TransitLeg(
+                      routeUid: route.routeUid,
+                      operatorCode: route.operatorCode,
+                      mode: route.mode,
+                      routeCode: route.routeCode,
+                      bound: route.bound,
+                      routeClass: rClass,
+                      fromStopUid: fromStop.stopUid,
+                      fromStopName:
+                          fromStop.nameEn.isNotEmpty ? fromStop.nameEn : fromStop.stopUid,
+                      fromSeq: srv.seq,
+                      toStopUid: targetStop.stopUid,
+                      toStopName:
+                          targetStop.nameEn.isNotEmpty ? targetStop.nameEn : targetStop.stopUid,
+                      toSeq: targetRs.seq,
+                      waitSec: waitSec,
+                      inVehicleSec: inVehSec,
+                      fareCents: legFare,
+                      fareKnown: legFareKnown,
+                      adultFareCents: legAdultFareCents,
+                      fareSource: fare.source,
+                      bbiAppliedCents: bbiAppliedCents,
+                      bbiRuleId: bbiRuleId,
+                      bbiSourceId: bbiSourceId,
+                      bbiConfidence: bbiConfidence,
+                      bbiSourceUrl: bbiSourceUrl,
+                      concessionApplied: concessionApplied,
+                      concessionExcluded: legConcessionExcluded,
+                      headwayEstimated: fromFreq,
+                      headwaySec: matchedHeadwaySec,
+                      peakCongestionSec: peakCongestion,
+                      cautionBadges: badges,
+                      disruptionWarnings: disEval.warnings,
+                      disruptionDelaySec: disEval.delayPenaltySec,
+                      isSuspended: disEval.isSuspended,
+                    ),
+                    inVehSec: inVehSec,
+                    fareCents: legFare,
+                    fareKnown: legFareKnown,
+                  ),
+                ];
+              } else {
+                // Group by variant_code ('ORD', 'FAST'); attach DELUXE to ORD leg.
+                final byVariant = <String, List<RoutingFerryVariant>>{};
+                for (final v in dayVariants) {
+                  byVariant.putIfAbsent(v.variantCode, () => []).add(v);
+                }
+                legOptions = [];
+                for (final entry in byVariant.entries) {
+                  final vCode = entry.key;
+                  final vRows = entry.value;
+                  final stdRow = vRows.cast<RoutingFerryVariant?>().firstWhere(
+                        (r) => r?.fareClass == 'STD',
+                        orElse: () => vRows.first,
+                      )!;
+                  final deluxeRow = vRows.cast<RoutingFerryVariant?>().firstWhere(
+                        (r) => r?.fareClass == 'DELUXE',
+                        orElse: () => null,
+                      );
+                  // First/last gating per variant when published.
+                  if (stdRow.firstTime != null && stdRow.lastTime != null) {
+                    final fSec = parseServiceSeconds(stdRow.firstTime);
+                    final lSec = parseServiceSeconds(stdRow.lastTime);
+                    if (fSec != null && lSec != null) {
+                      final inWindow = lSec >= fSec
+                          ? (boardTimeSec >= fSec && boardTimeSec <= lSec)
+                          : (boardTimeSec >= fSec || boardTimeSec <= lSec);
+                      if (!inWindow) continue;
+                    }
+                  }
+                  final vInVeh = (stdRow.durationMinSec != null &&
+                          stdRow.durationMaxSec != null)
+                      ? ((stdRow.durationMinSec! + stdRow.durationMaxSec!) ~/ 2)
+                      : (stdRow.durationMinSec ?? inVehSec);
+                  final vConcessionExcluded = isElderlyConcessionExcluded(
+                    route,
+                    fromStopUid: fromStop.stopUid,
+                    toStopUid: targetStop.stopUid,
+                    fromStopCode: fromStop.stopCode,
+                    toStopCode: targetStop.stopCode,
+                    stageConcessionEligible: stdRow.concessionEligible,
+                  );
+                  final vComputed = applyFareProfileAndBbi(
+                    adultFareCents: stdRow.fareFullCents,
+                    fareProfile: query.fareProfile,
+                    concessionExcluded: vConcessionExcluded,
+                    bbiDiscountCents: 0,
+                    bbiDiscountOrder: BbiDiscountOrder.beforeConcession,
+                  );
+                  legOptions.add((
+                    leg: TransitLeg(
+                      routeUid: route.routeUid,
+                      operatorCode: route.operatorCode,
+                      mode: route.mode,
+                      routeCode: route.routeCode,
+                      bound: route.bound,
+                      routeClass: rClass,
+                      fromStopUid: fromStop.stopUid,
+                      fromStopName:
+                          fromStop.nameEn.isNotEmpty ? fromStop.nameEn : fromStop.stopUid,
+                      fromSeq: srv.seq,
+                      toStopUid: targetStop.stopUid,
+                      toStopName:
+                          targetStop.nameEn.isNotEmpty ? targetStop.nameEn : targetStop.stopUid,
+                      toSeq: targetRs.seq,
+                      waitSec: waitSec,
+                      inVehicleSec: math.max(30, vInVeh),
+                      fareCents: vComputed.finalFareCents,
+                      fareKnown: true,
+                      adultFareCents: vComputed.adultFareCents,
+                      fareSource: 'ferry_variant',
+                      bbiAppliedCents: 0,
+                      concessionApplied: vComputed.concessionApplied,
+                      concessionExcluded: vComputed.concessionExcluded,
+                      headwayEstimated: fromFreq,
+                      headwaySec: matchedHeadwaySec,
+                      peakCongestionSec: peakCongestion,
+                      cautionBadges: badges,
+                      disruptionWarnings: disEval.warnings,
+                      disruptionDelaySec: disEval.delayPenaltySec,
+                      isSuspended: disEval.isSuspended,
+                      ferryVariantCode: vCode,
+                      deluxeFareCents: deluxeRow?.fareFullCents,
+                      deluxeConcessionExcluded:
+                          deluxeRow != null && deluxeRow.concessionEligible == false,
+                    ),
+                    inVehSec: math.max(30, vInVeh),
+                    fareCents: vComputed.finalFareCents,
+                    fareKnown: true,
+                  ));
+                }
+                if (legOptions.isEmpty) continue;
+              }
+
+              for (final opt in legOptions) {
+              final tLeg = opt.leg;
               final newLegs = <JourneyLeg>[...state.legs];
               if (xferWalk != null) newLegs.add(xferWalk);
               newLegs.add(tLeg);
 
-              final newElapsed = state.elapsedSec + xferSec + waitSec + inVehSec;
+              final newElapsed = state.elapsedSec + xferSec + waitSec + opt.inVehSec;
               final newWalkMeters = state.totalWalkMeters + xferDist;
               final newWalkSec = state.totalWalkSec + xferSec;
-              final newKnownFare = state.knownFareCents + (legFare ?? 0);
-              final newHasUnknown = state.hasUnknownFare || !legFareKnown;
+              final newKnownFare = state.knownFareCents + (opt.fareCents ?? 0);
+              final newHasUnknown = state.hasUnknownFare || !opt.fareKnown;
               final newPremium = state.hasPremiumRoute || isPremium;
 
               expandedStates++;
@@ -864,7 +991,8 @@ class JourneyRouter {
                 // and joint-op duplicates (KMB+CTB / LWB+CTB vs single-op) serving the exact
                 // same boarding->alighting corridor segment.
                 final sig = tLegs
-                    .map((l) => '${l.mode}:${l.routeCode}:${l.fromStopUid}->${l.toStopUid}')
+                    .map((l) =>
+                        '${l.mode}:${l.routeCode}:${l.ferryVariantCode ?? ''}:${l.fromStopUid}->${l.toStopUid}')
                     .join('|');
                 candidates.add(
                   JourneyItinerary(
@@ -917,6 +1045,7 @@ class JourneyRouter {
                   minRemainingMeters: math.min(state.minRemainingMeters, distRem),
                 );
                 _insertBounded(nextBuckets, ns);
+              }
               }
             }
           }

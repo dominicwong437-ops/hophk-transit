@@ -15,7 +15,7 @@ def test_real_seed_loads_and_central_cheung_chau_ord_vs_fast_golden():
     conn = sqlite3.connect(":memory:")
     report = load_ferry_variants_to_sqlite(conn, seed_path=DEFAULT_SEED_PATH)
     assert report["quarantine"] == []
-    assert report["source_count"] == 6
+    assert report["source_count"] == 7
     assert report["by_confidence"] == {"operator_web": report["variant_count"]}
     assert set(report["by_route"].keys()) == {"7005", "7006", "7007", "7008", "7009", "7014"}
 
@@ -288,4 +288,4 @@ def test_build_db_populates_isolated_ferry_variant_counts(tmp_path: Path):
     out_mf = tmp_path / "manifest.json"
     mf = build_database(out_db, out_mf, data_version="20261227T024000Z")
     assert mf["table_counts"]["ferry_variant"] == 48
-    assert mf["table_counts"]["ferry_variant_source"] == 6
+    assert mf["table_counts"]["ferry_variant_source"] == 7

@@ -282,7 +282,10 @@ def load_ferry_variants_to_sqlite(
     conn.execute("DELETE FROM ferry_variant")
     conn.execute("DELETE FROM ferry_variant_source")
 
-    used_source_keys = sorted({src_key for _, _, src_key in accepted.values()})
+    used_source_keys = sorted(
+        {src_key for _, _, src_key in accepted.values()}
+        | ({"td_service_details"} if "td_service_details" in valid_sources else set())
+    )
     source_id_by_key: dict[str, int] = {}
     for sid, key in enumerate(used_source_keys, start=1):
         meta = valid_sources[key]

@@ -30,6 +30,7 @@ class RoutingGraph {
     List<RoutingFirstLast> firstLast = const [],
     this.explicitBbiDiscounts = const [],
     List<BbiRule> bbiRules = const [],
+    List<RoutingFerryVariant> ferryVariants = const [],
   }) {
     // 1. Filter Tier-A stops only.
     for (final s in stops) {
@@ -137,6 +138,9 @@ class RoutingGraph {
       if (!this.routes.containsKey(fl.routeUid)) continue;
       firstLastByRoute.putIfAbsent(fl.routeUid, () => []).add(fl);
     }
+    for (final fv in ferryVariants) {
+      ferryVariantsBySegment.putIfAbsent(fv.segmentKey, () => []).add(fv);
+    }
 
     // 6. Isolated DDL v3 BBI rules indexed by "FROM_OP|FROM_ROUTE".
     for (final rule in bbiRules) {
@@ -170,6 +174,7 @@ class RoutingGraph {
   final Map<String, List<RoutingCalendarDate>> calendarDatesByServiceDate = {};
   final Map<String, List<RoutingFrequency>> frequenciesByRoute = {};
   final Map<String, List<RoutingFirstLast>> firstLastByRoute = {};
+  final Map<String, List<RoutingFerryVariant>> ferryVariantsBySegment = {};
   final List<ExplicitBbiDiscount> explicitBbiDiscounts;
   final Map<String, List<BbiRule>> bbiRulesByFromKey = {};
 

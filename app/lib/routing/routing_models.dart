@@ -621,6 +621,9 @@ class TransitLeg extends JourneyLeg {
     this.disruptionWarnings = const [],
     this.disruptionDelaySec = 0,
     this.isSuspended = false,
+    this.ferryVariantCode,
+    this.deluxeFareCents,
+    this.deluxeConcessionExcluded = false,
     this.timeLabel = TimeLabel.estimated,
   });
 
@@ -664,6 +667,9 @@ class TransitLeg extends JourneyLeg {
   final List<String> disruptionWarnings;
   final int disruptionDelaySec;
   final bool isSuspended;
+  final String? ferryVariantCode;
+  final int? deluxeFareCents;
+  final bool deluxeConcessionExcluded;
   final TimeLabel timeLabel;
 
   @override
@@ -805,6 +811,46 @@ class RoutingQuery {
 
   /// Optional reference UTC timestamp for fail-closed BBI `recheck_after`/effective window checks.
   final DateTime? bbiNowUtc;
+}
+
+class RoutingFerryVariant {
+  const RoutingFerryVariant({
+    required this.routeCode,
+    required this.bound,
+    required this.fromStopCode,
+    required this.toStopCode,
+    required this.variantCode,
+    required this.fareClass,
+    required this.dayType,
+    required this.fareFullCents,
+    this.fareHalfCents,
+    this.concessionEligible,
+    this.durationMinSec,
+    this.durationMaxSec,
+    this.headwayMinSec,
+    this.firstTime,
+    this.lastTime,
+    this.notes,
+  });
+
+  final String routeCode;
+  final String bound;
+  final String fromStopCode;
+  final String toStopCode;
+  final String variantCode; // 'ORD' | 'FAST'
+  final String fareClass; // 'STD' | 'DELUXE'
+  final String dayType; // 'WEEKDAY' | 'SAT' | 'SUN_PH'
+  final int fareFullCents;
+  final int? fareHalfCents;
+  final bool? concessionEligible;
+  final int? durationMinSec;
+  final int? durationMaxSec;
+  final int? headwayMinSec;
+  final String? firstTime;
+  final String? lastTime;
+  final String? notes;
+
+  String get segmentKey => '$routeCode|$bound|$fromStopCode|$toStopCode';
 }
 
 class RoutingStats {

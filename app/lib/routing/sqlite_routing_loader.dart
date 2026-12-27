@@ -120,6 +120,59 @@ Future<RoutingGraph> loadRoutingGraphFromDb(
     activeBbiRules.clear();
   }
 
+  // Optional DDL v3 ferry_variant supplement (absent on v2 LKG DBs; fails closed).
+  final ferryVariants = <RoutingFerryVariant>[];
+  try {
+    final fvTblCheck = await db.rawQuery(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ferry_variant' LIMIT 1",
+    );
+    if (fvTblCheck.isNotEmpty) {
+      final fvRows = await db.rawQuery('''
+        SELECT route_code, bound, from_stop_code, to_stop_code,
+               variant_code, fare_class, day_type,
+               fare_full_cents, fare_half_cents, concession_eligible,
+               duration_min_sec, duration_max_sec, headway_min_sec,
+               first_time, last_time, notes
+        FROM ferry_variant
+      ''');
+      for (final r in fvRows) {
+        final rc = (r['route_code'] as String?)?.trim() ?? '';
+        final b = (r['bound'] as String?)?.trim() ?? '';
+        final fsc = (r['from_stop_code'] as String?)?.trim() ?? '';
+        final tsc = (r['to_stop_code'] as String?)?.trim() ?? '';
+        final vc = (r['variant_code'] as String?)?.trim() ?? '';
+        final fc = (r['fare_class'] as String?)?.trim() ?? '';
+        final dt = (r['day_type'] as String?)?.trim() ?? '';
+        final full = (r['fare_full_cents'] as num?)?.toInt();
+        if (rc.isEmpty || b.isEmpty || fsc.isEmpty || tsc.isEmpty || full == null) {
+          continue;
+        }
+        ferryVariants.add(RoutingFerryVariant(
+          routeCode: rc,
+          bound: b,
+          fromStopCode: fsc,
+          toStopCode: tsc,
+          variantCode: vc,
+          fareClass: fc,
+          dayType: dt,
+          fareFullCents: full,
+          fareHalfCents: (r['fare_half_cents'] as num?)?.toInt(),
+          concessionEligible: r['concession_eligible'] == null
+              ? null
+              : (r['concession_eligible'] as num).toInt() == 1,
+          durationMinSec: (r['duration_min_sec'] as num?)?.toInt(),
+          durationMaxSec: (r['duration_max_sec'] as num?)?.toInt(),
+          headwayMinSec: (r['headway_min_sec'] as num?)?.toInt(),
+          firstTime: r['first_time'] as String?,
+          lastTime: r['last_time'] as String?,
+          notes: r['notes'] as String?,
+        ));
+      }
+    }
+  } catch (_) {
+    ferryVariants.clear();
+  }
+
   return RoutingGraph(
     stops: stopRows
         .map((r) => RoutingStop(
@@ -235,5 +288,6 @@ Future<RoutingGraph> loadRoutingGraphFromDb(
             ))
         .toList(growable: false),
     bbiRules: activeBbiRules,
+    ferryVariants: ferryVariants,
   );
 }

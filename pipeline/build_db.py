@@ -1431,6 +1431,33 @@ def build_database(
                     """,
                     ("walk_penalty_degraded", dv, built_at, 0),
                 )
+        from pipeline.etl.route_shape import (
+            DEFAULT_ROUTE_SHAPE_SEED,
+            load_route_shape_to_sqlite,
+        )
+        if DEFAULT_ROUTE_SHAPE_SEED.is_file():
+            try:
+                rs_summary = load_route_shape_to_sqlite(conn, DEFAULT_ROUTE_SHAPE_SEED)
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+                    VALUES (?, ?, ?, ?, 0)
+                    """,
+                    ("route_shape", dv, built_at, int(rs_summary.get("row_count", 0))),
+                )
+            except Exception as exc:
+                err_msg = str(exc)[:200]
+                print(
+                    f"[build_db] WARNING: route_shape supplement degraded: {err_msg}",
+                    file=sys.stderr,
+                )
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+                    VALUES (?, ?, ?, ?, 0)
+                    """,
+                    ("route_shape_degraded", dv, built_at, 0),
+                )
         rebuild_search_and_spatial_indexes(conn)
         conn.execute("PRAGMA journal_mode = DELETE;")
         conn.commit()

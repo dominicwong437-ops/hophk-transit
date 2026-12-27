@@ -314,3 +314,18 @@ CREATE TABLE IF NOT EXISTS walk_penalty (
     lift INTEGER NOT NULL DEFAULT 0,
     covered_frac REAL NOT NULL DEFAULT 0.0
 );
+
+-- Optional additive route geometry layer (DDL v3, Item 6a).
+-- Bus/GMB: direct CSDI FeatureServer (td_rcd_1638844988873_41214,
+-- td_rcd_1697082463580_57453), TNC cl. 3.
+-- All other / unmatched routes: station-to-station polyline tagged source_type='schematic'.
+-- ZERO GPL code/geometry (never hkbus/route-waypoints).
+-- App credits: "Route geometry: Government of HKSAR / CSDI Portal / Transport Department".
+-- schema_version decision: stays 3 (additive v3-LKG safe; existing v3 clients ignore unknown tables).
+CREATE TABLE IF NOT EXISTS route_shape (
+    route_uid TEXT PRIMARY KEY,
+    polyline TEXT NOT NULL,
+    source_type TEXT NOT NULL CHECK (source_type IN ('csdi', 'schematic')),
+    point_count INT NOT NULL CHECK (point_count >= 2),
+    length_m REAL
+);

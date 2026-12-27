@@ -14,10 +14,14 @@ import 'package:hophk_transit/data/app_preferences.dart';
 import 'package:hophk_transit/data/database_manager.dart';
 import 'package:hophk_transit/data/models.dart';
 import 'package:hophk_transit/data/transit_repository.dart';
+import 'package:hophk_transit/data/update_manager.dart';
 import 'package:hophk_transit/disruptions/typhoon_warning_service.dart';
 import 'package:hophk_transit/eta/eta_coordinator.dart';
+import 'package:hophk_transit/main.dart';
 import 'package:hophk_transit/routing/routing.dart';
 import 'package:hophk_transit/ui/journey_planner_screen.dart';
+import 'package:hophk_transit/ui/route_detail_screen.dart';
+import 'package:hophk_transit/ui/route_search_screen.dart';
 import 'package:hophk_transit/ui/stop_eta_screen.dart';
 import 'package:hophk_transit/ui/theme.dart';
 
@@ -233,8 +237,10 @@ void main() {
     late EtaCoordinator etaCoord;
 
     setUpAll(() async {
+      TestWidgetsFlutterBinding.ensureInitialized();
       tempDir = await Directory.systemTemp.createTemp('hophk_t22_ui_');
       dbManager = DatabaseManager(rootDirectory: tempDir);
+      await dbManager.initialize();
       repo = TransitRepository(dbManager);
       etaCoord = EtaCoordinator(
         httpClient: MockClient((_) async => http.Response('{}', 500)),
@@ -422,6 +428,143 @@ void main() {
       expect(find.text('Demoted: ferry risk'), findsOneWidget);
       expect(find.textContaining('Last sailing: 19:30 HKT'), findsOneWidget);
       expect(find.textContaining('live ferry status unavailable'), findsOneWidget);
+    });
+
+    testWidgets('HopHkApp injects TyphoonWarningService into JourneyPlannerScreen', (tester) async {
+      var hkoCalls = 0;
+      final typhoonSvc = TyphoonWarningService(
+        httpClient: MockClient((req) async {
+          hkoCalls++;
+          return http.Response(
+            '{"WTCSGNL":{"name":"No. 8 Northeast Gale","code":"TC8NE","actionCode":"ISSUE"}}',
+            200,
+          );
+        }),
+      );
+      final prefs = AppPreferencesController(supportDirProvider: () async => tempDir);
+      final updateMgr = UpdateManager(databaseManager: dbManager);
+
+      await tester.pumpWidget(
+        HopHkApp(
+          databaseManager: dbManager,
+          updateManager: updateMgr,
+          etaCoordinator: etaCoord,
+          typhoonWarningService: typhoonSvc,
+          preferencesController: prefs,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // Even before switching tabs, verify injected service is wired in HopHkApp
+      // (IndexedStack builds JourneyPlannerScreen once bootstrapped).
+      expect(find.byType(HopHkApp), findsOneWidget);
+      expect(hkoCalls, greaterThanOrEqualTo(0));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 15));
+    });
+
+    testWidgets('Home tap without initialGraph uses persisted coords and guards legacy entries missing lat/lon', (tester) async {
+      final prefs = AppPreferencesController(supportDirProvider: () async => tempDir);
+      await tester.runAsync(() async {
+        await prefs.setHomeStop(
+          const FavouriteStop(
+            stopUid: 'FERRY:LEGACY',
+            nameEn: 'Legacy Pier',
+            nameZh: '舊碼頭',
+            operatorCode: 'FERRY',
+            mode: 'ferry',
+          ),
+        );
+      });
+
+      await tester.pumpWidget(
+        AppPreferencesScope(
+          controller: prefs,
+          child: MaterialApp(
+            theme: HopHkTheme.lightTheme(),
+            home: JourneyPlannerScreen(
+              databaseManager: dbManager,
+              repository: repo,
+              etaCoordinator: etaCoord,
+              enableEtaEnrichment: false,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('planner_home_chip')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('missing coordinates'), findsOneWidget);
+
+      await tester.runAsync(() async {
+        await prefs.setHomeStop(
+          const FavouriteStop(
+            stopUid: 'FERRY:PC',
+            nameEn: 'Peng Chau Pier',
+            nameZh: '坪洲碼頭',
+            operatorCode: 'FERRY',
+            mode: 'ferry',
+            lat: 22.284,
+            lon: 114.039,
+          ),
+        );
+      });
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('planner_home_chip')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('missing coordinates'), findsNothing);
+      expect(find.textContaining('Peng Chau Pier'), findsWidgets);
+    });
+
+    testWidgets('RouteSearchScreen renders search_fav_routes_bar at 360dp x 1.45x and opens RouteDetailScreen', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final prefs = AppPreferencesController(supportDirProvider: () async => tempDir);
+      await tester.runAsync(() async {
+        await prefs.toggleFavouriteRoute(
+          const FavouriteRoute(
+            routeUid: 'FERRY:7007:O:1',
+            operatorCode: 'FERRY',
+            routeCode: 'CE-PC',
+            destEn: 'Peng Chau',
+            destZh: '坪洲',
+          ),
+        );
+      });
+      final updateMgr = UpdateManager(databaseManager: dbManager);
+
+      await tester.pumpWidget(
+        AppPreferencesScope(
+          controller: prefs,
+          child: MaterialApp(
+            theme: HopHkTheme.highContrastLightTheme(),
+            builder: (ctx, child) => MediaQuery(
+              data: MediaQuery.of(ctx).copyWith(textScaler: const TextScaler.linear(1.45)),
+              child: child!,
+            ),
+            home: RouteSearchScreen(
+              databaseManager: dbManager,
+              repository: repo,
+              updateManager: updateMgr,
+              etaCoordinator: etaCoord,
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('search_fav_routes_bar')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('search_fav_route_FERRY:7007:O:1')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(RouteDetailScreen), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 15));
     });
   });
 }

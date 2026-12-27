@@ -396,6 +396,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
       final results = await Future.wait([
         _getGraph(),
         _refreshDisruptions(),
+        _refreshTyphoonWarning(),
       ]);
       if (!mounted || gen != _planGen) return;
       final graph = results[0] as RoutingGraph;
@@ -545,11 +546,28 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
 
   String? _deriveLastSailingTime(RoutingGraph? graph, JourneyItinerary itin) {
     if (graph == null) return null;
+    final hkt = toHktWallClock(_departureTime.toUtc());
+    final date = DateTime.utc(hkt.year, hkt.month, hkt.day);
+    final List<String> priorityTags;
+    if (_isPublicHoliday || date.weekday == DateTime.sunday) {
+      priorityTags = const ['PH', 'SUN_PH', 'SUNDAY', 'SUN', 'WK_SUN', 'HOL', 'ALL'];
+    } else if (date.weekday == DateTime.saturday) {
+      priorityTags = const ['SAT', 'SATURDAY', 'WK_SAT', 'ALL'];
+    } else {
+      priorityTags = const ['WK', 'WEEKDAY', 'MON_FRI', 'ALL'];
+    }
+
     for (final leg in itin.legs) {
       if (leg is! TransitLeg || leg.operatorCode.toUpperCase() != 'FERRY') continue;
       final rows = graph.firstLastByRoute[leg.routeUid];
       if (rows == null || rows.isEmpty) continue;
-      for (final r in rows) {
+      List<RoutingFirstLast> matching = const [];
+      for (final tag in priorityTags) {
+        matching = rows.where((r) => r.dayType.trim().toUpperCase() == tag).toList(growable: false);
+        if (matching.isNotEmpty) break;
+      }
+      if (matching.isEmpty) matching = rows;
+      for (final r in matching) {
         final raw = r.lastTime.trim();
         if (raw.isEmpty) continue;
         final parts = raw.split(':');
@@ -580,6 +598,12 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
 
     void applyAsDestination(FavouriteStop fav) {
       final matched = _cachedGraph?.stops[fav.stopUid];
+      if (matched == null && (fav.lat == null || fav.lon == null)) {
+        setState(() {
+          _error = 'Saved stop "${fav.displayName}" is missing coordinates. Re-open it from Search/ETA to update.';
+        });
+        return;
+      }
       final stop = matched != null
           ? TransitStop(
               stopUid: matched.stopUid,
@@ -598,10 +622,11 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen> {
               stopCode: fav.stopCode ?? '',
               nameZh: fav.nameZh,
               nameEn: fav.nameEn,
-              lat: fav.lat ?? 0,
-              lon: fav.lon ?? 0,
+              lat: fav.lat!,
+              lon: fav.lon!,
             );
       setState(() {
+        _error = null;
         _destination = stop;
         _destinationPlace = null;
       });

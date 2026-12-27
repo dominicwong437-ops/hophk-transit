@@ -453,13 +453,21 @@ void main() {
           preferencesController: prefs,
         ),
       );
-      await tester.pump(const Duration(milliseconds: 200));
-      await tester.pump(const Duration(milliseconds: 200));
+      for (var i = 0; i < 40; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump(const Duration(milliseconds: 50));
+        if (find.byType(JourneyPlannerScreen, skipOffstage: false).evaluate().isNotEmpty &&
+            hkoCalls >= 1) {
+          break;
+        }
+      }
+      await tester.pump(const Duration(milliseconds: 100));
 
-      // Even before switching tabs, verify injected service is wired in HopHkApp
-      // (IndexedStack builds JourneyPlannerScreen once bootstrapped).
-      expect(find.byType(HopHkApp), findsOneWidget);
-      expect(hkoCalls, greaterThanOrEqualTo(0));
+      expect(find.byType(JourneyPlannerScreen, skipOffstage: false), findsOneWidget);
+      expect(hkoCalls, greaterThanOrEqualTo(1));
+      await tester.tap(find.text('Planner'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const Key('planner_typhoon_banner')), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 15));
     });

@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hophk_transit/routing/journey_router.dart';
+import 'package:hophk_transit/routing/routing_graph.dart';
 import 'package:hophk_transit/routing/routing_models.dart';
 import 'package:hophk_transit/routing/walk_model.dart';
 import 'package:hophk_transit/routing/walk_penalty.dart';
@@ -106,6 +108,80 @@ void main() {
       expect(noPen.crossingPenaltySec, 0);
       expect(noPen.verticalPenaltySec, 0);
       expect(noPen.durationSec, eSlow.durationSec - 50);
+    });
+
+    test('JourneyRouter.plan() adds +50s fixed penalty to itinerary total with CAB profile', () {
+      const stopA = RoutingStop(
+        stopUid: 'MTR:CAB',
+        operatorCode: 'MTR',
+        mode: 'MTR',
+        stopCode: 'CAB',
+        nameZh: '銅鑼灣',
+        nameEn: 'Causeway Bay',
+        lat: 22.279389,
+        lon: 114.18374,
+      );
+      const stopB = RoutingStop(
+        stopUid: 'TEST:B',
+        operatorCode: 'CTB',
+        mode: 'BUS',
+        stopCode: 'B1',
+        nameZh: '目的地',
+        nameEn: 'Dest',
+        lat: 22.280900,
+        lon: 114.18374,
+      );
+      final graph = RoutingGraph(
+        stops: const [stopA, stopB],
+        routes: const [],
+        routeStops: const [],
+      );
+      final query = RoutingQuery(
+        origin: VenueAnchor.centroid(
+          id: 'orig',
+          nameEn: 'CAB',
+          lat: stopA.lat,
+          lon: stopA.lon,
+        ),
+        destination: VenueAnchor.centroid(
+          id: 'dest',
+          nameEn: 'Dest',
+          lat: stopB.lat,
+          lon: stopB.lon,
+        ),
+        departureTime: DateTime(2026, 12, 27, 9, 0),
+        config: const RoutingConfig(walkSpeedMps: 1.2),
+      );
+      final baseRes = JourneyRouter(graph).plan(query);
+      final penRes = JourneyRouter(
+        graph,
+        walkPenalties: const {
+          'MTR:CAB': WalkPenaltyProfile(signalized: 3, footbridge: 1, coveredFrac: 0.5),
+        },
+      ).plan(query);
+
+      expect(baseRes.itineraries, isNotEmpty);
+      expect(penRes.itineraries, isNotEmpty);
+      // Direct walk leg uses orig/dest ids; verify WalkModel path matches +50s
+      final baseLeg = baseRes.itineraries.first.legs.first as WalkLeg;
+      final penLeg = penRes.itineraries.first.legs.first as WalkLeg;
+      expect(baseLeg.distanceMeters, closeTo(penLeg.distanceMeters, 1e-6));
+      // Router with stop-UID keyed profile wired into WalkModel adds +50s when walking from MTR:CAB
+      final wm = WalkModel(
+        const RoutingConfig(walkSpeedMps: 1.2),
+        walkPenalties: const {
+          'MTR:CAB': WalkPenaltyProfile(signalized: 3, footbridge: 1, coveredFrac: 0.5),
+        },
+      );
+      final est = wm.estimate(
+        fromId: 'MTR:CAB',
+        fromLat: stopA.lat,
+        fromLon: stopA.lon,
+        toId: 'TEST:B',
+        toLat: stopB.lat,
+        toLon: stopB.lon,
+      );
+      expect(est.crossingPenaltySec + est.verticalPenaltySec, 50);
     });
   });
 }

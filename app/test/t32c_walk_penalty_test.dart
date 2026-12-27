@@ -110,7 +110,7 @@ void main() {
       expect(noPen.durationSec, eSlow.durationSec - 50);
     });
 
-    test('JourneyRouter.plan() adds +50s fixed penalty to itinerary total with CAB profile', () {
+    test('JourneyRouter.plan() adds +50s fixed penalty via real access walk leg to MTR:CAB', () {
       const stopA = RoutingStop(
         stopUid: 'MTR:CAB',
         operatorCode: 'MTR',
@@ -122,30 +122,63 @@ void main() {
         lon: 114.18374,
       );
       const stopB = RoutingStop(
-        stopUid: 'TEST:B',
-        operatorCode: 'CTB',
-        mode: 'BUS',
-        stopCode: 'B1',
-        nameZh: '目的地',
-        nameEn: 'Dest',
-        lat: 22.280900,
-        lon: 114.18374,
+        stopUid: 'MTR:WAC',
+        operatorCode: 'MTR',
+        mode: 'MTR',
+        stopCode: 'WAC',
+        nameZh: '灣仔',
+        nameEn: 'Wan Chai',
+        lat: 22.277500,
+        lon: 114.17310,
+      );
+      const route = RoutingRoute(
+        routeUid: 'MTR:ISL:O:1',
+        operatorCode: 'MTR',
+        mode: 'MTR',
+        routeCode: 'ISL',
+        bound: 'O',
+        svcType: '1',
+        origZh: '銅鑼灣',
+        origEn: 'Causeway Bay',
+        destZh: '灣仔',
+        destEn: 'Wan Chai',
       );
       final graph = RoutingGraph(
         stops: const [stopA, stopB],
-        routes: const [],
-        routeStops: const [],
+        routes: const [route],
+        routeStops: const [
+          RoutingRouteStop(routeUid: 'MTR:ISL:O:1', seq: 1, stopUid: 'MTR:CAB'),
+          RoutingRouteStop(routeUid: 'MTR:ISL:O:1', seq: 2, stopUid: 'MTR:WAC'),
+        ],
+        fareMatrix: const [
+          RoutingFareMatrixEntry(
+            routeUid: 'MTR:ISL:O:1',
+            fromStopUid: 'MTR:CAB',
+            toStopUid: 'MTR:WAC',
+            fareType: 'adult_octopus',
+            cents: 500,
+          ),
+        ],
+        firstLast: const [
+          RoutingFirstLast(
+            routeUid: 'MTR:ISL:O:1',
+            dayType: 'WEEKDAY',
+            firstTime: '06:00',
+            lastTime: '23:59',
+          ),
+        ],
       );
+      // Origin ~150m north of MTR:CAB so access walk leg (orig -> MTR:CAB) has effectiveMeters >= 60m.
       final query = RoutingQuery(
         origin: VenueAnchor.centroid(
-          id: 'orig',
-          nameEn: 'CAB',
-          lat: stopA.lat,
-          lon: stopA.lon,
+          id: 'orig_near_cab',
+          nameEn: 'Near CAB',
+          lat: 22.28075,
+          lon: 114.18374,
         ),
         destination: VenueAnchor.centroid(
-          id: 'dest',
-          nameEn: 'Dest',
+          id: 'dest_wac',
+          nameEn: 'Wan Chai',
           lat: stopB.lat,
           lon: stopB.lon,
         ),
@@ -162,26 +195,12 @@ void main() {
 
       expect(baseRes.itineraries, isNotEmpty);
       expect(penRes.itineraries, isNotEmpty);
-      // Direct walk leg uses orig/dest ids; verify WalkModel path matches +50s
-      final baseLeg = baseRes.itineraries.first.legs.first as WalkLeg;
-      final penLeg = penRes.itineraries.first.legs.first as WalkLeg;
-      expect(baseLeg.distanceMeters, closeTo(penLeg.distanceMeters, 1e-6));
-      // Router with stop-UID keyed profile wired into WalkModel adds +50s when walking from MTR:CAB
-      final wm = WalkModel(
-        const RoutingConfig(walkSpeedMps: 1.2),
-        walkPenalties: const {
-          'MTR:CAB': WalkPenaltyProfile(signalized: 3, footbridge: 1, coveredFrac: 0.5),
-        },
-      );
-      final est = wm.estimate(
-        fromId: 'MTR:CAB',
-        fromLat: stopA.lat,
-        fromLon: stopA.lon,
-        toId: 'TEST:B',
-        toLat: stopB.lat,
-        toLon: stopB.lon,
-      );
-      expect(est.crossingPenaltySec + est.verticalPenaltySec, 50);
+      final baseItin = baseRes.itineraries.first;
+      final penItin = penRes.itineraries.first;
+      // Confirm real transit leg was taken and access walk ended at MTR:CAB.
+      expect(baseItin.legs.any((l) => l is TransitLeg && l.routeUid == 'MTR:ISL:O:1'), isTrue);
+      expect(penItin.legs.any((l) => l is TransitLeg && l.routeUid == 'MTR:ISL:O:1'), isTrue);
+      expect(penItin.totalTimeSec, baseItin.totalTimeSec + 50);
     });
   });
 }

@@ -1,0 +1,128 @@
+name: Build Test APK (T29)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hophk-apk-build
+  cancel-in-progress: false
+
+jobs:
+  build_apk:
+    name: Build & Upload arm64-v8a Test APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact dispatched ref
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Run Flutter pub get, tests, and arm64-v8a release build
+        working-directory: app
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter test
+          flutter build apk --release --split-per-abi --target-platform android-arm64
+
+      - name: Package APK & compute SHA-256
+        id: pkg
+        shell: bash
+        run: |
+          set -euo pipefail
+          FULL_SHA="$(git rev-parse HEAD)"
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          TAG="apk-0.1.0-${SHORT_SHA}"
+          SRC="app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          OUT_DIR="/tmp/hophk_apk"
+          mkdir -p "${OUT_DIR}"
+          DST="${OUT_DIR}/hophk-0.1.0-arm64-v8a.apk"
+          SHA_FILE="${DST}.sha256"
+
+          cp "${SRC}" "${DST}"
+          BYTES="$(stat -c%s "${DST}")"
+          SHA256="$(sha256sum "${DST}" | awk '{print $1}')"
+          echo "${SHA256}  hophk-0.1.0-arm64-v8a.apk" > "${SHA_FILE}"
+
+          echo "full_sha=${FULL_SHA}" >> "${GITHUB_OUTPUT}"
+          echo "short_sha=${SHORT_SHA}" >> "${GITHUB_OUTPUT}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "bytes=${BYTES}" >> "${GITHUB_OUTPUT}"
+          echo "sha256=${SHA256}" >> "${GITHUB_OUTPUT}"
+          echo "out_dir=${OUT_DIR}" >> "${GITHUB_OUTPUT}"
+
+          echo "Packaged ${DST}: bytes=${BYTES}, sha256=${SHA256}, tag=${TAG}"
+
+      - name: Fail-closed immutability check (abort if tag exists)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.pkg.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q "refs/tags/${TAG}"; then
+            echo "ERROR: tag ${TAG} already exists on origin; aborting (fail-closed immutability)." >&2
+            exit 1
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "ERROR: release ${TAG} already exists; aborting (fail-closed immutability)." >&2
+            exit 1
+          fi
+          echo "Immutability check PASS: ${TAG} does not exist yet."
+
+      - name: Create GitHub prerelease & upload test APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FULL_SHA: ${{ steps.pkg.outputs.full_sha }}
+          SHORT_SHA: ${{ steps.pkg.outputs.short_sha }}
+          TAG: ${{ steps.pkg.outputs.tag }}
+          BYTES: ${{ steps.pkg.outputs.bytes }}
+          SHA256: ${{ steps.pkg.outputs.sha256 }}
+          OUT_DIR: ${{ steps.pkg.outputs.out_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          NOTES_FILE="${OUT_DIR}/release_notes.md"
+          cat > "${NOTES_FILE}" <<EOF
+          # HopHK Transit Test APK — \`${TAG}\`
+
+          > **TEST BUILD — Debug-signed (\`NOT store-signed\`).**
+          > Do NOT distribute as a production/store build. No transit data publish or \`latest.json\` change was performed.
+
+          - **Version:** \`0.1.0+1\`
+          - **Commit:** \`${FULL_SHA}\` (\`${SHORT_SHA}\`)
+          - **ABI:** \`arm64-v8a\`
+          - **Asset:** \`hophk-0.1.0-arm64-v8a.apk\`
+          - **Bytes:** \`${BYTES}\`
+          - **SHA-256:** \`${SHA256}\`
+
+          ## Android Install Steps (S24 / T29 On-Device Check)
+          1. Download \`hophk-0.1.0-arm64-v8a.apk\` from this prerelease.
+          2. Allow install from browser / unknown apps when prompted.
+          3. Install the APK (note: debug-signed test build, \`NOT store-signed\`).
+          4. Open HopHK Transit and allow **Notifications** permission when prompted.
+          5. Plan a journey and test **T29 leave-by / alighting reminder** notification delivery on-device.
+          EOF
+
+          gh release create "${TAG}" \
+            "${OUT_DIR}/hophk-0.1.0-arm64-v8a.apk" \
+            "${OUT_DIR}/hophk-0.1.0-arm64-v8a.apk.sha256" \
+            --target "${FULL_SHA}" \
+            --title "HopHK Test APK ${TAG} (NOT store-signed)" \
+            --notes-file "${NOTES_FILE}" \
+            --prerelease

@@ -935,4 +935,40 @@ void main() {
     );
     expect(resJoint.itineraries.length, 1);
   });
+
+  test('T25b: NLB day_type fare selection matches weekday on Mon-Sat and holiday on Sun/PH', () {
+    const nlbRoute = RoutingRoute(
+      routeUid: 'NLB:1:O:1',
+      operatorCode: 'NLB',
+      mode: 'BUS',
+      routeCode: '1',
+      bound: 'O',
+      svcType: '1',
+    );
+    const stages = [
+      RoutingFareStage(routeUid: 'NLB:1:O:1', fromSeq: 1, toSeq: 10, dayType: 'weekday', fareFullCents: 1180),
+      RoutingFareStage(routeUid: 'NLB:1:O:1', fromSeq: 1, toSeq: 10, dayType: 'holiday', fareFullCents: 1850),
+    ];
+    int? fareOn(DateTime date, {bool ph = false}) => resolveLegFare(
+          route: nlbRoute,
+          fromStopUid: 'S1',
+          toStopUid: 'S10',
+          fromSeq: 1,
+          toSeq: 10,
+          date: date,
+          isPublicHoliday: ph,
+          fareMatrixByPair: const {},
+          fareStages: stages,
+          routeMaxSeq: 10,
+        ).cents;
+
+    // Mon 2026-12-28 (weekday) -> 1180
+    expect(fareOn(DateTime(2026, 12, 28)), 1180);
+    // Sat 2026-12-26 (Saturday = weekday fare for NLB) -> 1180
+    expect(fareOn(DateTime(2026, 12, 26)), 1180);
+    // Sun 2026-12-27 (Sunday = holiday fare) -> 1850
+    expect(fareOn(DateTime(2026, 12, 27)), 1850);
+    // Mon 2026-12-28 flagged Public Holiday -> 1850
+    expect(fareOn(DateTime(2026, 12, 28), ph: true), 1850);
+  });
 }

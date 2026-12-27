@@ -116,10 +116,10 @@ bool isWithinFirstLast({
 
 List<String> _dayTypePriority(DateTime date, bool isPublicHoliday) {
   if (isPublicHoliday || date.weekday == DateTime.sunday) {
-    return const ['PH', 'SUN_PH', 'SUNDAY', 'SUN', 'WK_SUN', 'HOL', 'ALL'];
+    return const ['PH', 'SUN_PH', 'HOLIDAY', 'SUNDAY', 'SUN', 'WK_SUN', 'HOL', 'ALL'];
   }
   if (date.weekday == DateTime.saturday) {
-    return const ['SAT', 'SATURDAY', 'WK_SAT', 'ALL'];
+    return const ['SAT', 'SATURDAY', 'WK_SAT', 'WEEKDAY', 'WK', 'ALL'];
   }
   return const ['WK', 'WEEKDAY', 'MON_FRI', 'ALL'];
 }

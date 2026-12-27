@@ -106,7 +106,7 @@ class _HopHkAppState extends State<HopHkApp> {
       setState(() => _ready = true);
 
       final isFixture = await _dbManager.isFixtureSeedActive();
-      if (isFixture && mounted) {
+      if (isFixture && _preferences.autoUpdateData && mounted) {
         unawaited(_runSeedAutoUpdate());
       }
     } catch (e) {

@@ -11,6 +11,7 @@ import '../disruptions/disruption_coordinator.dart';
 import '../disruptions/disruption_models.dart';
 import '../disruptions/typhoon_warning_service.dart';
 import '../eta/eta_coordinator.dart';
+import '../map/location_provider.dart';
 import '../eta/eta_models.dart';
 import '../eta/eta_trust.dart';
 import '../eta/tram_ferry_mappings.dart';
@@ -85,6 +86,7 @@ class JourneyPlannerScreen extends StatefulWidget {
     this.autoRefreshInterval = kEtaAutoRefreshInterval,
     this.nowFn,
     this.reminderController,
+    this.locationProvider = const GeolocatorLocationProvider(),
   });
 
   final DatabaseManager databaseManager;
@@ -128,6 +130,9 @@ class JourneyPlannerScreen extends StatefulWidget {
 
   /// Optional opt-in alighting & leave-by reminder controller (T29).
   final JourneyReminderController? reminderController;
+
+  /// Injectable foreground-only GPS provider for Origin locate button (UI-S4b).
+  final LocationProvider locationProvider;
 
   @override
   State<JourneyPlannerScreen> createState() => _JourneyPlannerScreenState();
@@ -1639,6 +1644,41 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     return placeholder;
   }
 
+  Future<void> _locateOriginFromGps() async {
+    final prefs = AppPreferencesScope.maybeOf(context);
+    if (prefs != null && !prefs.gpsEnabled) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('GPS 定位已關閉，請於「設定」開啟')),
+      );
+      return;
+    }
+    final res = await widget.locationProvider.requestCurrentPosition();
+    if (!mounted) return;
+    if (!res.hasValidCoordinates) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res.message ?? '無法取得目前位置')),
+      );
+      return;
+    }
+    setState(() {
+      _origin = null;
+      _originPlace = PlaceResult(
+        id: 'gps_current',
+        nameEn: 'Current location',
+        nameZh: '目前位置',
+        addressEn: '${res.lat!.toStringAsFixed(5)}, ${res.lon!.toStringAsFixed(5)}',
+        addressZh: '${res.lat!.toStringAsFixed(5)}, ${res.lon!.toStringAsFixed(5)}',
+        districtEn: 'Hong Kong',
+        districtZh: '香港',
+        lat: res.lat!,
+        lon: res.lon!,
+        sourceId: 'gps',
+        sourceLabel: 'GPS',
+      );
+    });
+  }
+
   Widget _buildInputCard() {
     return Card(
       child: Padding(
@@ -1651,19 +1691,32 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 Expanded(
                   child: Column(
                     children: [
-                      _StopField(
-                        key: const Key('planner_origin_field'),
-                        icon: Icons.trip_origin,
-                        iconColor: HopHkTheme.accentTeal,
-                        label: _originPlace != null
-                            ? 'Origin · Place (${_originPlace!.sourceLabel})'
-                            : 'Origin',
-                        value: _endpointDisplay(
-                          isOrigin: true,
-                          placeholder: 'Choose origin stop or place...',
-                        ),
-                        selected: _origin != null || _originPlace != null,
-                        onTap: () => _pickStop(isOrigin: true),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _StopField(
+                              key: const Key('planner_origin_field'),
+                              icon: Icons.trip_origin,
+                              iconColor: HopHkTheme.accentTeal,
+                              label: _originPlace != null
+                                  ? 'Origin · Place (${_originPlace!.sourceLabel})'
+                                  : 'Origin',
+                              value: _endpointDisplay(
+                                isOrigin: true,
+                                placeholder: 'Choose origin stop or place...',
+                              ),
+                              selected: _origin != null || _originPlace != null,
+                              onTap: () => _pickStop(isOrigin: true),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          IconButton.outlined(
+                            key: const Key('planner_origin_locate_button'),
+                            tooltip: '使用目前位置',
+                            onPressed: _locateOriginFromGps,
+                            icon: const Icon(Icons.my_location, size: 18),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 8),
                       _StopField(

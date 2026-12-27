@@ -42,6 +42,8 @@ class AppPreferencesController extends ChangeNotifier {
   bool _largeTextMode;
   double _walkSpeedMps;
   bool _notificationsEnabled = true;
+  bool _autoUpdateData = true;
+  bool _gpsEnabled = true;
   double _fontScale = 1.0;
   ThemeMode _themeMode = ThemeMode.light;
   String? _plannerOriginLabel;
@@ -58,6 +60,8 @@ class AppPreferencesController extends ChangeNotifier {
   bool get largeTextMode => _largeTextMode;
   double get walkSpeedMps => _walkSpeedMps;
   bool get notificationsEnabled => _notificationsEnabled;
+  bool get autoUpdateData => _autoUpdateData;
+  bool get gpsEnabled => _gpsEnabled;
   double get fontScale => _fontScale;
   ThemeMode get themeMode => _themeMode;
   String? get plannerOriginLabel => _plannerOriginLabel;
@@ -120,6 +124,8 @@ class AppPreferencesController extends ChangeNotifier {
           'largeTextMode': _largeTextMode,
           'walkSpeedMps': _walkSpeedMps,
           'notificationsEnabled': _notificationsEnabled,
+          'autoUpdateData': _autoUpdateData,
+          'gpsEnabled': _gpsEnabled,
           'fontScale': _fontScale,
           'themeMode': _themeModeName(_themeMode),
           'plannerOriginLabel': _plannerOriginLabel,
@@ -155,6 +161,14 @@ class AppPreferencesController extends ChangeNotifier {
           final notif = decoded['notificationsEnabled'];
           if (notif is bool) {
             _notificationsEnabled = notif;
+          }
+          final autoUpd = decoded['autoUpdateData'];
+          if (autoUpd is bool) {
+            _autoUpdateData = autoUpd;
+          }
+          final gps = decoded['gpsEnabled'];
+          if (gps is bool) {
+            _gpsEnabled = gps;
           }
           final fs = decoded['fontScale'];
           if (fs is num && fs.isFinite) {
@@ -231,6 +245,20 @@ class AppPreferencesController extends ChangeNotifier {
   Future<void> setNotificationsEnabled(bool enabled) async {
     if (_notificationsEnabled == enabled) return;
     _notificationsEnabled = enabled;
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> setAutoUpdateData(bool enabled) async {
+    if (_autoUpdateData == enabled) return;
+    _autoUpdateData = enabled;
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> setGpsEnabled(bool enabled) async {
+    if (_gpsEnabled == enabled) return;
+    _gpsEnabled = enabled;
     notifyListeners();
     await _persist();
   }

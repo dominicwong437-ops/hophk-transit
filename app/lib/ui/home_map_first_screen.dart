@@ -8,6 +8,7 @@ import '../data/app_preferences.dart';
 import '../data/models.dart';
 import '../data/transit_repository.dart';
 import '../eta/eta_coordinator.dart';
+import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
 import 'route_detail_screen.dart';
 import 'stop_eta_screen.dart';
@@ -39,12 +40,12 @@ class NearbyDepartureRow {
   final bool isLive;
 }
 
-/// Page 1: B Map-First Home (`附近` tab).
+/// Page 1: B Map-First Home (`搜尋` tab).
 ///
 /// Layout locked by Doll:
 /// - Top `45%` uncluttered map (remembers last viewed center, Central fallback)
-///   with floating Traditional Chinese search pill + circular Settings and
-///   Offline Map/Data icon buttons.
+///   with floating Traditional Chinese search pill + single Settings gear +
+///   floating GPS locate button above the sheet.
 /// - Bottom `55%` draggable nearby departures sheet (`附近班次` + `即時` chip).
 /// - ZERO excluded features (no subsidy, widget, barrier-free, voice, share).
 class HomeMapFirstScreen extends StatefulWidget {
@@ -56,6 +57,8 @@ class HomeMapFirstScreen extends StatefulWidget {
     required this.onOpenSettings,
     required this.onOpenOfflineMap,
     this.offlineMapManager,
+    this.locationProvider = const GeolocatorLocationProvider(),
+    this.onLocatePressed,
     this.initialDepartures,
     this.dbRevision = 0,
   });
@@ -66,6 +69,8 @@ class HomeMapFirstScreen extends StatefulWidget {
   final VoidCallback onOpenSettings;
   final VoidCallback onOpenOfflineMap;
   final OfflineMapManager? offlineMapManager;
+  final LocationProvider locationProvider;
+  final VoidCallback? onLocatePressed;
 
   /// Optional injected rows for deterministic offline widget tests.
   final List<NearbyDepartureRow>? initialDepartures;
@@ -169,6 +174,35 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
     final c = event.camera.center;
     HomeMapFirstScreen.lastViewedCenter = c;
     _center = c;
+  }
+
+  Future<void> _locateUser() async {
+    widget.onLocatePressed?.call();
+    final prefs = AppPreferencesScope.maybeOf(context);
+    if (prefs != null && !prefs.gpsEnabled) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('GPS 定位已關閉，請於「設定」開啟')),
+      );
+      return;
+    }
+    final res = await widget.locationProvider.requestCurrentPosition();
+    if (!mounted) return;
+    if (!res.hasValidCoordinates) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res.message ?? '無法取得目前位置，已保留現有位置')),
+      );
+      return;
+    }
+    final pos = LatLng(res.lat!, res.lon!);
+    HomeMapFirstScreen.lastViewedCenter = pos;
+    _center = pos;
+    try {
+      _mapController.move(pos, 15.0);
+    } catch (_) {
+      // Safe when MapController isn't yet attached in headless tests.
+    }
+    await _loadNearby();
   }
 
   @override
@@ -285,6 +319,18 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                 ],
               ),
             ),
+          ),
+        ),
+
+        // Floating GPS locate button positioned clearly above the 55% bottom sheet.
+        Positioned(
+          right: 16,
+          bottom: MediaQuery.sizeOf(context).height * 0.55 + 14,
+          child: _FloatingCircleButton(
+            key: const Key('home_map_locate_button'),
+            icon: Icons.my_location,
+            tooltip: '定位目前位置',
+            onTap: _locateUser,
           ),
         ),
 

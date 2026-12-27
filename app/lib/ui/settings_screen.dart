@@ -4,18 +4,19 @@ import '../config/app_config.dart';
 import '../data/app_preferences.dart';
 import '../data/database_manager.dart';
 import '../data/update_manager.dart';
+import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
 import '../map/route_shape.dart';
 import '../reminders/journey_reminder_service.dart';
 import '../routing/mtr_exit_recommender.dart';
 import 'theme/hophk_theme.dart';
 
-/// Unified Settings Hub (UI Stage 3).
+/// Unified Settings Hub (UI Stage 3 / 4 / 4b).
 ///
 /// iOS-style grouped cards containing:
 /// 1. 通知與提醒 — 提醒管理 (Reminders), 通知權限, 精準鬧鐘權限.
-/// 2. 離線地圖及資料 — PMTiles z10–z15 & SQLite Schema v3 updater.
-/// 3. 步行與顯示 — 步行速度, 外觀主題 (`淺色高對比`).
+/// 2. 離線地圖及資料 — 自動更新資料, PMTiles z10–z15 & SQLite Schema v3 updater.
+/// 3. 步行與顯示 — 開啟 GPS 定位, 步行速度, 字體大小, 外觀主題, 還原規劃預設值.
 /// 4. 關於與授權 — CSDI TNC cl.3, OpenStreetMap/Protomaps ODbL, open-data notices.
 ///
 /// Strictly ZERO excluded features (no weather, subsidy, eco, widget,
@@ -24,6 +25,7 @@ class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
     this.permissionSource = const PlatformReminderNotifier(),
+    this.locationProvider = const GeolocatorLocationProvider(),
     this.databaseManager,
     this.updateManager,
     this.offlineMapManager,
@@ -32,6 +34,7 @@ class SettingsScreen extends StatefulWidget {
   });
 
   final NotificationPermissionSource permissionSource;
+  final LocationProvider locationProvider;
   final DatabaseManager? databaseManager;
   final UpdateManager? updateManager;
   final OfflineMapManager? offlineMapManager;
@@ -342,33 +345,88 @@ class _SettingsScreenState extends State<SettingsScreen>
                 const _SectionHeader('離線地圖及資料'),
                 Card(
                   key: const Key('settings_offline_map_data_card'),
-                  child: ListTile(
-                    key: const Key('settings_offline_map_data_tile'),
-                    leading: const Icon(Icons.download_for_offline_outlined),
-                    title: const Text(
-                      '離線地圖及資料',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      ver != null
-                          ? '交通資料庫 ${ver.dataVersion} · Schema v3'
-                          : '香港離線地圖 PMTiles z10–z15 與資料庫管理',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: HopHkTheme.textSecondary,
-                      ),
-                    ),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => OfflineMapDataScreen(
-                          databaseManager: widget.databaseManager,
-                          updateManager: widget.updateManager,
-                          offlineMapManager: widget.offlineMapManager,
-                          onDataUpdated: widget.onDataUpdated,
+                  child: Column(
+                    children: [
+                      ListTile(
+                        key: const Key('settings_offline_map_data_tile'),
+                        leading: const Icon(Icons.download_for_offline_outlined),
+                        title: const Text(
+                          '離線地圖及資料',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          ver != null
+                              ? '交通資料庫 ${ver.dataVersion} · Schema v3'
+                              : '香港離線地圖 PMTiles z10–z15 與資料庫管理',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: HopHkTheme.textSecondary,
+                          ),
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => OfflineMapDataScreen(
+                              databaseManager: widget.databaseManager,
+                              updateManager: widget.updateManager,
+                              offlineMapManager: widget.offlineMapManager,
+                              onDataUpdated: widget.onDataUpdated,
+                            ),
+                          ),
                         ),
                       ),
-                    ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        key: const Key('settings_auto_update_switch'),
+                        secondary: const Icon(Icons.sync_rounded),
+                        title: const Text(
+                          '自動更新資料',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: const Text(
+                          '啟動時自動檢查並下載最新香港交通資料',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: HopHkTheme.textSecondary,
+                          ),
+                        ),
+                        value: prefs?.autoUpdateData ?? true,
+                        onChanged: prefs == null
+                            ? null
+                            : (enabled) => prefs.setAutoUpdateData(enabled),
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        key: const Key('settings_gps_switch'),
+                        secondary: const Icon(Icons.my_location_rounded),
+                        title: const Text(
+                          '開啟 GPS 定位',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: const Text(
+                          '關閉後自動退回上次瀏覽位置或中環',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: HopHkTheme.textSecondary,
+                          ),
+                        ),
+                        value: prefs?.gpsEnabled ?? true,
+                        onChanged: prefs == null
+                            ? null
+                            : (enabled) async {
+                                if (enabled) {
+                                  final loc = await widget.locationProvider
+                                      .requestCurrentPosition();
+                                  if (loc.status ==
+                                      LocationOutcomeStatus.deniedForever) {
+                                    await _openAppSettings();
+                                  }
+                                }
+                                await prefs.setGpsEnabled(enabled);
+                                if (mounted) setState(() {});
+                              },
+                      ),
+                    ],
                   ),
                 ),
                 if (widget.updateManager != null && ver != null) ...[

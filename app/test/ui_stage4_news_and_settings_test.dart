@@ -2,14 +2,21 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hophk_transit/data/app_preferences.dart';
+import 'package:hophk_transit/data/database_manager.dart';
 import 'package:hophk_transit/data/traffic_news_filter.dart';
+import 'package:hophk_transit/data/transit_repository.dart';
 import 'package:hophk_transit/disruptions/disruption_models.dart';
+import 'package:hophk_transit/eta/eta_coordinator.dart';
+import 'package:hophk_transit/map/location_provider.dart';
 import 'package:hophk_transit/reminders/journey_reminder_service.dart';
 import 'package:hophk_transit/routing/disruption_overlay.dart';
+import 'package:hophk_transit/ui/home_map_first_screen.dart';
+import 'package:hophk_transit/ui/journey_planner_screen.dart';
 import 'package:hophk_transit/ui/settings_screen.dart';
 import 'package:hophk_transit/ui/theme/hophk_theme.dart';
 import 'package:hophk_transit/ui/traffic_news_screen.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 class _FakePermSource implements NotificationPermissionSource {
   int requestCalls = 0;
@@ -248,4 +255,125 @@ void main() {
       expect(find.text('已還原規劃預設值'), findsOneWidget);
     });
   });
+
+  group('UI Stage 4b — Auto-Update/GPS Toggles & Locate Buttons', () {
+    testWidgets('自動更新資料 and 開啟 GPS 定位 switches persist state', (tester) async {
+      final tempDir = Directory.systemTemp.createTempSync('hophk_uis4b_');
+      addTearDown(() {
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+      final prefs = AppPreferencesController(
+        supportDirProvider: () async => tempDir,
+      );
+      final fakeLoc = _FakeLocationProvider();
+
+      await tester.pumpWidget(
+        AppPreferencesScope(
+          controller: prefs,
+          child: MaterialApp(
+            theme: HopHkTheme.lightTheme(),
+            home: SettingsScreen(
+              permissionSource: _FakePermSource(),
+              locationProvider: fakeLoc,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('settings_auto_update_switch')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(prefs.autoUpdateData, isTrue);
+      await tester.tap(find.byKey(const Key('settings_auto_update_switch')));
+      await tester.pumpAndSettle();
+      expect(prefs.autoUpdateData, isFalse);
+
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('settings_gps_switch')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(prefs.gpsEnabled, isTrue);
+      await tester.tap(find.byKey(const Key('settings_gps_switch')));
+      await tester.pumpAndSettle();
+      expect(prefs.gpsEnabled, isFalse);
+      await tester.tap(find.byKey(const Key('settings_gps_switch')));
+      await tester.pumpAndSettle();
+      expect(prefs.gpsEnabled, isTrue);
+      expect(fakeLoc.calls, 1);
+    });
+
+    testWidgets('home_map_locate_button exists on HomeMapFirstScreen and triggers locate callback', (tester) async {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+      var tapped = false;
+      final fakeLoc = _FakeLocationProvider();
+      final repo = TransitRepository(DatabaseManager());
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: HopHkTheme.lightTheme(),
+          home: Scaffold(
+            body: HomeMapFirstScreen(
+              repository: repo,
+              etaCoordinator: EtaCoordinator(),
+              onOpenSearch: () {},
+              onOpenSettings: () {},
+              onOpenOfflineMap: () {},
+              locationProvider: fakeLoc,
+              onLocatePressed: () => tapped = true,
+              initialDepartures: const [],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byKey(const Key('home_map_locate_button')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('home_map_locate_button')));
+      await tester.pumpAndSettle();
+      expect(tapped, isTrue);
+      expect(fakeLoc.calls, 1);
+    });
+
+    testWidgets('planner_origin_locate_button exists on JourneyPlannerScreen and populates Origin from GPS', (tester) async {
+      final fakeLoc = _FakeLocationProvider();
+      final dm = DatabaseManager();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: HopHkTheme.lightTheme(),
+          home: JourneyPlannerScreen(
+            databaseManager: dm,
+            repository: TransitRepository(dm),
+            etaCoordinator: EtaCoordinator(),
+            locationProvider: fakeLoc,
+            enableEtaEnrichment: false,
+            autoRefreshInterval: Duration.zero,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('planner_origin_locate_button')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('planner_origin_locate_button')));
+      await tester.pumpAndSettle();
+      expect(fakeLoc.calls, 1);
+      expect(find.textContaining('目前位置'), findsOneWidget);
+    });
+  });
+}
+
+class _FakeLocationProvider implements LocationProvider {
+  int calls = 0;
+
+  @override
+  Future<LocationResult> requestCurrentPosition() async {
+    calls++;
+    return const LocationResult.granted(lat: 22.3049, lon: 114.1716);
+  }
 }

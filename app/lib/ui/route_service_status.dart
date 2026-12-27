@@ -206,7 +206,7 @@ RouteServiceStatusResult computeRouteServiceStatus({
     ];
     return RouteServiceStatusResult(
       tone: ServiceStatusTone.amber,
-      copy: parts.isEmpty ? '延誤' : parts.join(' · '),
+      copy: parts.isEmpty ? '今日' : parts.join(' · '),
     );
   }
 

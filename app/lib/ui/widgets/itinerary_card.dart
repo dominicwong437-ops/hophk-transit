@@ -85,6 +85,9 @@ class ItineraryCard extends StatelessWidget {
     this.onRefreshEta,
     this.onSetAlightingReminder,
     this.onSetLeaveByReminder,
+    this.alightingButtonKey = const Key('itinerary_alighting_reminder_button'),
+    this.leaveByButtonKey = const Key('itinerary_leave_by_reminder_button'),
+    this.extraExpandedChildren = const [],
   });
 
   final int totalMinutes;
@@ -105,6 +108,9 @@ class ItineraryCard extends StatelessWidget {
   final VoidCallback? onRefreshEta;
   final VoidCallback? onSetAlightingReminder;
   final VoidCallback? onSetLeaveByReminder;
+  final Key alightingButtonKey;
+  final Key leaveByButtonKey;
+  final List<Widget> extraExpandedChildren;
 
   @override
   Widget build(BuildContext context) {
@@ -167,17 +173,18 @@ class ItineraryCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 2),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
+                      Wrap(
+                        alignment: WrapAlignment.end,
+                        spacing: 4,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          if (hasSectionFare) ...[
+                          if (hasSectionFare)
                             const _TagPill(
                               label: '分段',
                               bg: Color(0xFFFEF3C7),
                               fg: Color(0xFF92400E),
                             ),
-                            const SizedBox(width: 4),
-                          ],
                           Text(
                             fareLabel,
                             style: const TextStyle(
@@ -210,8 +217,6 @@ class ItineraryCard extends StatelessWidget {
                   Expanded(
                     child: Text(
                       '$countdownLabel · ${boardingStopName}上車',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -270,7 +275,7 @@ class ItineraryCard extends StatelessWidget {
                       ),
                     if (onSetAlightingReminder != null)
                       OutlinedButton.icon(
-                        key: const Key('itinerary_alighting_reminder_button'),
+                        key: alightingButtonKey,
                         onPressed: onSetAlightingReminder,
                         icon: const Icon(
                           Icons.notifications_active_outlined,
@@ -280,7 +285,7 @@ class ItineraryCard extends StatelessWidget {
                       ),
                     if (onSetLeaveByReminder != null)
                       OutlinedButton.icon(
-                        key: const Key('itinerary_leave_by_reminder_button'),
+                        key: leaveByButtonKey,
                         onPressed: onSetLeaveByReminder,
                         icon: const Icon(Icons.schedule_outlined, size: 16),
                         label: const Text('出門提醒'),
@@ -290,6 +295,7 @@ class ItineraryCard extends StatelessWidget {
                 const SizedBox(height: 12),
                 // Vertical timeline.
                 for (final leg in timelineLegs) _TimelineLegRow(leg: leg),
+                ...extraExpandedChildren,
               ],
             ],
           ),
@@ -325,10 +331,13 @@ class _ProportionalColorBar extends StatelessWidget {
                       : segments[i].color,
                   alignment: Alignment.center,
                   child: segments[i].isWalk
-                      ? const Icon(
-                          Icons.directions_walk_rounded,
-                          size: 10,
-                          color: Color(0xFF334155),
+                      ? const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Icon(
+                            Icons.directions_walk,
+                            size: 10,
+                            color: Color(0xFF334155),
+                          ),
                         )
                       : null,
                 ),
@@ -357,7 +366,7 @@ class _TimelineLegRow extends StatelessWidget {
           children: [
             // Left column: exact clock timestamps.
             SizedBox(
-              width: 48,
+              width: 56,
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 crossAxisAlignment: CrossAxisAlignment.end,
@@ -425,7 +434,7 @@ class _TimelineLegRow extends StatelessWidget {
                     children: [
                       if (leg.isWalk)
                         const Icon(
-                          Icons.directions_walk_rounded,
+                          Icons.directions_walk,
                           size: 16,
                           color: HopHkTheme.textSecondary,
                         )
@@ -452,8 +461,6 @@ class _TimelineLegRow extends StatelessWidget {
                       Expanded(
                         child: Text(
                           leg.directionLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontSize: 12,
                             color: HopHkTheme.textSecondary,
@@ -482,7 +489,10 @@ class _TimelineLegRow extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 2),
-                  Row(
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(
                         leg.durationLabel,
@@ -491,8 +501,7 @@ class _TimelineLegRow extends StatelessWidget {
                           color: HopHkTheme.textSecondary,
                         ),
                       ),
-                      if (leg.stopCount != null && !leg.isWalk) ...[
-                        const SizedBox(width: 8),
+                      if (leg.stopCount != null && !leg.isWalk)
                         InkWell(
                           onTap: leg.onTapStops,
                           child: Text(
@@ -504,7 +513,6 @@ class _TimelineLegRow extends StatelessWidget {
                             ),
                           ),
                         ),
-                      ],
                     ],
                   ),
                   if (leg.walkHint != null) ...[

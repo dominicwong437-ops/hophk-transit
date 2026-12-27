@@ -329,10 +329,10 @@ void main() {
     expect(find.text('Unknown fare'), findsWidgets);
 
     // One-tap reverse swap preserves datetime string (12/27 09:30)
-    expect(find.textContaining('09:30'), findsOneWidget);
+    expect(find.textContaining('09:30'), findsWidgets);
     await tester.tap(find.byKey(const Key('planner_swap_button')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('09:30'), findsOneWidget);
+    expect(find.textContaining('09:30'), findsWidgets);
     expect(find.textContaining('Origin Place'), findsOneWidget);
 
     await tester.runAsync(() => dm.close());

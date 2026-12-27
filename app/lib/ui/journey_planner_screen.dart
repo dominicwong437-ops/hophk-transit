@@ -22,7 +22,9 @@ import '../routing/mtr_exit_recommender.dart';
 import '../routing/routing.dart';
 import '../routing/sqlite_routing_loader.dart';
 import '../routing/walk_penalty.dart';
-import 'theme.dart';
+import 'route_detail_screen.dart';
+import 'route_service_status.dart';
+import 'theme/hophk_theme.dart';
 import 'widgets/itinerary_card.dart';
 import 'widgets/operator_badge.dart';
 import 'widgets/unified_place_stop_picker.dart';
@@ -147,6 +149,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   bool _userOverrodeWalkSpeed = false;
   bool _badWeather = false;
   PlannerRankMode _rankMode = PlannerRankMode.fastest;
+  final Set<String> _expandedSignatures = <String>{};
+  String? _autoExpandedFirstSig;
   FareProfile _fareProfile = FareProfile.adult;
   bool _userOverrodeFareProfile = false;
   bool _lastLargeTextMode = false;
@@ -1112,37 +1116,34 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                       ),
                     ),
                   for (var i = 0; i < entries.length; i++) ...[
-                    _ItineraryCard(
-                      index: i + 1,
+                    _buildLiveItineraryCard(
                       itinerary: entries[i].itin,
-                      legEtas: _legEtas,
-                      etaKeyFor: _etaKey,
-                      graph: activeGraph,
-                      now: _now(),
-                      departureTime: _departureTime,
-                      isPublicHoliday: _isPublicHoliday,
-                      isDepartNow: departNow,
-                      onShowInfo: _showInfoDialog,
-                      typhoonAdvisory: entries[i].adv,
+                      activeGraph: activeGraph,
+                      departNow: departNow,
+                      isFastest: i == 0 &&
+                          _rankMode == PlannerRankMode.fastest,
+                      isCheapest: entries[i].itin.totalFareCents != null &&
+                          entries[i].itin.totalFareCents ==
+                              entries
+                                  .map((e) => e.itin.totalFareCents)
+                                  .whereType<int>()
+                                  .fold<int?>(
+                                    null,
+                                    (m, v) => m == null || v < m ? v : m,
+                                  ),
                       initiallyExpanded: i == 0,
-                      mtrExitsByStation: _mtrExitsByStation,
-                      walkSpeedMps: _walkSpeedMps,
-                      targetLat: _destination?.lat,
-                      targetLon: _destination?.lon,
-                      leaveByBufferMin: _leaveByBufferMin,
-                      onChangeLeaveByBuffer: (delta) {
-                        setState(() {
-                          _leaveByBufferMin =
-                              (_leaveByBufferMin + delta).clamp(0, 30);
-                        });
-                      },
+                      typhoonAdvisory: entries[i].adv,
+                      onRefreshEta: () => unawaited(_planJourney()),
                       onRemindMe: (it) {
                         final tLegs = it.transitLegs;
                         if (tLegs.isEmpty) return;
                         final firstLeg = tLegs.first;
-                        final targetStop = activeGraph?.stops[firstLeg.toStopUid];
+                        final targetStop =
+                            activeGraph?.stops[firstLeg.toStopUid];
                         final estArr = _departureTime.add(
-                          Duration(seconds: firstLeg.waitSec + firstLeg.inVehicleSec),
+                          Duration(
+                            seconds: firstLeg.waitSec + firstLeg.inVehicleSec,
+                          ),
                         );
                         DateTime? nextTransferDep;
                         if (tLegs.length >= 2) {
@@ -1179,9 +1180,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                             eta: eta,
                             departureTime: _departureTime,
                             walkToStop: Duration(
-                              seconds: it.legs.isNotEmpty && it.legs.first is WalkLeg
-                                  ? (it.legs.first as WalkLeg).durationSec
-                                  : 300,
+                              seconds:
+                                  it.legs.isNotEmpty && it.legs.first is WalkLeg
+                                      ? (it.legs.first as WalkLeg).durationSec
+                                      : 300,
                             ),
                             buffer: Duration(minutes: _leaveByBufferMin),
                             scheduleNotification: true,
@@ -1189,7 +1191,6 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                         );
                       },
                     ),
-                    const SizedBox(height: 10),
                   ],
                 ];
               })(),
@@ -1209,25 +1210,12 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                   childrenPadding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
                   children: [
                     for (var i = 0; i < result.fallbackItineraries.length; i++) ...[
-                      _ItineraryCard(
-                        index: i + 1,
+                      _buildLiveItineraryCard(
                         itinerary: result.fallbackItineraries[i],
-                        legEtas: _legEtas,
-                        etaKeyFor: _etaKey,
-                        graph: activeGraph,
-                        now: _now(),
-                        departureTime: _departureTime,
-                        isPublicHoliday: _isPublicHoliday,
-                        isDepartNow: departNow,
-                        onShowInfo: _showInfoDialog,
-                        mtrExitsByStation: _mtrExitsByStation,
-                        walkSpeedMps: _walkSpeedMps,
-                        targetLat: _destination?.lat,
-                        targetLon: _destination?.lon,
+                        activeGraph: activeGraph,
+                        departNow: departNow,
                         isFallback: true,
                       ),
-                      if (i + 1 < result.fallbackItineraries.length)
-                        const SizedBox(height: 8),
                     ],
                   ],
                 ),
@@ -1247,6 +1235,399 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
           ],
         ],
       ),
+    );
+  }
+
+  String _formatClockHhMm(DateTime dt) =>
+      '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+
+  Color _legColor(TransitLeg leg) {
+    if (leg.operatorCode.toUpperCase() == 'MTR') {
+      return HopHkTheme.mtrLineColor(leg.routeCode);
+    }
+    return HopHkTheme.operatorColor(leg.operatorCode);
+  }
+
+  Widget _buildLiveItineraryCard({
+    required JourneyItinerary itinerary,
+    required RoutingGraph? activeGraph,
+    required bool departNow,
+    bool isFastest = false,
+    bool isCheapest = false,
+    bool initiallyExpanded = false,
+    bool isFallback = false,
+    TyphoonItineraryAdvisory? typhoonAdvisory,
+    VoidCallback? onRefreshEta,
+    void Function(JourneyItinerary)? onRemindMe,
+    void Function(JourneyItinerary)? onSetLeaveByAlarm,
+  }) {
+    final sig = itinerary.signature;
+    if (initiallyExpanded && _autoExpandedFirstSig != sig && !isFallback) {
+      _autoExpandedFirstSig = sig;
+      _expandedSignatures.add(sig);
+    }
+    final expanded = _expandedSignatures.contains(sig) ||
+        (typhoonAdvisory?.isDemoted == true);
+    final now = _now();
+    final totalMinutes =
+        (itinerary.totalTimeSec / 60).round().clamp(1, 999);
+    final arrTime = _departureTime.add(Duration(seconds: itinerary.totalTimeSec));
+    final isJoyYou = itinerary.fareProfile == FareProfile.joyYou;
+    final fareLabel = itinerary.totalFareCents != null
+        ? '${isJoyYou ? 'JoyYou ' : ''}HK\$${(itinerary.totalFareCents! / 100).toStringAsFixed(1)}'
+        : 'Unknown fare';
+    final hasSectionFare =
+        itinerary.transitLegs.any((l) => l.fareSource == 'section');
+    final hasWikiBbi = itinerary.transitLegs.any(
+      (l) => l.bbiAppliedCents > 0 && l.bbiConfidence == 'community_wiki',
+    );
+    final totalBbiCents = itinerary.transitLegs.fold<int>(0, (sum, l) {
+      if (l.bbiAppliedCents <= 0) return sum;
+      if (isJoyYou &&
+          !l.concessionExcluded &&
+          !l.deluxeConcessionExcluded &&
+          l.adultFareCents != null &&
+          l.fareCents != null) {
+        final noBbiJoy = computeJoyYouFareCents(l.adultFareCents!);
+        final saving = noBbiJoy - l.fareCents!;
+        return sum + (saving > 0 ? saving : 0);
+      }
+      return sum + l.bbiAppliedCents;
+    });
+    final excludedLegs = itinerary.transitLegs
+        .where((l) => l.concessionExcluded || l.deluxeConcessionExcluded)
+        .toList(growable: false);
+
+    final segments = itinerary.legs.map((leg) {
+      if (leg is WalkLeg) {
+        return ItineraryBarSegment(
+          durationSec: leg.durationSec,
+          color: const Color(0xFF94A3B8),
+          isWalk: true,
+        );
+      }
+      final tLeg = leg as TransitLeg;
+      return ItineraryBarSegment(
+        durationSec: tLeg.durationSec,
+        color: _legColor(tLeg),
+      );
+    }).toList(growable: false);
+
+    final firstTransit =
+        itinerary.transitLegs.isNotEmpty ? itinerary.transitLegs.first : null;
+    var statusTone = ServiceStatusTone.normal;
+    var countdownLabel = '約 $totalMinutes 分鐘';
+    var boardingStopName =
+        _origin?.nameZh.isNotEmpty == true ? _origin!.nameZh : (_origin?.nameEn ?? '');
+    if (firstTransit != null) {
+      boardingStopName = firstTransit.fromStopName;
+      if (firstTransit.isSuspended) {
+        statusTone = ServiceStatusTone.red;
+      } else if (firstTransit.disruptionWarnings.isNotEmpty ||
+          firstTransit.disruptionDelaySec > 0 ||
+          (typhoonAdvisory?.isDemoted ?? false)) {
+        statusTone = ServiceStatusTone.amber;
+      }
+      final firstEta = _legEtas[_etaKey(firstTransit)];
+      final firstEtaTime = (firstEta != null && firstEta.entries.isNotEmpty)
+          ? firstEta.entries.first.etaTime
+          : null;
+      if (firstEtaTime != null) {
+        final mins = firstEtaTime.difference(now).inMinutes.clamp(0, 180);
+        countdownLabel = mins <= 1 ? '即將到站' : '$mins 分鐘後';
+      } else {
+        final waitMin = (firstTransit.waitSec / 60).round();
+        countdownLabel = waitMin <= 1 ? '即將開出' : '約 $waitMin 分鐘後';
+      }
+    }
+
+    var cursor = _departureTime;
+    final timelineLegs = <ItineraryTimelineLeg>[];
+    for (final leg in itinerary.legs) {
+      final startTime = cursor;
+      final endTime = startTime.add(Duration(seconds: leg.durationSec));
+      cursor = endTime;
+      if (leg is WalkLeg) {
+        final walkMin = (leg.durationSec / 60).round().clamp(1, 120);
+        final distM = leg.distanceMeters.round();
+        timelineLegs.add(
+          ItineraryTimelineLeg(
+            startTimeLabel: _formatClockHhMm(startTime),
+            endTimeLabel: _formatClockHhMm(endTime),
+            color: const Color(0xFF94A3B8),
+            isWalk: true,
+            badgeLabel: '步行',
+            fareLabel: leg.isMtrInterchange ? '站內轉乘' : '',
+            directionLabel: leg.isMtrInterchange ? '港鐵轉乘' : '步行',
+            durationLabel: '$walkMin 分鐘 · ${distM}m',
+            fromStopName: leg.fromLabel,
+            toStopName: leg.toLabel,
+            walkHint: leg.hardSlope ? '斜路／梯級' : null,
+          ),
+        );
+      } else {
+        final tLeg = leg as TransitLeg;
+        final estBoard = startTime.add(Duration(seconds: tLeg.waitSec));
+        final stopCount = (tLeg.toSeq - tLeg.fromSeq).abs();
+        final inVehMin = (tLeg.inVehicleSec / 60).round().clamp(1, 240);
+        final etaRes = _legEtas[_etaKey(tLeg)];
+        String? nextDepLabel;
+        if (etaRes != null && etaRes.entries.isNotEmpty) {
+          final etaTimes = etaRes.entries
+              .map((e) => e.etaTime)
+              .whereType<DateTime>()
+              .take(3)
+              .toList();
+          if (etaTimes.isNotEmpty) {
+            final mins = etaTimes
+                .map((t) => t.difference(now).inMinutes.clamp(0, 180))
+                .join(' · ');
+            nextDepLabel = '下個班次 $mins 分鐘';
+          }
+        } else if (tLeg.headwaySec != null && tLeg.headwaySec! > 0) {
+          nextDepLabel =
+              '約 ${(tLeg.headwaySec! / 60).round()} 分鐘一班（估算）';
+        }
+        final legFare = tLeg.fareKnown && tLeg.fareCents != null
+            ? 'HK\$${(tLeg.fareCents! / 100).toStringAsFixed(1)}'
+            : 'Unknown fare';
+        timelineLegs.add(
+          ItineraryTimelineLeg(
+            startTimeLabel: _formatClockHhMm(estBoard),
+            endTimeLabel: _formatClockHhMm(endTime),
+            color: _legColor(tLeg),
+            isWalk: false,
+            badgeLabel: tLeg.routeCode,
+            fareLabel: legFare,
+            directionLabel: '往 ${tLeg.toStopName}',
+            durationLabel: '$inVehMin 分鐘',
+            fromStopName: tLeg.fromStopName,
+            toStopName: tLeg.toStopName,
+            stopCount: stopCount > 0 ? stopCount : 1,
+            nextDeparturesLabel: nextDepLabel,
+            sectionFareNote: tLeg.fareSource == 'section' ? '分段收費' : null,
+            onTapStops: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => RouteDetailScreen(
+                  initialRouteUid: tLeg.routeUid,
+                  repository: widget.repository,
+                  etaCoordinator: widget.etaCoordinator,
+                  entrySource: RouteDetailEntrySource.planRoute,
+                  boardingStopUid: tLeg.fromStopUid,
+                  alightingStopUid: tLeg.toStopUid,
+                  estimatedBoardTime: estBoard,
+                  disruptionTone: tLeg.isSuspended
+                      ? ServiceStatusTone.red
+                      : (tLeg.disruptionWarnings.isNotEmpty ||
+                              tLeg.disruptionDelaySec > 0
+                          ? ServiceStatusTone.amber
+                          : null),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+
+    final extraChildren = <Widget>[
+      if (typhoonAdvisory != null &&
+          (typhoonAdvisory.isShelteredFallback ||
+              typhoonAdvisory.isDemoted ||
+              typhoonAdvisory.lastSailingTime != null ||
+              typhoonAdvisory.warnings.isNotEmpty))
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              if (typhoonAdvisory.isShelteredFallback)
+                const Chip(
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  label: Text('Sheltered fallback', style: TextStyle(fontSize: 11)),
+                ),
+              if (typhoonAdvisory.isDemoted)
+                const Chip(
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  label: Text('Demoted: ferry risk', style: TextStyle(fontSize: 11)),
+                ),
+              if (typhoonAdvisory.lastSailingTime != null &&
+                  !typhoonAdvisory.warnings.any((w) => w.contains('Last sailing:')))
+                Chip(
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  label: Text(
+                    'Last sailing: ${typhoonAdvisory.lastSailingTime} HKT',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                ),
+              for (final w in typhoonAdvisory.warnings)
+                Text(w, style: const TextStyle(fontSize: 11, color: Color(0xFF92400E))),
+            ],
+          ),
+        ),
+      if (hasWikiBbi)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: ActionChip(
+              key: const Key('itinerary_wiki_bbi_chip'),
+              avatar: const Icon(Icons.info_outline, size: 14),
+              label: const Text('Community BBI (CC BY-SA)'),
+              onPressed: _showInfoDialog,
+            ),
+          ),
+        ),
+      if (itinerary.transitLegs.isNotEmpty)
+        Container(
+          key: const Key('itinerary_fare_breakdown'),
+          margin: const EdgeInsets.only(top: 4),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: HopHkTheme.cardBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < itinerary.transitLegs.length; i++)
+                Builder(
+                  builder: (_) {
+                    final tLeg = itinerary.transitLegs[i];
+                    final legPrice = tLeg.fareKnown && tLeg.fareCents != null
+                        ? 'HK\$${(tLeg.fareCents! / 100).toStringAsFixed(1)}'
+                        : 'Unknown fare';
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 2),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  '${tLeg.operatorCode} ${tLeg.routeCode}',
+                                  key: Key('leg_est_arrival_${tLeg.routeCode}'),
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ),
+                              Text(
+                                legPrice,
+                                key: Key('fare_breakdown_leg_${tLeg.routeCode}'),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (tLeg.bbiAppliedCents > 0 ||
+                              (isJoyYou &&
+                                  tLeg.adultFareCents != null &&
+                                  tLeg.adultFareCents != tLeg.fareCents))
+                            Text(
+                              [
+                                if (tLeg.bbiAppliedCents > 0)
+                                  'BBI -HK\$${(tLeg.bbiAppliedCents / 100).toStringAsFixed(1)}',
+                                if (isJoyYou && tLeg.adultFareCents != null)
+                                  'adult HK\$${(tLeg.adultFareCents! / 100).toStringAsFixed(1)}',
+                              ].join(' · '),
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFF475569),
+                              ),
+                            ),
+                          if (tLeg.concessionExcluded)
+                            const Text(
+                              'Full fare (excluded)',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFFB45309),
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              if (totalBbiCents > 0)
+                Text(
+                  'incl. BBI saving HK\$${(totalBbiCents / 100).toStringAsFixed(1)}',
+                  key: const Key('fare_breakdown_bbi'),
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF15803D),
+                  ),
+                ),
+              if (excludedLegs.isNotEmpty)
+                Text(
+                  'JoyYou excluded: ${excludedLegs.map((l) => l.deluxeConcessionExcluded ? '${l.routeCode} deluxe class' : (l.cautionBadges.isNotEmpty ? l.cautionBadges.first : '${l.routeCode} (excluded route)')).join(', ')}',
+                  key: const Key('fare_breakdown_joyyou_excluded'),
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFFB45309),
+                  ),
+                ),
+              const Divider(height: 10),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Flexible(
+                    child: Text(
+                      '總車費',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      fareLabel,
+                      key: const Key('fare_breakdown_total'),
+                      textAlign: TextAlign.end,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+    ];
+
+    return ItineraryCard(
+      totalMinutes: totalMinutes,
+      arrivalClockLabel: _formatClockHhMm(arrTime),
+      departureClockLabel: _formatClockHhMm(_departureTime),
+      fareLabel: fareLabel,
+      isFastest: isFastest,
+      isCheapest: isCheapest,
+      hasSectionFare: hasSectionFare,
+      segments: segments,
+      statusTone: statusTone,
+      countdownLabel: countdownLabel,
+      boardingStopName: boardingStopName,
+      transferCount: itinerary.transfers,
+      expanded: expanded,
+      onToggleExpanded: () => setState(() {
+        if (!_expandedSignatures.remove(sig)) {
+          _expandedSignatures.add(sig);
+        }
+      }),
+      timelineLegs: timelineLegs,
+      onRefreshEta: onRefreshEta,
+      onSetAlightingReminder:
+          onRemindMe != null ? () => onRemindMe(itinerary) : null,
+      onSetLeaveByReminder:
+          onSetLeaveByAlarm != null ? () => onSetLeaveByAlarm(itinerary) : null,
+      alightingButtonKey: const Key('itinerary_remind_me_button'),
+      leaveByButtonKey: const Key('itinerary_leave_by_alarm_button'),
+      extraExpandedChildren: extraChildren,
     );
   }
 
@@ -1534,891 +1915,6 @@ class _StopField extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _ItineraryCard extends StatelessWidget {
-  const _ItineraryCard({
-    required this.index,
-    required this.itinerary,
-    required this.legEtas,
-    required this.etaKeyFor,
-    required this.departureTime,
-    required this.isPublicHoliday,
-    required this.isDepartNow,
-    required this.onShowInfo,
-    this.graph,
-    this.now,
-    this.typhoonAdvisory,
-    this.initiallyExpanded = false,
-    this.isFallback = false,
-    this.leaveByBufferMin = 3,
-    this.onChangeLeaveByBuffer,
-    this.onRemindMe,
-    this.onSetLeaveByAlarm,
-    this.mtrExitsByStation = const {},
-    this.walkSpeedMps = AppPreferencesController.defaultWalkSpeedMps,
-    this.targetLat,
-    this.targetLon,
-  });
-
-  final int index;
-  final JourneyItinerary itinerary;
-  final Map<String, EtaResult> legEtas;
-  final String Function(TransitLeg) etaKeyFor;
-  final DateTime departureTime;
-  final bool isPublicHoliday;
-  final bool isDepartNow;
-  final VoidCallback onShowInfo;
-  final RoutingGraph? graph;
-  final DateTime? now;
-  final TyphoonItineraryAdvisory? typhoonAdvisory;
-  final bool initiallyExpanded;
-  final bool isFallback;
-  final int leaveByBufferMin;
-  final ValueChanged<int>? onChangeLeaveByBuffer;
-  final ValueChanged<JourneyItinerary>? onRemindMe;
-  final ValueChanged<JourneyItinerary>? onSetLeaveByAlarm;
-  final Map<String, List<MtrExitPoint>> mtrExitsByStation;
-  final double walkSpeedMps;
-  final double? targetLat;
-  final double? targetLon;
-
-  @override
-  Widget build(BuildContext context) {
-    final isJoyYou = itinerary.fareProfile == FareProfile.joyYou;
-    final fareText = itinerary.fareStatus == FareStatus.unknown || itinerary.totalFareCents == null
-        ? 'Unknown fare'
-        : (isJoyYou ? 'JoyYou ${itinerary.formattedFareLabel}' : itinerary.formattedFareLabel);
-    final walkM = itinerary.totalWalkMeters.round();
-    final transitLegs = itinerary.transitLegs;
-
-    final etaEvals = evaluateItineraryEtas(
-      itinerary: itinerary,
-      legEtas: legEtas,
-      etaKeyFor: etaKeyFor,
-      departureTime: departureTime,
-      isPublicHoliday: isPublicHoliday,
-      isDepartNow: isDepartNow,
-      graph: graph,
-    );
-
-    // At most 1 collapsed alert indicator (colour never alone: icon + Tooltip/label).
-    final hasRedAlert = itinerary.isDisruptionDemoted ||
-        itinerary.disruptionWarnings.isNotEmpty ||
-        etaEvals.values.any((e) => e.serviceDot == ServiceDotStatus.disrupted);
-    final hasAmberAlert = !hasRedAlert &&
-        (itinerary.cautionBadges.isNotEmpty ||
-            itinerary.isHigherFareFallback ||
-            itinerary.isShortWalkDominated ||
-            itinerary.isWalkRadiusFallback ||
-            etaEvals.values.any((e) => e.isTight || e.serviceDot == ServiceDotStatus.nearLastService));
-    final hasEndedAlert = !hasRedAlert &&
-        !hasAmberAlert &&
-        etaEvals.values.any((e) => e.serviceDot == ServiceDotStatus.ended);
-
-    final alertTooltip = hasRedAlert
-        ? (itinerary.disruptionWarnings.isNotEmpty
-            ? itinerary.disruptionWarnings.first
-            : 'Service disrupted / suspended')
-        : hasAmberAlert
-            ? (etaEvals.values.any((e) => e.isTight)
-                ? 'Tight connection (<2 min)'
-                : itinerary.cautionBadges.isNotEmpty
-                    ? itinerary.cautionBadges.first
-                    : 'Caution / near last service')
-            : hasEndedAlert
-                ? 'Outside service hours'
-                : null;
-
-    return Card(
-      color: isFallback ? const Color(0xFFF8FAFC) : Colors.white,
-      child: ExpansionTile(
-        initiallyExpanded: initiallyExpanded,
-        tilePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-        title: Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(
-              '#$index  ${_fmtDuration(itinerary.totalTimeSec)}',
-              style: const TextStyle(
-                fontWeight: FontWeight.w800,
-                fontSize: 15,
-                color: HopHkTheme.primaryInk,
-              ),
-            ),
-            _MiniTag(
-              label: fareText,
-              bg: itinerary.totalFareCents == null ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5),
-              fg: itinerary.totalFareCents == null ? const Color(0xFF92400E) : const Color(0xFF065F46),
-            ),
-            if (itinerary.usesCommunityBbi)
-              InkWell(
-                key: const Key('itinerary_wiki_bbi_chip'),
-                onTap: onShowInfo,
-                borderRadius: BorderRadius.circular(6),
-                child: const _MiniTag(
-                  label: 'Wiki BBI ⓘ',
-                  bg: Color(0xFFEDE9FE),
-                  fg: Color(0xFF5B21B6),
-                ),
-              ),
-            if (typhoonAdvisory != null && typhoonAdvisory!.isShelteredFallback)
-              const _MiniTag(
-                label: 'Sheltered fallback',
-                bg: Color(0xFFDCFCE7),
-                fg: Color(0xFF166534),
-              ),
-            if (typhoonAdvisory != null && typhoonAdvisory!.isDemoted)
-              const _MiniTag(
-                label: 'Demoted: ferry risk',
-                bg: Color(0xFFFEE2E2),
-                fg: Color(0xFF991B1B),
-              ),
-          ],
-        ),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (typhoonAdvisory != null && typhoonAdvisory!.warnings.isNotEmpty) ...[
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Text(
-                    typhoonAdvisory!.warnings.join(' · '),
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF991B1B),
-                    ),
-                  ),
-                ),
-              ],
-              // Compact route-badge chain (wraps cleanly at 360dp large-text).
-              Wrap(
-                spacing: 4,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  for (var i = 0; i < transitLegs.length; i++) ...[
-                    OperatorRouteBadge(
-                      operatorCode: transitLegs[i].operatorCode,
-                      routeCode: transitLegs[i].routeCode,
-                      compact: true,
-                    ),
-                    if (i + 1 < transitLegs.length)
-                      const Icon(Icons.chevron_right, size: 16, color: Color(0xFF64748B)),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 10,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Semantics(
-                    label: 'Walk $walkM meters',
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.directions_walk, size: 15, color: Color(0xFF475569)),
-                        const SizedBox(width: 2),
-                        Text(
-                          '${walkM}m',
-                          style: const TextStyle(fontSize: 12, color: Color(0xFF475569), fontWeight: FontWeight.w600),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (itinerary.transfers > 0)
-                    Semantics(
-                      label: '${itinerary.transfers} transfers',
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.swap_horiz, size: 15, color: Color(0xFF475569)),
-                          const SizedBox(width: 2),
-                          Text(
-                            '${itinerary.transfers}',
-                            style: const TextStyle(fontSize: 12, color: Color(0xFF475569), fontWeight: FontWeight.w600),
-                          ),
-                        ],
-                      ),
-                    ),
-                  if (alertTooltip != null)
-                    Tooltip(
-                      message: alertTooltip,
-                      child: Semantics(
-                        label: alertTooltip,
-                        child: Icon(
-                          hasRedAlert
-                              ? Icons.error_outline
-                              : hasAmberAlert
-                                  ? Icons.warning_amber_rounded
-                                  : Icons.schedule_outlined,
-                          key: const Key('itinerary_alert_icon'),
-                          size: 16,
-                          color: hasRedAlert
-                              ? const Color(0xFFB91C1C)
-                              : hasAmberAlert
-                                  ? const Color(0xFFB45309)
-                                  : const Color(0xFF475569),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        children: [
-          const Divider(height: 12),
-          for (var i = 0; i < itinerary.legs.length; i++)
-            _buildTimelineLeg(
-              context,
-              itinerary.legs[i],
-              etaEvals: etaEvals,
-              isLast: i + 1 == itinerary.legs.length,
-              nextLeg: i + 1 < itinerary.legs.length ? itinerary.legs[i + 1] : null,
-            ),
-          const SizedBox(height: 8),
-          _buildFareBreakdown(itinerary),
-          if (onRemindMe != null || onSetLeaveByAlarm != null) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (onRemindMe != null)
-                  OutlinedButton.icon(
-                    key: const Key('itinerary_remind_me_button'),
-                    onPressed: () => onRemindMe!(itinerary),
-                    icon: const Icon(Icons.notifications_active_outlined, size: 16),
-                    label: const Text('Remind me'),
-                  ),
-                if (onSetLeaveByAlarm != null) ...[
-                  if (onChangeLeaveByBuffer != null)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                          onPressed: leaveByBufferMin > 0
-                              ? () => onChangeLeaveByBuffer!(-1)
-                              : null,
-                          icon: const Icon(Icons.remove_circle_outline, size: 16),
-                        ),
-                        Text(
-                          'Buf ${leaveByBufferMin}m',
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-                        ),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                          onPressed: leaveByBufferMin < 30
-                              ? () => onChangeLeaveByBuffer!(1)
-                              : null,
-                          icon: const Icon(Icons.add_circle_outline, size: 16),
-                        ),
-                      ],
-                    ),
-                  OutlinedButton.icon(
-                    key: const Key('itinerary_leave_by_alarm_button'),
-                    onPressed: () => onSetLeaveByAlarm!(itinerary),
-                    icon: const Icon(Icons.alarm_add_outlined, size: 16),
-                    label: const Text('Set leave-by alarm'),
-                  ),
-                ],
-                const Text(
-                  'GPS foreground · time fallback in background',
-                  style: TextStyle(fontSize: 10, color: Color(0xFF64748B)),
-                ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFareBreakdown(JourneyItinerary it) {
-    final legs = it.transitLegs;
-    if (legs.isEmpty) return const SizedBox.shrink();
-    final isJoyYou = it.fareProfile == FareProfile.joyYou;
-    var totalBbiSavingCents = 0;
-    for (final leg in legs) {
-      if (leg.bbiAppliedCents <= 0) continue;
-      if (leg.adultFareCents != null && leg.fareCents != null) {
-        final counterfactual = (isJoyYou && !leg.concessionExcluded)
-            ? computeJoyYouFareCents(leg.adultFareCents!)
-            : leg.adultFareCents!;
-        final saving = counterfactual - leg.fareCents!;
-        if (saving > 0) totalBbiSavingCents += saving;
-      } else {
-        totalBbiSavingCents += leg.bbiAppliedCents;
-      }
-    }
-    final joyYouExcludedReasons = <String>[];
-    if (isJoyYou) {
-      for (final leg in legs) {
-        if (leg.deluxeConcessionExcluded) {
-          joyYouExcludedReasons.add('${leg.routeCode} deluxe class');
-        } else if (leg.operatorCode == 'AEL') {
-          joyYouExcludedReasons.add('${leg.routeCode} Airport Express');
-        } else if (leg.concessionExcluded) {
-          joyYouExcludedReasons.add('${leg.routeCode} (excluded route)');
-        }
-      }
-    }
-    final totalText = it.fareStatus == FareStatus.unknown || it.totalFareCents == null
-        ? 'Unknown fare'
-        : 'HK\$${(it.totalFareCents! / 100).toStringAsFixed(1)}';
-
-    return Container(
-      key: const Key('itinerary_fare_breakdown'),
-      width: double.infinity,
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Fare Breakdown',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: HopHkTheme.primaryInk,
-            ),
-          ),
-          const SizedBox(height: 4),
-          for (final leg in legs)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 2),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${leg.operatorCode} ${leg.routeCode}',
-                      style: const TextStyle(fontSize: 11, color: Color(0xFF334155)),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      // Display actual paid final per-leg fare so sum(displayed legs) == total.
-                      leg.fareKnown && leg.fareCents != null
-                          ? 'HK\$${(leg.fareCents! / 100).toStringAsFixed(1)}'
-                          : 'Unknown fare',
-                      key: Key('fare_breakdown_leg_${leg.routeCode}'),
-                      textAlign: TextAlign.end,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: leg.fareKnown && leg.fareCents != null
-                            ? const Color(0xFF334155)
-                            : const Color(0xFF92400E),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          if (totalBbiSavingCents > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 2,
-                alignment: WrapAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'BBI saving',
-                    style: TextStyle(fontSize: 11, color: Color(0xFF5B21B6)),
-                  ),
-                  Text(
-                    'incl. BBI saving HK\$${(totalBbiSavingCents / 100).toStringAsFixed(1)}',
-                    key: const Key('fare_breakdown_bbi'),
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF5B21B6),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          if (joyYouExcludedReasons.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 3),
-              child: Text(
-                'JoyYou excluded: ${joyYouExcludedReasons.join(', ')}',
-                key: const Key('fare_breakdown_joyyou_excluded'),
-                style: const TextStyle(fontSize: 11, color: Color(0xFF9A3412)),
-              ),
-            ),
-          const Divider(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 2,
-            alignment: WrapAlignment.spaceBetween,
-            children: [
-              Text(
-                isJoyYou ? 'Total (JoyYou)' : 'Total (Adult)',
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: HopHkTheme.primaryInk,
-                ),
-              ),
-              Text(
-                totalText,
-                key: const Key('fare_breakdown_total'),
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  color: it.totalFareCents == null
-                      ? const Color(0xFF92400E)
-                      : const Color(0xFF065F46),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  String _mtrExitChipLabel(TransitLeg tLeg, JourneyLeg? nextLeg) {
-    final g = graph;
-    if (g == null) return 'Exit (est.)';
-    final alightingStop = g.stops[tLeg.toStopUid];
-    if (alightingStop == null) return 'Exit (est.)';
-    final code = WalkModel.normalizeRailStationCode(alightingStop);
-    final exits = mtrExitsByStation[code] ?? const <MtrExitPoint>[];
-    if (exits.isEmpty) return 'Exit (est.)';
-
-    double? tgtLat;
-    double? tgtLon;
-    if (nextLeg is WalkLeg) {
-      final dest = g.stops[nextLeg.toId];
-      tgtLat = dest?.lat;
-      tgtLon = dest?.lon;
-    } else if (nextLeg is TransitLeg) {
-      final nextOrigin = g.stops[nextLeg.fromStopUid];
-      tgtLat = nextOrigin?.lat;
-      tgtLon = nextOrigin?.lon;
-    }
-    tgtLat ??= targetLat;
-    tgtLon ??= targetLon;
-    if (tgtLat == null || tgtLon == null) return 'Exit (est.)';
-
-    return recommendMtrExit(
-      targetLat: tgtLat,
-      targetLon: tgtLon,
-      centroidLat: alightingStop.lat,
-      centroidLon: alightingStop.lon,
-      exits: exits,
-      walkSpeedMps: walkSpeedMps,
-    ).label;
-  }
-
-  Widget _buildTimelineLeg(
-    BuildContext context,
-    JourneyLeg leg, {
-    required Map<String, LegEtaEvaluation> etaEvals,
-    required bool isLast,
-    JourneyLeg? nextLeg,
-  }) {
-    if (leg is WalkLeg) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 5),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 28,
-              child: Column(
-                children: [
-                  Icon(
-                    leg.isMtrInterchange
-                        ? Icons.transfer_within_a_station
-                        : Icons.directions_walk,
-                    size: 18,
-                    color: const Color(0xFF475569),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${leg.fromLabel} → ${leg.toLabel}',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        '${leg.distanceMeters.round()}m · ${_fmtDuration(leg.durationSec)}',
-                        style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
-                      ),
-                      if (leg.hardSlope)
-                        const Tooltip(
-                          message: 'Steep slope',
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.terrain, size: 14, color: Color(0xFF9A3412)),
-                              SizedBox(width: 2),
-                              Text('Steep', style: TextStyle(fontSize: 11, color: Color(0xFF9A3412))),
-                            ],
-                          ),
-                        ),
-                      if (leg.badWeatherApplied)
-                        const Tooltip(
-                          message: 'Wet weather walk factor',
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.umbrella, size: 14, color: Color(0xFF0369A1)),
-                              SizedBox(width: 2),
-                              Text('Rain', style: TextStyle(fontSize: 11, color: Color(0xFF0369A1))),
-                            ],
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    final tLeg = leg as TransitLeg;
-    final eval = etaEvals[etaKeyFor(tLeg)];
-    final fromStop = graph?.stops[tLeg.fromStopUid];
-    final toStop = graph?.stops[tLeg.toStopUid];
-    final fromCode = (fromStop != null && fromStop.stopCode.isNotEmpty)
-        ? ' (${fromStop.stopCode})'
-        : '';
-    final toCode = (toStop != null && toStop.stopCode.isNotEmpty)
-        ? ' (${toStop.stopCode})'
-        : '';
-    final modeTag = tLeg.mode.isNotEmpty ? ' · ${tLeg.mode}' : '';
-    final stopsCount = legStopCount(tLeg);
-
-    final fareLabel = tLeg.fareKnown && tLeg.fareCents != null
-        ? 'HK\$${(tLeg.fareCents! / 100).toStringAsFixed(1)}'
-        : 'Unknown fare';
-    final adultRef = tLeg.concessionApplied &&
-            tLeg.adultFareCents != null &&
-            tLeg.fareCents != null &&
-            tLeg.fareCents! < tLeg.adultFareCents!
-        ? ' (adult HK\$${(tLeg.adultFareCents! / 100).toStringAsFixed(1)})'
-        : '';
-    final bbiLabel = tLeg.bbiAppliedCents > 0
-        ? ' -HK\$${(tLeg.bbiAppliedCents / 100).toStringAsFixed(1)}'
-        : (tLeg.bbiRuleId != null && tLeg.fareCents == 0 ? ' free' : '');
-
-    final dotStatus = eval?.serviceDot ?? ServiceDotStatus.inService;
-    final usingLive = eval?.usingLiveEta ?? false;
-    final estArrivalText = eval != null
-        ? 'est. arrival ${formatHktHhMm(eval.estArrivalTimeUtc)}'
-        : 'Ride ~${(tLeg.inVehicleSec / 60).ceil()}m';
-    final estWaitMin = ((eval?.waitSec ?? tLeg.waitSec) / 60).ceil();
-
-    final liveCountdown = (eval != null && eval.catchableEntries.isNotEmpty)
-        ? eval.catchableEntries.take(2).map((e) => e.formattedCountdown).join(', ')
-        : null;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Column(
-            children: [
-              OperatorRouteBadge(
-                operatorCode: tLeg.operatorCode,
-                routeCode: tLeg.routeCode,
-                compact: true,
-              ),
-              if (!isLast)
-                Container(
-                  width: 3,
-                  height: 28,
-                  margin: const EdgeInsets.only(top: 4),
-                  decoration: BoxDecoration(
-                    color: HopHkTheme.operatorColor(tLeg.operatorCode).withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 3,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    _ServiceStatusDot(status: dotStatus),
-                    Text(
-                      '$stopsCount stop${stopsCount == 1 ? '' : 's'}$modeTag',
-                      style: const TextStyle(fontSize: 11, color: Color(0xFF475569), fontWeight: FontWeight.w600),
-                    ),
-                    if (tLeg.operatorCode == 'MTR' || tLeg.operatorCode == 'AEL')
-                      Container(
-                        key: Key('leg_mtr_exit_${tLeg.routeCode}'),
-                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFEF3C7),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          _mtrExitChipLabel(tLeg, nextLeg),
-                          style: const TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF92400E),
-                          ),
-                        ),
-                      ),
-                    if (tLeg.ferryVariantCode != null)
-                      Container(
-                        key: Key('ferry_variant_${tLeg.routeCode}_${tLeg.ferryVariantCode}'),
-                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: tLeg.ferryVariantCode == 'FAST'
-                              ? const Color(0xFF0284C7).withValues(alpha: 0.14)
-                              : const Color(0xFF475569).withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          tLeg.ferryVariantCode == 'FAST' ? '快船' : '普通船',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            color: tLeg.ferryVariantCode == 'FAST'
-                                ? const Color(0xFF0369A1)
-                                : const Color(0xFF334155),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  '${tLeg.fromStopName}$fromCode → ${tLeg.toStopName}$toCode',
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                ),
-                if (tLeg.deluxeFareCents != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      '豪華位 HK\$${(tLeg.deluxeFareCents! / 100).toStringAsFixed(1)}'
-                      '${tLeg.deluxeConcessionExcluded ? ' · 不適用兩蚊兩折' : ''}',
-                      key: Key('ferry_deluxe_fare_${tLeg.routeCode}'),
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: Color(0xFF64748B),
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                if (tLeg.upperDeckFareCents != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      '上層 HK\$${(tLeg.upperDeckFareCents! / 100).toStringAsFixed(1)}',
-                      key: Key('ferry_upper_fare_${tLeg.routeCode}'),
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: Color(0xFF64748B),
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                const SizedBox(height: 3),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 3,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    () {
-                      final rawEta = legEtas[etaKeyFor(tLeg)];
-                      final legStale = rawEta != null && isEtaTrustStale(rawEta, now: now);
-                      final ageText = rawEta != null
-                          ? '${etaSourceKindLabel(rawEta)} · ${formatEtaAgeLabel(etaAge(rawEta, now: now))}'
-                          : 'Scheduled';
-                      return Semantics(
-                        label: usingLive ? 'Live ETA' : 'Static headway estimate',
-                        child: Wrap(
-                          spacing: 4,
-                          runSpacing: 2,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Icon(
-                              usingLive ? Icons.sensors : Icons.schedule,
-                              key: Key(usingLive ? 'leg_icon_live' : 'leg_icon_static'),
-                              size: 14,
-                              color: legStale
-                                  ? Colors.grey.shade500
-                                  : (usingLive
-                                      ? const Color(0xFF047857)
-                                      : const Color(0xFF475569)),
-                            ),
-                            Text(
-                              usingLive && liveCountdown != null
-                                  ? liveCountdown
-                                  : '~$estWaitMin min wait',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: legStale
-                                    ? Colors.grey.shade500
-                                    : (usingLive
-                                        ? const Color(0xFF065F46)
-                                        : const Color(0xFF475569)),
-                              ),
-                            ),
-                            Text(
-                              ageText,
-                              key: Key('leg_eta_trust_${tLeg.routeCode}'),
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: legStale
-                                    ? Colors.grey.shade500
-                                    : const Color(0xFF64748B),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }(),
-                    Text(
-                      estArrivalText,
-                      key: Key('leg_est_arrival_${tLeg.routeCode}'),
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: HopHkTheme.primaryInk,
-                      ),
-                    ),
-                    Text(
-                      '$fareLabel$adultRef$bbiLabel',
-                      style: const TextStyle(fontSize: 11, color: Color(0xFF334155)),
-                    ),
-                  ],
-                ),
-                if (eval != null && eval.isTight) ...[
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 3,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Container(
-                        key: const Key('leg_tight_badge'),
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFFEDD5),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: const Color(0xFFFDBA74)),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.directions_run, size: 13, color: Color(0xFF9A3412)),
-                            SizedBox(width: 3),
-                            Text(
-                              'Tight · 時間緊迫',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFF9A3412),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (eval.nextComfortableEntry != null)
-                        Text(
-                          'Next: ${eval.nextComfortableEntry!.formattedCountdown}',
-                          style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
-                        ),
-                    ],
-                  ),
-                ],
-                if (eval != null && eval.fellBackToStatic)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 4),
-                    child: Text(
-                      'Live ETAs earlier than arrival; using scheduled headway',
-                      key: Key('leg_fallback_headway'),
-                      style: TextStyle(fontSize: 11, color: Color(0xFF92400E)),
-                    ),
-                  ),
-                if (eval != null && eval.isStaleData)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 3),
-                    child: Text(
-                      'Stale ETA (unfiltered)',
-                      key: Key('leg_stale_eta_note'),
-                      style: TextStyle(fontSize: 11, color: Color(0xFF9A3412)),
-                    ),
-                  ),
-                if (tLeg.concessionExcluded ||
-                    tLeg.cautionBadges.isNotEmpty ||
-                    tLeg.disruptionWarnings.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 4,
-                    runSpacing: 3,
-                    children: [
-                      if (tLeg.concessionExcluded)
-                        const _MiniTag(
-                          label: 'Full fare (excluded)',
-                          bg: Color(0xFFFEF3C7),
-                          fg: Color(0xFF92400E),
-                        ),
-                      for (final w in tLeg.disruptionWarnings)
-                        _MiniTag(label: w, bg: const Color(0xFFFEE2E2), fg: const Color(0xFF991B1B)),
-                      for (final b in tLeg.cautionBadges)
-                        _MiniTag(label: b, bg: const Color(0xFFFFEDD5), fg: const Color(0xFF9A3412)),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }

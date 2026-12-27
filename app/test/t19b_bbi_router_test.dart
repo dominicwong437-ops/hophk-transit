@@ -671,10 +671,22 @@ void main() {
       expect(find.textContaining('-HK\$0.5'), findsWidgets);
       expect(find.textContaining('adult HK\$10.6'), findsOneWidget);
       // Tapping Wiki BBI ⓘ opens info dialog with full CC BY-SA attribution.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('itinerary_wiki_bbi_chip')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('itinerary_wiki_bbi_chip')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('planner_info_dialog')), findsOneWidget);
-      expect(find.textContaining('CC BY-SA'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('planner_info_dialog')),
+          matching: find.textContaining('CC BY-SA'),
+        ),
+        findsWidgets,
+      );
     });
   });
 }

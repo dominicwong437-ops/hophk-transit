@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hophk_transit/data/database_manager.dart';
 import 'package:hophk_transit/data/models.dart';
 import 'package:hophk_transit/data/transit_repository.dart';
 import 'package:hophk_transit/eta/eta_coordinator.dart';
 import 'package:hophk_transit/map/route_shape.dart';
+import 'package:hophk_transit/routing/routing.dart';
 import 'package:hophk_transit/ui/journey_planner_screen.dart';
 import 'package:hophk_transit/ui/route_detail_screen.dart';
 import 'package:hophk_transit/ui/route_service_status.dart';
@@ -404,6 +407,179 @@ void main() {
       expect(find.text('22:04'), findsOneWidget);
       expect(find.text('下個班次 2 · 6 · 10 分鐘'), findsOneWidget);
       expect(find.byKey(const Key('itinerary_alighting_reminder_button')), findsOneWidget);
+    });
+
+    testWidgets('live JourneyPlannerScreen renders public ItineraryCard and N 站 › navigates to RouteDetailScreen with 上車/落車 badges', (tester) async {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+      late Directory tempDir;
+      late DatabaseManager dbMgr;
+      await tester.runAsync(() async {
+        tempDir = Directory.systemTemp.createTempSync('hophk_uis2fix1_');
+        final seedPath = '${tempDir.path}/seed_src.db';
+        final db = await databaseFactoryFfi.openDatabase(
+          seedPath,
+          options: OpenDatabaseOptions(
+            version: 3,
+            onCreate: (db, _) async {
+              await db.execute('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);');
+              await db.insert('meta', {'key': 'schema_version', 'value': '3'});
+              await db.insert('meta', {'key': 'data_version', 'value': 'test-v3'});
+              await db.execute('''
+                CREATE TABLE route (
+                  route_uid TEXT PRIMARY KEY,
+                  operator TEXT, mode TEXT, route_code TEXT, bound TEXT, svc_type TEXT,
+                  is_joint_op INT DEFAULT 0, orig_zh TEXT, orig_en TEXT, dest_zh TEXT, dest_en TEXT,
+                  gtfs_id TEXT, active INT DEFAULT 1, source_id TEXT
+                );
+              ''');
+              await db.execute('''
+                CREATE TABLE stop (
+                  stop_uid TEXT PRIMARY KEY,
+                  operator TEXT, mode TEXT, stop_code TEXT, name_zh TEXT, name_en TEXT,
+                  lat REAL, lon REAL, coord_source TEXT
+                );
+              ''');
+              await db.execute('''
+                CREATE TABLE route_stop (
+                  route_uid TEXT, seq INT, stop_uid TEXT, has_eta INT DEFAULT 1,
+                  PRIMARY KEY (route_uid, seq)
+                );
+              ''');
+              await db.execute('CREATE TABLE fare_stage (route_uid TEXT, from_seq INT, to_seq INT, day_type TEXT, fare_full_cents INT);');
+              await db.execute('CREATE TABLE first_last (route_uid TEXT, day_type TEXT, first_time TEXT, last_time TEXT);');
+              await db.execute('CREATE TABLE frequency (route_uid TEXT, service_id TEXT, start_time TEXT, end_time TEXT, headway_sec INT);');
+              await db.execute('CREATE VIRTUAL TABLE stop_fts USING fts5(stop_uid, text);');
+              await db.execute('CREATE TABLE stop_alias (stop_uid TEXT, alias TEXT, alias_norm TEXT);');
+              await db.insert('route', {
+                'route_uid': 'KMB:81:O:1',
+                'operator': 'KMB',
+                'mode': 'bus',
+                'route_code': '81',
+                'bound': 'O',
+                'svc_type': '1',
+                'orig_zh': '沙田市中心',
+                'orig_en': 'Sha Tin Central',
+                'dest_zh': '佐敦',
+                'dest_en': 'Jordan',
+              });
+              await db.insert('stop', {'stop_uid': 'S1', 'operator': 'KMB', 'mode': 'bus', 'stop_code': '001', 'name_zh': '沙田市中心', 'name_en': 'Sha Tin Central', 'lat': 22.3820, 'lon': 114.1880});
+              await db.insert('stop', {'stop_uid': 'S2', 'operator': 'KMB', 'mode': 'bus', 'stop_code': '002', 'name_zh': '大圍站', 'name_en': 'Tai Wai', 'lat': 22.3730, 'lon': 114.1780});
+              await db.insert('stop', {'stop_uid': 'S3', 'operator': 'KMB', 'mode': 'bus', 'stop_code': '003', 'name_zh': '佐敦', 'name_en': 'Jordan', 'lat': 22.3049, 'lon': 114.1716});
+              await db.insert('route_stop', {'route_uid': 'KMB:81:O:1', 'seq': 1, 'stop_uid': 'S1', 'has_eta': 1});
+              await db.insert('route_stop', {'route_uid': 'KMB:81:O:1', 'seq': 2, 'stop_uid': 'S2', 'has_eta': 1});
+              await db.insert('route_stop', {'route_uid': 'KMB:81:O:1', 'seq': 3, 'stop_uid': 'S3', 'has_eta': 1});
+              await db.insert('fare_stage', {'route_uid': 'KMB:81:O:1', 'from_seq': 1, 'to_seq': 3, 'day_type': 'WEEKDAY', 'fare_full_cents': 990});
+              await db.insert('first_last', {'route_uid': 'KMB:81:O:1', 'day_type': 'WEEKDAY', 'first_time': '06:00:00', 'last_time': '23:50:00'});
+              await db.insert('frequency', {'route_uid': 'KMB:81:O:1', 'service_id': 'W', 'start_time': '06:00:00', 'end_time': '23:50:00', 'headway_sec': 600});
+            },
+          ),
+        );
+        await db.close();
+        final seedBytes = await File(seedPath).readAsBytes();
+        dbMgr = DatabaseManager(
+          dbFactory: databaseFactoryFfi,
+          rootDirectory: tempDir,
+          seedBytesLoader: () async => seedBytes,
+        );
+        await dbMgr.initialize();
+      });
+      addTearDown(() async {
+        await dbMgr.close();
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+      final repo = TransitRepository(dbMgr);
+
+      const itinerary = JourneyItinerary(
+        legs: [
+          TransitLeg(
+            routeUid: 'KMB:81:O:1',
+            operatorCode: 'KMB',
+            mode: 'bus',
+            routeCode: '81',
+            bound: 'O',
+            routeClass: RouteClass.regular,
+            fromStopUid: 'S1',
+            fromStopName: '沙田市中心',
+            fromSeq: 1,
+            toStopUid: 'S3',
+            toStopName: '佐敦',
+            toSeq: 3,
+            waitSec: 180,
+            inVehicleSec: 1200,
+            fareCents: 990,
+            fareKnown: true,
+            headwaySec: 600,
+          ),
+        ],
+        totalTimeSec: 1380,
+        totalWalkMeters: 0,
+        totalWalkSec: 0,
+        totalFareCents: 990,
+        transfers: 0,
+        signature: 'KMB:81:O:1|S1->S3',
+      );
+      const result = RoutingResult(
+        itineraries: [itinerary],
+        stats: RoutingStats(
+          elapsedMicros: 500,
+          expandedStates: 1,
+          prunedSchedule: 0,
+          prunedBacktrack: 0,
+          prunedDominance: 0,
+          walkCacheHits: 0,
+          walkCacheMisses: 0,
+          candidatesBeforePareto: 1,
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: HopHkTheme.lightTheme(),
+          home: JourneyPlannerScreen(
+            databaseManager: dbMgr,
+            repository: repo,
+            etaCoordinator: EtaCoordinator(),
+            initialDepartureTime: DateTime(2026, 12, 28, 10, 0),
+            initialResult: result,
+            enableEtaEnrichment: false,
+            autoRefreshInterval: Duration.zero,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Verify live JourneyPlannerScreen renders the new public ItineraryCard.
+      expect(find.byType(ItineraryCard), findsOneWidget);
+      expect(find.byKey(const Key('itinerary_proportional_bar')), findsOneWidget);
+      final boardingText = tester.widget<Text>(
+        find.descendant(
+          of: find.byKey(const Key('itinerary_boarding_line')),
+          matching: find.byType(Text),
+        ).first,
+      );
+      expect(boardingText.data, contains('沙田市中心上車'));
+      expect(boardingText.data!.contains('81'), isFalse);
+
+      // Tap N 站 › link -> navigates to RouteDetailScreen with 上車 and 落車 badges.
+      await tester.scrollUntilVisible(
+        find.text('2 站 ›'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('2 站 ›'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byType(RouteDetailScreen), findsOneWidget);
+      expect(find.byKey(const Key('route_detail_boarding_badge')), findsOneWidget);
+      expect(find.byKey(const Key('route_detail_alighting_badge')), findsOneWidget);
+      expect(find.text('上車'), findsOneWidget);
+      expect(find.text('落車'), findsOneWidget);
     });
   });
 }

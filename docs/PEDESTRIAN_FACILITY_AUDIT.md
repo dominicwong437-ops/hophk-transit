@@ -81,3 +81,72 @@
 - **Time-gated mall/park shortcuts:** dropped (`AccessTimeID` is `0 / 55,542` = `0.00%` linked).
 - **Mid-Levels / time-of-day escalator reversal schedules:** dropped (no schedule attribute in `PedestrianRoute`).
 - **Outdoor signalized / zebra crossings & footbridges:** deferred pending separate CSDI `3D Pedestrian Network` audit (`0` rows in `3D Indoor Network`).
+
+---
+
+## 8. T32b Addendum — CSDI Outdoor 3D Pedestrian Network (`landsd_rcd_1637222018065_52265`)
+
+- **Date:** 2026-12-27
+- **Dataset ID:** `landsd_rcd_1637222018065_52265` (CKAN: `hk-landsd-openmap-3d-pedestrian-network`, **NO Map API calls**).
+- **Licence:** [CSDI Terms and Conditions of Use, cl. 3](https://portal.csdi.gov.hk/csdi-webpage/doc/TNC) (Tier A: free commercial & non-commercial redistribution with attribution `Source: Government of HKSAR / CSDI Portal / Lands Department`).
+- **FeatureServer:** `https://portal.csdi.gov.hk/server/rest/services/common/landsd_rcd_1637222018065_52265/FeatureServer/0`
+  - Layers: `[(0, 'PedestrianRoute')]`
+  - Tables: `1000 PedRouteRelTerminalPoly`, `1001 PedRouteRelSitePoly`, `1002 PedRouteRelFloorPoly`, `1003 PedRouteRelBldgPoly`, `1004 PedRouteRelDistancePost`, `1005 AccessTime`, `1006 AccessTimeDetails`.
+- **`file-api` full-dump download:** not performed in audit (465,892 polylines; queried via ArcGIS REST `returnCountOnly` / `outStatistics`). Estimated raw GeoJSON ~150–220 MB, gzipped ~30–45 MB.
+
+### Measured Counts (`PedestrianRoute`, Live Query)
+- **Total features:** **`465,892`**
+- **Geometry:** `esriGeometryPolyline`, `hasZ: true` (`EPSG:2326`)
+- **Extent (`EPSG:2326`):** `xmin=801891.36, ymin=801995.73, xmax=863457.25, ymax=846086.59`
+
+| Code | Facility | Count |
+| ---: | --- | ---: |
+| `1` | Footway | `354,367` |
+| `12` | Staircase | `22,012` |
+| `23` | Generalized Walkway inside Park | `15,191` |
+| `32` | Crossing - Cautionary | `12,568` |
+| `7` | RunIn | `10,637` |
+| `33` | Crossing - Others | `9,483` |
+| `2` | **Footbridge** | **`9,263`** |
+| `6` | Traffic Island | `7,133` |
+| `30` | **Crossing - Signalized** | **`6,903`** |
+| `5` | Service Lane | `4,640` |
+| `11` | Ramp | `3,146` |
+| `24` | Footpath | `2,709` |
+| `25` | Village | `2,578` |
+| `10` | Lift | `1,911` |
+| `8` | Escalator | `1,773` |
+| `4` | **Subway** | **`1,053`** |
+| `31` | **Crossing - Zebra** | **`443`** |
+| `9` | Travelator | `44` |
+| `26` | Track | `30` |
+| `13` | Stairlift | `5` |
+| `14` | Other | `3` |
+
+### Field Presence % (`PedestrianRoute`)
+| Field | Non-Null / Total | % |
+| --- | ---: | ---: |
+| `WeatherProof` | `465,892 / 465,892` | `100.00%` |
+| `Gradient` | `465,892 / 465,892` | `100.00%` |
+| `Direction` | `465,892 / 465,892` | `100.00%` |
+| `AccessTimeID` | `46,276 / 465,892` | **`9.93%`** |
+| `CrossingFeature` | `34,887 / 465,892` | **`7.49%`** |
+| Signal stage / width / lanes | `NOT PRESENT` | `0.00%` |
+
+### 5 Golden Routes Coverage Sanity (200m bbox, `EPSG:2326`)
+| Route | Present? | Total | Key Counts |
+| --- | --- | ---: | --- |
+| `CEN-HKG` | **Yes** | `139` | `30` (Signalized)=`7`, `8` (Escalator)=`2`, `12` (Stairs)=`5`, `6` (Island)=`3` |
+| `ADM-Tamar` | **Yes** | `546` | `2` (Footbridge)=`47`, `30` (Signalized)=`1`, `8` (Escalator)=`17`, `10` (Lift)=`9`, `12` (Stairs)=`20`, `11` (Ramp)=`12` |
+| `TST-ETS` | **Yes** | `190` | `30` (Signalized)=`6`, `32` (Cautionary)=`5`, `8` (Escalator)=`4` |
+| `CAB-YeeWo-Hennessy` | **Yes** | `264` | `30` (Signalized)=`4`, `32` (Cautionary)=`9`, `8` (Escalator)=`6`, `12` (Stairs)=`2` |
+| `MOK-Argyle-Nathan` | **Yes** | `265` | `30` (Signalized)=`9`, `32` (Cautionary)=`8` |
+
+### Updated Recommendation (Option A vs B vs C)
+- **Combined Indoor + Outdoor full graph (`~521k` edges):** **~34–51 MB gz** — exceeds our mobile SQLite budget (`80 MiB` raw cap, already ~`61.6 MB` raw with BBI). **Option B (full graph) NOT recommended.**
+- **Option A (Heuristic corridor penalty `< 0.5 MB`):** **Recommended for v1** — precompute crossing/footbridge/subway/stairs/weatherproof penalties from `3D Pedestrian Network` + `3D Indoor Network` around transit stops & MTR exits (`< 0.5 MB`, `O(1)` lookup, zero DB bloat).
+- **Option C (Hybrid):** defer to v2 if Doll wants true indoor-to-street pathing around top 10–20 major interchanges only (`1–2 MB` gz).
+- **Updated drop list:**
+  - Signal stage / crossing width / lane count: **dropped** (`NOT PRESENT` in schema).
+  - Escalator time-of-day reversal schedules: **dropped** (no schedule field).
+  - Time-gated shortcuts: **feasible only** for the `9.93%` (`46,276`) outdoor segments with `AccessTimeID` linked; all others excluded.

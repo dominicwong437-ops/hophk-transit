@@ -3,6 +3,9 @@
     <!-- Foreground-only location for optional on-tap GPS centering (no background location). -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Opt-in alighting & leave-by reminders (inexact alarm fallback; no background location). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <application
         android:label="HopHK Transit"
         android:name="${applicationName}"

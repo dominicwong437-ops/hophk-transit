@@ -1,6 +1,6 @@
 # HopHK Transit — Project State
 
-- **last_seq:** 78 (room `DWZpShJrE598`; prior rooms `BkdeeBU6RLb1` closed at seq 60, `UtflIiO0IsYI` handover-archived at seq 85, `66YxwAI1DENA` closed at seq 54, `8KuLXDDOrzyh` closed at seq 40)
+- **last_seq:** 81 (room `DWZpShJrE598`; prior rooms `BkdeeBU6RLb1` closed at seq 60, `UtflIiO0IsYI` handover-archived at seq 85, `66YxwAI1DENA` closed at seq 54, `8KuLXDDOrzyh` closed at seq 40)
 - **updated_at:** 2026-12-27
 
 ## Locked Decisions
@@ -67,4 +67,5 @@
 | T27a | Offline map design & spike (`docs/OFFLINE_MAP_AUDIT.md` §5: OSM ODbL + Protomaps v4, bbox `[113.82,22.14,114.45,22.58]`, `z10–z15` cap `z14` if >40MB, `flutter_map`+`vector_map_tiles_pmtiles`, UX/manifest spec; doc-only) | PASS / CLOSED (`b1e7445`, Doll gate approved `DWZpShJrE598 seq 58–59`) |
 | T27b | HK Protomaps v4 `.pmtiles` dry-run builder (`pipeline/map/build_pmtiles.py`, `.gitignore`, `test_t27b_build_pmtiles.py`); measured `z10–z15` `37,094,769 B` (`37.09 MB` <= 40 MB cap, 3,468 tiles, 5/5 landmarks ok; NO binary in git, NO publish) | PASS / CLOSED (`cb99fdb`, dual PASS `DWZpShJrE598 seq 62–63`) |
 | T27c | Flutter offline PMTiles integration (`OfflineMapManager`, `flutter_map`+`vector_map_tiles_pmtiles` `ProtomapsThemes.lightV4()`, HTTPS repo allowlist, exact 40MB cap + stream abort/timeout, init length+SHA-256 verify, zero-network default Option E grid, corrupt/absent fallback + badge, delete/re-download) | PASS / CLOSED (`1c7c5e9`, dual PASS `DWZpShJrE598 seq 70–71`) |
-| T28 | UX batch 1: 60s foreground-only ETA auto-refresh (supersedes manual-only; pauses in bg/inactive/non-current route, resume refreshes immediately, no overlap, respects 45s cache, keeps last data on error), ETA trust labels (`Updated X ago`, `Live`/`Scheduled`, `>120s` greyed), one-tap reverse preserving datetime, per-itinerary fare breakdown (per-leg + BBI + JoyYou excluded + unknown!=0). Rejected from UX queue: barrier-free, voice, share. | IN REVIEW (`DWZpShJrE598`; no schema/DB change, no publish) |
+| T28 | UX batch 1: 60s foreground-only ETA auto-refresh, ETA trust labels (`Updated X ago`, `Live`/`Scheduled`/`>120s` greyed), one-tap reverse preserving datetime, per-itinerary fare breakdown (actual paid final per-leg fares `sum==total`, informational `incl. BBI saving HK$X.X` via counterfactual `computeJoyYouFareCents`, `concessionExcluded` incl. `A*`/deluxe/AEL, unknown!=0) | PASS / CLOSED (`4a32533`, dual PASS `DWZpShJrE598 seq 80–81`) |
+| T29 | UX batch 2: opt-in alighting/transfer reminder (`JourneyReminderController`, GPS 500m threshold w/ `distanceFilter: 50`, underground MTR/AEL & GPS-denied time fallback, transfer countdown, cancel paths), leave-by math (`departure - walk - buffer`, stale ETA never silently moves alarm), `POST_NOTIFICATIONS` + `VIBRATE` (no background location, inexact alarm fallback) | IN REVIEW (`DWZpShJrE598`; no schema/DB change, no publish) |

@@ -1,0 +1,89 @@
+"""T26 offline tests: stop-name normalization, override distance guard, 大美督 4 spellings, and BBI direction-alias seed."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+from pipeline.build_db import (
+    build_stop_groups_and_aliases,
+    normalize_strict,
+    split_dirty_stop_name,
+)
+from pipeline.etl.bbi import (
+    DEFAULT_DIRECTION_ALIAS_SEED_PATH,
+    load_direction_alias_seed,
+    resolve_direction_std_key,
+)
+
+DDL_PATH = Path(__file__).resolve().parents[1] / "schema" / "ddl.sql"
+OVERRIDES_PATH = Path(__file__).resolve().parents[1] / "data" / "stop_group_overrides.json"
+
+
+def test_strip_operator_prefix_and_split_dirty_names():
+    assert split_dirty_stop_name("[KMB] Central Pier|Star Ferry") == ["Central Pier", "Star Ferry"]
+    assert split_dirty_stop_name("[CTB] Admiralty<BR>Queensway") == ["Admiralty", "Queensway"]
+    assert normalize_strict("[KMB] 尖沙咀碼頭") == normalize_strict("尖沙咀碼頭")
+    assert normalize_strict("[CTB] Central<BR>Extra") == normalize_strict("Central")
+
+
+def test_tai_mei_tuk_4_spellings_collapse_and_queen_st_distance_guard():
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(DDL_PATH.read_text(encoding="utf-8"))
+    # 4 spellings of 大美督 at the same bus terminus (within 50m)
+    # Plus Queen St vs Queen Victoria St (>300m apart, distinct names)
+    stops = [
+        ("KMB:TMT1", "KMB", "bus", "TMT1", "大美督", "Tai Mei Tuk", 22.4715, 114.2360),
+        ("GMB:TMT2", "GMB", "gmb", "TMT2", "大尾篤", "Tai Mei Tuk", 22.4716, 114.2361),
+        ("CTB:TMT3", "CTB", "bus", "TMT3", "大尾督", "Tai Mei Tuk", 22.4717, 114.2362),
+        ("NLB:TMT4", "NLB", "bus", "TMT4", "大美篤", "Tai Mei Tuk", 22.4718, 114.2363),
+        # Distant same-name stop (should NOT merge due to 500m distance guard!)
+        ("KMB:TMT_FAR", "KMB", "bus", "TMTF", "大美督", "Tai Mei Tuk", 22.4900, 114.2600),
+        # Queen St vs Queen Victoria St
+        ("CTB:QS", "CTB", "bus", "QS", "皇后街", "Queen Street", 22.2869, 114.1469),
+        ("CTB:QVS", "CTB", "bus", "QVS", "域多利皇后街", "Queen Victoria Street", 22.2852, 114.1558),
+    ]
+    conn.executemany(
+        """
+        INSERT INTO stop (stop_uid, operator, mode, stop_code, name_zh, name_en, lat, lon, active, source_id, coord_source)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'test', 'api')
+        """,
+        stops,
+    )
+    overrides = json.loads(OVERRIDES_PATH.read_text(encoding="utf-8"))
+    build_stop_groups_and_aliases(conn, curated_overrides=overrides)
+
+    tmt_groups = {
+        r[0]
+        for r in conn.execute(
+            "SELECT group_id FROM physical_stop_group WHERE stop_uid IN ('KMB:TMT1','GMB:TMT2','CTB:TMT3','NLB:TMT4')"
+        ).fetchall()
+    }
+    assert tmt_groups == {"curated:tai_mei_tuk"}
+
+    far_group = conn.execute(
+        "SELECT group_id FROM physical_stop_group WHERE stop_uid = 'KMB:TMT_FAR'"
+    ).fetchone()[0]
+    assert far_group != "curated:tai_mei_tuk"
+
+    qs_g = conn.execute("SELECT group_id FROM physical_stop_group WHERE stop_uid='CTB:QS'").fetchone()[0]
+    qvs_g = conn.execute("SELECT group_id FROM physical_stop_group WHERE stop_uid='CTB:QVS'").fetchone()[0]
+    assert qs_g != qvs_g
+    conn.close()
+
+
+def test_bbi_direction_alias_seed_blocks_ambiguous_bare_agnostic():
+    idx = load_direction_alias_seed(DEFAULT_DIRECTION_ALIAS_SEED_PATH)
+    assert idx["direction_alias_count"] == 2700
+    assert idx["ambiguous_key_count"] >= 760
+
+    # Non-ambiguous key resolves to canonical std_key
+    assert resolve_direction_std_key(idx, "|1@中環(港澳碼頭)|") == "CTB|1|往中環(港澳碼頭)"
+
+    # Ambiguous, bare, and agnostic keys MUST return None (never match alone)
+    assert resolve_direction_std_key(idx, "|12|") is None
+    assert resolve_direction_std_key(idx, "|20A@不限|") is None
+    assert resolve_direction_std_key(idx, "|999@(無方向)|") is None
+    assert resolve_direction_std_key(idx, "") is None
+    assert resolve_direction_std_key(idx, None) is None

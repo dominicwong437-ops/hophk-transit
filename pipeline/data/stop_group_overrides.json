@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "description": "Curated cross-name stop_group overrides for HopHK Transit (T26). Every match_names group enforces a distance guard (default 500m) so distant same/similar-name stops (e.g. Queen St vs Queen Victoria St) never merge.",
+  "cross_name_groups": [
+    {
+      "group_id": "curated:tai_mei_tuk",
+      "name_zh": "大美督",
+      "name_en": "Tai Mei Tuk",
+      "source_id": "curated_override",
+      "max_dist_m": 500,
+      "match_names": [
+        "大美督",
+        "大尾篤",
+        "大尾督",
+        "大美篤",
+        "Tai Mei Tuk"
+      ],
+      "aliases": [
+        {"alias": "大美督", "lang": "zh"},
+        {"alias": "大尾篤", "lang": "zh"},
+        {"alias": "大尾督", "lang": "zh"},
+        {"alias": "大美篤", "lang": "zh"},
+        {"alias": "Tai Mei Tuk", "lang": "en"}
+      ]
+    }
+  ]
+}

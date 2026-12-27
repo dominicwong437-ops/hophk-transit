@@ -264,11 +264,29 @@ _PUNCT_WS_RE = re.compile(r"[\s\-_/.,;:()\[\]{}'\"`~!@#$%^&*+=<>?\\|]+")
 _EN_TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 
+_OP_PREFIX_RE = re.compile(r"^\s*\[[^\]]{1,24}\]\s*")
+_DIRTY_SPLIT_RE = re.compile(r"\s*(?:\||<br\s*/?>)\s*", re.IGNORECASE)
+OVERRIDE_MAX_DIST_M = 500.0
+
+
+def split_dirty_stop_name(text: str | None) -> list[str]:
+    """Strip leading [operator] prefix and split pipe/'<BR>' dirty stop names."""
+    if not text:
+        return []
+    cleaned = _OP_PREFIX_RE.sub("", text).strip()
+    if not cleaned:
+        return []
+    parts = [p.strip() for p in _DIRTY_SPLIT_RE.split(cleaned) if p.strip()]
+    return parts
+
+
 def normalize_strict(text: str | None) -> str:
-    """Strict normalization for stop_group auto-matching: NFKC + 巿/市 + 臺/台 only."""
+    """Strict normalization for stop_group auto-matching: strip [op], split |/<BR>, NFKC + 巿/市 + 臺/台."""
     if not text:
         return ""
-    s = unicodedata.normalize("NFKC", text).translate(STRICT_VARIANT_TRANS).lower()
+    parts = split_dirty_stop_name(text)
+    head = parts[0] if parts else text
+    s = unicodedata.normalize("NFKC", head).translate(STRICT_VARIANT_TRANS).lower()
     return _PUNCT_WS_RE.sub("", s)
 
 
@@ -514,12 +532,27 @@ def build_stop_groups_and_aliases(
                 member_uids.add(uid)
         match_names = {normalize_strict(n) for n in spec.get("match_names", []) if n}
         if match_names:
+            anchor_stop = next(
+                (stops_by_uid[uid] for uid in sorted(member_uids) if uid in stops_by_uid),
+                None,
+            )
+            max_override_m = float(spec.get("max_dist_m", OVERRIDE_MAX_DIST_M))
             for s in stops:
                 if (
                     normalize_strict(s["name_zh"]) in match_names
                     or normalize_strict(s["name_en"]) in match_names
                 ):
-                    member_uids.add(s["stop_uid"])
+                    if anchor_stop is None:
+                        anchor_stop = s
+                    if (
+                        math.isnan(anchor_stop["lat"])
+                        or math.isnan(anchor_stop["lon"])
+                        or math.isnan(s["lat"])
+                        or math.isnan(s["lon"])
+                    ):
+                        continue
+                    if haversine_m(anchor_stop["lat"], anchor_stop["lon"], s["lat"], s["lon"]) <= max_override_m:
+                        member_uids.add(s["stop_uid"])
         member_uids -= assigned
         if not member_uids:
             continue
@@ -1245,7 +1278,12 @@ def build_database(
                 (mod_name, dv, built_at, rc),
             )
 
-        group_summary = build_stop_groups_and_aliases(conn, curated_overrides=curated_overrides)
+        eff_overrides = curated_overrides
+        if eff_overrides is None:
+            default_ov_path = REPO_ROOT / "pipeline" / "data" / "stop_group_overrides.json"
+            if default_ov_path.is_file():
+                eff_overrides = json.loads(default_ov_path.read_text(encoding="utf-8"))
+        group_summary = build_stop_groups_and_aliases(conn, curated_overrides=eff_overrides)
         bbi_summary: dict[str, Any] = {
             "degraded": False,
             "row_count": 0,

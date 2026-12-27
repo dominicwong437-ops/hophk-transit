@@ -263,6 +263,7 @@ class TransitRepository {
   Future<List<TransitStop>> searchStops({
     String query = '',
     int limit = 40,
+    bool dedupeByGroup = true,
   }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
@@ -354,16 +355,74 @@ class TransitRepository {
       addStop(stop, exact ? 0 : 30);
     }
 
+    int modePriority(TransitStop s) {
+      switch (s.operatorCode.toUpperCase()) {
+        case 'MTR':
+        case 'AEL':
+          return 0;
+        case 'LRT':
+          return 1;
+        case 'FERRY':
+          return 2;
+        case 'TRAM':
+          return 3;
+        default:
+          return 4;
+      }
+    }
+
     final sorted = byUid.values.toList()
       ..sort((a, b) {
         final c = a.score.compareTo(b.score);
         if (c != 0) return c;
+        final cm = modePriority(a.stop).compareTo(modePriority(b.stop));
+        if (cm != 0) return cm;
         final c2 = a.stop.nameEn.compareTo(b.stop.nameEn);
         if (c2 != 0) return c2;
         return a.stop.stopUid.compareTo(b.stop.stopUid);
       });
 
-    return sorted.take(limit).map((e) => e.stop).toList();
+    if (!dedupeByGroup || sorted.isEmpty) {
+      return sorted.take(limit).map((e) => e.stop).toList();
+    }
+
+    // Deduplicate results by stop_group/place identity (T26 Doll requirement):
+    // collapse poles sharing the same group_id into one representative result.
+    final uids = sorted.map((e) => e.stop.stopUid).toList();
+    final placeholders = List.filled(uids.length, '?').join(',');
+    final groupIdByUid = <String, String>{};
+    try {
+      final gRows = await _db.rawQuery(
+        '''
+        SELECT stop_uid, group_id
+        FROM physical_stop_group
+        WHERE stop_uid IN ($placeholders)
+        ''',
+        uids,
+      );
+      for (final r in gRows) {
+        final uid = r['stop_uid'] as String?;
+        final gid = r['group_id'] as String?;
+        if (uid != null && gid != null && gid.isNotEmpty) {
+          groupIdByUid[uid] = gid;
+        }
+      }
+    } catch (_) {
+      // If physical_stop_group is absent, return undeduped list safely.
+      return sorted.take(limit).map((e) => e.stop).toList();
+    }
+
+    final seenGroups = <String>{};
+    final out = <TransitStop>[];
+    for (final entry in sorted) {
+      final gid = groupIdByUid[entry.stop.stopUid];
+      final dedupKey = (gid != null && gid.isNotEmpty) ? 'g:$gid' : 'u:${entry.stop.stopUid}';
+      if (seenGroups.add(dedupKey)) {
+        out.add(entry.stop);
+        if (out.length >= limit) break;
+      }
+    }
+    return out;
   }
 
   /// Loads full route details, ordered stops, sibling directions (O/I), fares, and first/last times.

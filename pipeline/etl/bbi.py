@@ -43,6 +43,63 @@ VALID_DISCOUNT_TYPES = frozenset({
 
 VALID_DISCOUNT_ORDERS = frozenset({"before_concession", "after_concession"})
 MTR_GROUP_OPS = frozenset({"MTR", "AEL", "LRT", "MTR_BUS"})
+
+DEFAULT_DIRECTION_ALIAS_SEED_PATH = (
+    Path(__file__).resolve().parents[1] / "data" / "bbi-direction-alias-seed.json"
+)
+BARE_AGNOSTIC_DESTS = frozenset({"", "(無方向)", "不限", "ANY", "ALL"})
+_BARE_KEY_RE = re.compile(r"^\|[^@|]+\|$")
+
+
+def load_direction_alias_seed(
+    seed_path: Path = DEFAULT_DIRECTION_ALIAS_SEED_PATH,
+) -> dict[str, Any]:
+    """Load T26 BBI direction alias seed into fast lookup dicts.
+
+    Guarantees:
+    - All keys in `ambiguous_keys` are tracked in `blocked_keys` and NEVER match alone.
+    - Bare `|route|` and agnostic `(無方向)` / `不限` keys NEVER match alone.
+    """
+    payload = json.loads(seed_path.read_text(encoding="utf-8"))
+    blocked_keys: set[str] = {str(k).strip() for k in (payload.get("ambiguous_keys") or {}).keys()}
+    safe_map: dict[str, str] = {}
+    for entry in payload.get("direction_aliases") or []:
+        std_key = str(entry.get("std_key") or "").strip()
+        dest = str(entry.get("destination") or "").strip()
+        if not std_key or dest in BARE_AGNOSTIC_DESTS:
+            continue
+        for mk in entry.get("match_keys") or []:
+            raw = str(mk.get("raw") or "").strip()
+            if not raw or mk.get("ambiguous"):
+                if raw:
+                    blocked_keys.add(raw)
+                continue
+            if raw in blocked_keys or _BARE_KEY_RE.match(raw):
+                continue
+            if "@不限|" in raw or "@(無方向)|" in raw:
+                continue
+            safe_map.setdefault(raw, std_key)
+    return {
+        "safe_map": safe_map,
+        "blocked_keys": blocked_keys,
+        "direction_alias_count": len(payload.get("direction_aliases") or []),
+        "ambiguous_key_count": len(blocked_keys),
+    }
+
+
+def resolve_direction_std_key(
+    seed_index: dict[str, Any],
+    raw_key: str | None,
+) -> str | None:
+    """Resolve a raw BBI direction key to its canonical std_key, or None if ambiguous/bare/agnostic."""
+    if not raw_key:
+        return None
+    k = raw_key.strip()
+    if not k or _BARE_KEY_RE.match(k) or "@不限|" in k or "@(無方向)|" in k:
+        return None
+    if k in seed_index.get("blocked_keys", ()):
+        return None
+    return seed_index.get("safe_map", {}).get(k)
 AUDITED_NONE_OPERATORS: tuple[str, ...] = ("FERRY",)
 
 KMB_VALIDITY_TO_MIN: dict[str, int] = {

@@ -16,6 +16,7 @@ import '../eta/eta_trust.dart';
 import '../eta/tram_ferry_mappings.dart';
 import '../places/place_models.dart';
 import '../places/place_search_service.dart';
+import '../reminders/journey_reminder_service.dart';
 import '../routing/routing.dart';
 import '../routing/sqlite_routing_loader.dart';
 import 'theme.dart';
@@ -67,6 +68,7 @@ class JourneyPlannerScreen extends StatefulWidget {
     this.externalEndpointSeq = 0,
     this.autoRefreshInterval = kEtaAutoRefreshInterval,
     this.nowFn,
+    this.reminderController,
   });
 
   final DatabaseManager databaseManager;
@@ -108,6 +110,9 @@ class JourneyPlannerScreen extends StatefulWidget {
   /// Injectable clock for deterministic trust/staleness tests.
   final DateTime Function()? nowFn;
 
+  /// Optional opt-in alighting & leave-by reminder controller (T29).
+  final JourneyReminderController? reminderController;
+
   @override
   State<JourneyPlannerScreen> createState() => _JourneyPlannerScreenState();
 }
@@ -115,6 +120,8 @@ class JourneyPlannerScreen extends StatefulWidget {
 class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     with WidgetsBindingObserver {
   late final PlaceSearchService _placeSearchService;
+  late final JourneyReminderController _reminderController;
+  int _leaveByBufferMin = 3;
 
   TransitStop? _origin;
   TransitStop? _destination;
@@ -144,12 +151,23 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
 
   DateTime _now() => (widget.nowFn ?? DateTime.now)();
 
+  void _onReminderChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _typhoonWarning = widget.initialTyphoonWarning ?? TyphoonWarningState.clear;
     _placeSearchService = widget.placeSearchService ?? PlaceSearchService();
+    _reminderController = widget.reminderController ??
+        JourneyReminderController(
+          locationSource: const GeolocatorReminderLocationSource(),
+          notifier: const PlatformReminderNotifier(),
+          nowFn: widget.nowFn,
+        );
+    _reminderController.addListener(_onReminderChanged);
     _origin = widget.externalOrigin ?? widget.initialOrigin;
     _originPlace = widget.externalOrigin == null ? widget.externalOriginPlace : null;
     if (widget.typhoonWarningService != null) {
@@ -305,6 +323,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   @override
   void dispose() {
     _stopEtaRefreshTimer();
+    _reminderController.removeListener(_onReminderChanged);
+    if (widget.reminderController == null) {
+      _reminderController.dispose();
+    }
     WidgetsBinding.instance.removeObserver(this);
     if (widget.placeSearchService == null) {
       _placeSearchService.dispose();
@@ -934,7 +956,75 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                     return a.adv.isDemoted ? 1 : -1;
                   });
                 }
+                final remSt = _reminderController.state;
                 return [
+                  if (remSt.isActive || remSt.status == ReminderStatus.triggered)
+                    Container(
+                      key: const Key('active_reminder_banner'),
+                      width: double.infinity,
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: remSt.status == ReminderStatus.triggered
+                            ? const Color(0xFFDCFCE7)
+                            : const Color(0xFFEFF6FF),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: remSt.status == ReminderStatus.triggered
+                              ? const Color(0xFF86EFAC)
+                              : const Color(0xFF93C5FD),
+                        ),
+                      ),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        alignment: WrapAlignment.spaceBetween,
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                remSt.bannerMessage ??
+                                    remSt.statusLabel ??
+                                    'Reminder active',
+                                key: const Key('active_reminder_banner_text'),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: HopHkTheme.primaryInk,
+                                ),
+                              ),
+                              if (remSt.transferCountdown != null)
+                                Text(
+                                  remSt.transferCountdown!,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Color(0xFF334155),
+                                  ),
+                                ),
+                              if (remSt.leaveByPlan != null)
+                                Text(
+                                  '${remSt.leaveByPlan!.formattedCountdown(_now())}'
+                                  ' (${remSt.leaveByPlan!.sourceLabel})',
+                                  key: const Key('active_leave_by_text'),
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Color(0xFF334155),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          TextButton.icon(
+                            key: const Key('reminder_cancel_button'),
+                            onPressed: () => _reminderController.cancel(),
+                            icon: const Icon(Icons.close, size: 16),
+                            label: const Text('Cancel'),
+                          ),
+                        ],
+                      ),
+                    ),
                   for (var i = 0; i < entries.length; i++) ...[
                     _ItineraryCard(
                       index: i + 1,
@@ -949,6 +1039,65 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                       onShowInfo: _showInfoDialog,
                       typhoonAdvisory: entries[i].adv,
                       initiallyExpanded: i == 0,
+                      leaveByBufferMin: _leaveByBufferMin,
+                      onChangeLeaveByBuffer: (delta) {
+                        setState(() {
+                          _leaveByBufferMin =
+                              (_leaveByBufferMin + delta).clamp(0, 30);
+                        });
+                      },
+                      onRemindMe: (it) {
+                        final tLegs = it.transitLegs;
+                        if (tLegs.isEmpty) return;
+                        final firstLeg = tLegs.first;
+                        final targetStop = activeGraph?.stops[firstLeg.toStopUid];
+                        final estArr = _departureTime.add(
+                          Duration(seconds: firstLeg.waitSec + firstLeg.inVehicleSec),
+                        );
+                        DateTime? nextTransferDep;
+                        if (tLegs.length >= 2) {
+                          nextTransferDep = estArr.add(
+                            Duration(seconds: tLegs[1].waitSec),
+                          );
+                        }
+                        unawaited(
+                          _reminderController.startAlightingReminder(
+                            journeyId: it.signature,
+                            mode: firstLeg.mode,
+                            alightingStopName: firstLeg.toStopName,
+                            targetLat: targetStop?.lat ?? 22.2819,
+                            targetLon: targetStop?.lon ?? 114.1580,
+                            estimatedArrival: estArr,
+                            nextTransferDeparture: nextTransferDep,
+                          ),
+                        );
+                      },
+                      onSetLeaveByAlarm: (it) {
+                        final tLegs = it.transitLegs;
+                        if (tLegs.isEmpty) return;
+                        final firstLeg = tLegs.first;
+                        final eta = _legEtas[_etaKey(firstLeg)] ??
+                            EtaResult(
+                              operatorCode: firstLeg.operatorCode,
+                              status: EtaStatus.scheduled,
+                              entries: const [],
+                              fetchedAt: _now(),
+                              dataTimestamp: _now(),
+                            );
+                        unawaited(
+                          _reminderController.updateLeaveByForEta(
+                            eta: eta,
+                            departureTime: _departureTime,
+                            walkToStop: Duration(
+                              seconds: it.legs.isNotEmpty && it.legs.first is WalkLeg
+                                  ? (it.legs.first as WalkLeg).durationSec
+                                  : 300,
+                            ),
+                            buffer: Duration(minutes: _leaveByBufferMin),
+                            scheduleNotification: true,
+                          ),
+                        );
+                      },
                     ),
                     const SizedBox(height: 10),
                   ],
@@ -1251,6 +1400,10 @@ class _ItineraryCard extends StatelessWidget {
     this.typhoonAdvisory,
     this.initiallyExpanded = false,
     this.isFallback = false,
+    this.leaveByBufferMin = 3,
+    this.onChangeLeaveByBuffer,
+    this.onRemindMe,
+    this.onSetLeaveByAlarm,
   });
 
   final int index;
@@ -1266,6 +1419,10 @@ class _ItineraryCard extends StatelessWidget {
   final TyphoonItineraryAdvisory? typhoonAdvisory;
   final bool initiallyExpanded;
   final bool isFallback;
+  final int leaveByBufferMin;
+  final ValueChanged<int>? onChangeLeaveByBuffer;
+  final ValueChanged<JourneyItinerary>? onRemindMe;
+  final ValueChanged<JourneyItinerary>? onSetLeaveByAlarm;
 
   @override
   Widget build(BuildContext context) {
@@ -1470,6 +1627,63 @@ class _ItineraryCard extends StatelessWidget {
             ),
           const SizedBox(height: 8),
           _buildFareBreakdown(itinerary),
+          if (onRemindMe != null || onSetLeaveByAlarm != null) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (onRemindMe != null)
+                  OutlinedButton.icon(
+                    key: const Key('itinerary_remind_me_button'),
+                    onPressed: () => onRemindMe!(itinerary),
+                    icon: const Icon(Icons.notifications_active_outlined, size: 16),
+                    label: const Text('Remind me'),
+                  ),
+                if (onSetLeaveByAlarm != null) ...[
+                  if (onChangeLeaveByBuffer != null)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                          onPressed: leaveByBufferMin > 0
+                              ? () => onChangeLeaveByBuffer!(-1)
+                              : null,
+                          icon: const Icon(Icons.remove_circle_outline, size: 16),
+                        ),
+                        Text(
+                          'Buf ${leaveByBufferMin}m',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                          onPressed: leaveByBufferMin < 30
+                              ? () => onChangeLeaveByBuffer!(1)
+                              : null,
+                          icon: const Icon(Icons.add_circle_outline, size: 16),
+                        ),
+                      ],
+                    ),
+                  OutlinedButton.icon(
+                    key: const Key('itinerary_leave_by_alarm_button'),
+                    onPressed: () => onSetLeaveByAlarm!(itinerary),
+                    icon: const Icon(Icons.alarm_add_outlined, size: 16),
+                    label: const Text('Set leave-by alarm'),
+                  ),
+                ],
+                const Text(
+                  'GPS foreground · time fallback in background',
+                  style: TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

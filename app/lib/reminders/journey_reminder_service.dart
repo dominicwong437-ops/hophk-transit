@@ -12,6 +12,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
 
 import '../eta/eta_models.dart';
 import '../eta/eta_trust.dart';
@@ -68,6 +69,45 @@ abstract class ReminderLocationSource {
   Stream<ReminderPosition> positionStream({int distanceFilterMeters = 50});
 }
 
+/// Real foreground-only Geolocator location source (distance-filtered, never uploads).
+class GeolocatorReminderLocationSource implements ReminderLocationSource {
+  const GeolocatorReminderLocationSource();
+
+  @override
+  Future<ReminderPermissionResult> requestPermission() async {
+    try {
+      final enabled = await Geolocator.isLocationServiceEnabled();
+      if (!enabled) return ReminderPermissionResult.denied;
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.whileInUse ||
+          perm == LocationPermission.always) {
+        return ReminderPermissionResult.granted;
+      }
+      return ReminderPermissionResult.denied;
+    } catch (_) {
+      return ReminderPermissionResult.denied;
+    }
+  }
+
+  @override
+  Stream<ReminderPosition> positionStream({int distanceFilterMeters = 50}) {
+    final settings = LocationSettings(
+      accuracy: LocationAccuracy.high,
+      distanceFilter: distanceFilterMeters,
+    );
+    return Geolocator.getPositionStream(locationSettings: settings).map(
+      (p) => ReminderPosition(
+        lat: p.latitude,
+        lon: p.longitude,
+        accuracyMeters: p.accuracy,
+      ),
+    );
+  }
+}
+
 /// Pluggable notifier for local notifications + vibration (zero Gradle risk in core).
 abstract class ReminderNotifier {
   Future<ReminderPermissionResult> requestNotificationPermission();
@@ -75,6 +115,73 @@ abstract class ReminderNotifier {
   Future<void> triggerImmediate({required String title, required String body});
   Future<AlarmSchedulingMode> scheduleNotification(ReminderAlert alert);
   Future<void> cancelAll();
+}
+
+/// Real Android MethodChannel notifier (`app.hophk.hophk_transit/reminders`) with
+/// graceful in-app vibration fallback when the platform channel is unavailable (e.g. tests).
+class PlatformReminderNotifier implements ReminderNotifier {
+  const PlatformReminderNotifier();
+
+  static const MethodChannel _channel =
+      MethodChannel('app.hophk.hophk_transit/reminders');
+
+  @override
+  Future<ReminderPermissionResult> requestNotificationPermission() async {
+    try {
+      final granted = await _channel.invokeMethod<bool>('requestPermission');
+      return granted == true
+          ? ReminderPermissionResult.granted
+          : ReminderPermissionResult.denied;
+    } catch (_) {
+      return ReminderPermissionResult.denied;
+    }
+  }
+
+  @override
+  Future<bool> canScheduleExactAlarms() async {
+    try {
+      return await _channel.invokeMethod<bool>('canScheduleExactAlarms') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> triggerImmediate({required String title, required String body}) async {
+    try {
+      await _channel.invokeMethod<void>('showNotification', {
+        'title': title,
+        'body': body,
+      });
+    } catch (_) {}
+    try {
+      await HapticFeedback.vibrate();
+    } catch (_) {}
+  }
+
+  @override
+  Future<AlarmSchedulingMode> scheduleNotification(ReminderAlert alert) async {
+    try {
+      final mode = await _channel.invokeMethod<String>('scheduleNotification', {
+        'id': alert.id,
+        'title': alert.title,
+        'body': alert.body,
+        'triggerAtMs': alert.scheduledAt.millisecondsSinceEpoch,
+      });
+      return mode == 'exact'
+          ? AlarmSchedulingMode.exact
+          : AlarmSchedulingMode.inexactFallback;
+    } catch (_) {
+      return AlarmSchedulingMode.inexactFallback;
+    }
+  }
+
+  @override
+  Future<void> cancelAll() async {
+    try {
+      await _channel.invokeMethod<void>('cancelAll');
+    } catch (_) {}
+  }
 }
 
 /// Default in-app notifier using Flutter HapticFeedback.vibrate() + inexact fallback.

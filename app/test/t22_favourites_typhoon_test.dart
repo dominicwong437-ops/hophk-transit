@@ -423,7 +423,7 @@ void main() {
         matchesGoldenFile('goldens/typhoon_island_return.png'),
       );
 
-      await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+      await tester.drag(find.byType(ListView).first, const Offset(0, -650));
       await tester.pumpAndSettle();
       expect(find.text('Demoted: ferry risk'), findsOneWidget);
       expect(find.textContaining('Last sailing: 19:30 HKT'), findsOneWidget);

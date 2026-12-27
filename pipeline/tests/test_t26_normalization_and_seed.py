@@ -94,20 +94,54 @@ def test_resolve_bbi_rules_against_db_wires_direction_alias_seed():
 
     conn = sqlite3.connect(":memory:")
     conn.executescript(DDL_PATH.read_text(encoding="utf-8"))
+    # Two opposite-bound stops sharing the same display name so bound inference
+    # from the resolved seed std_key is what disambiguates the pole in Pass 1.
+    conn.executemany(
+        """
+        INSERT INTO stop (stop_uid, operator, mode, stop_code, name_zh, name_en, lat, lon, active, source_id, coord_source)
+        VALUES (?, 'CTB', 'bus', ?, ?, ?, 22.2819, 114.1580, 1, 'test', 'api')
+        """,
+        [
+            ("CTB:S1_O", "S1O", "港澳碼頭", "Macau Ferry", ),
+            ("CTB:S1_I", "S1I", "港澳碼頭", "Macau Ferry", ),
+        ],
+    )
+    conn.executemany(
+        """
+        INSERT INTO route (route_uid, operator, mode, route_code, bound, svc_type, dest_zh, dest_en, active, source_id)
+        VALUES (?, 'CTB', 'bus', ?, ?, '1', ?, ?, 1, 'test')
+        """,
+        [
+            ("CTB:1:O:1", "1", "O", "中環(港澳碼頭)", "Central (Macau Ferry)"),
+            ("CTB:1:I:1", "1", "I", "跑馬地", "Happy Valley"),
+        ],
+    )
+    conn.executemany(
+        """
+        INSERT INTO route_stop (route_uid, seq, stop_uid, has_eta)
+        VALUES (?, 1, ?, 1)
+        """,
+        [
+            ("CTB:1:O:1", "CTB:S1_O"),
+            ("CTB:1:I:1", "CTB:S1_I"),
+        ],
+    )
+
     rules = [
         BbiRule(
-            rule_id="r_ok",
+            rule_id="r_ok_infer_bound",
             scheme_id="S1",
             from_op="CTB",
             from_route="1",
-            from_bound="中環(港澳碼頭)",
+            from_bound=None,
+            from_dest_text="中環(港澳碼頭)",
             to_op="CTB",
             to_route="2",
-            to_bound=None,
+            to_bound="O",
             interchange_stop_uid=None,
             interchange_group_id=None,
-            interchange_name=None,
-            match_method="any_stop",
+            interchange_name="港澳碼頭",
+            match_method="unresolved_name",
             window_min=60,
             discount_type="free",
             amount_cents=0,
@@ -130,9 +164,10 @@ def test_resolve_bbi_rules_against_db_wires_direction_alias_seed():
             from_op="CTB",
             from_route="12",
             from_bound=None,
+            from_dest_text=None,
             to_op="CTB",
             to_route="2",
-            to_bound=None,
+            to_bound="I",
             interchange_stop_uid=None,
             interchange_group_id=None,
             interchange_name=None,
@@ -154,8 +189,12 @@ def test_resolve_bbi_rules_against_db_wires_direction_alias_seed():
             recheck_after="2027-01-27",
         ),
     ]
-    _, stats = resolve_bbi_rules_against_db(conn, rules)
+    resolved, stats = resolve_bbi_rules_against_db(conn, rules)
     assert stats["direction_seed_resolved"] == 1
+    assert stats["direction_bound_inferred"] == 1
     assert stats["direction_seed_blocked"] == 1
+    # Bound inference disambiguated CTB:S1_O via route_name_match (not ambiguous).
+    assert resolved[0].interchange_stop_uid == "CTB:S1_O"
+    assert resolved[0].match_method == "route_name_match"
     conn.close()
 

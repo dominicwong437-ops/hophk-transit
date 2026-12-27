@@ -235,6 +235,7 @@ class BbiRule:
     effective_from: str | None
     effective_to: str | None
     recheck_after: str
+    from_dest_text: str | None = None
 
 
 def _parse_cents(raw: Any) -> int | None:
@@ -1377,14 +1378,48 @@ def resolve_bbi_rules_against_db(
         seed_idx = load_direction_alias_seed(DEFAULT_DIRECTION_ALIAS_SEED_PATH)
     direction_seed_resolved = 0
     direction_seed_blocked = 0
-    if seed_idx is not None:
-        for r in rules:
-            raw_bound = (r.from_bound or "").strip()
-            raw_key = f"|{r.from_route}@{raw_bound}|" if raw_bound else f"|{r.from_route}|"
-            if raw_key in seed_idx.get("blocked_keys", ()) or not raw_bound:
+    direction_bound_inferred = 0
+
+    # Index route dest_zh -> bound so resolved std_key destination can infer O/I bound.
+    route_dest_to_bound: dict[tuple[str, str], dict[str, str]] = defaultdict(dict)
+    for op, rc, bound, dest_zh in conn.execute(
+        "SELECT operator, route_code, bound, dest_zh FROM route WHERE bound IN ('O', 'I')"
+    ):
+        op_u = str(op or "").upper()
+        rc_u = str(rc or "").upper()
+        b_u = str(bound or "").upper()
+        nd = _norm_stop_name(dest_zh or "")
+        if not nd:
+            continue
+        ops = [p.strip() for p in op_u.split("+")] if "+" in op_u else [op_u]
+        for o in ops:
+            route_dest_to_bound[(o, rc_u)][nd] = b_u
+
+    # Pass 0: resolve canonical std_key from actual destination text (NEVER from O/I bound)
+    # and consume resolved std_dest to infer missing from_bound for Pass 1 stop matching.
+    effective_bounds: list[str] = []
+    for r in rules:
+        eff_b = (r.from_bound or "").strip().upper()
+        dest_txt = (r.from_dest_text or "").strip()
+        if seed_idx is not None:
+            raw_key = f"|{r.from_route}@{dest_txt}|" if dest_txt else f"|{r.from_route}|"
+            if not dest_txt or raw_key in seed_idx.get("blocked_keys", ()):
                 direction_seed_blocked += 1
-            elif resolve_direction_std_key(seed_idx, raw_key) is not None:
-                direction_seed_resolved += 1
+            else:
+                std_key = resolve_direction_std_key(seed_idx, raw_key)
+                if std_key is not None:
+                    direction_seed_resolved += 1
+                    parts = std_key.split("|", 2)
+                    if len(parts) == 3:
+                        std_dest = _norm_stop_name(parts[2].lstrip("往"))
+                        if not eff_b and std_dest:
+                            inferred = route_dest_to_bound.get(
+                                (r.from_op.upper(), r.from_route.upper()), {}
+                            ).get(std_dest)
+                            if inferred:
+                                eff_b = inferred
+                                direction_bound_inferred += 1
+        effective_bounds.append(eff_b)
 
     route_codes: set[tuple[str, str]] = set()
     for op, rcode in conn.execute("SELECT operator, route_code FROM route"):
@@ -1444,9 +1479,12 @@ def resolve_bbi_rules_against_db(
             route_stops_idx[(o, rc_u, b_u)].append(entry)
             route_stops_idx[(o, rc_u, "")].append(entry)
 
-    def _match_route_poles(r: BbiRule, clean_name: str) -> tuple[str | None, str | None, str | None]:
+    def _match_route_poles(
+        r: BbiRule, clean_name: str, eff_bound: str | None = None
+    ) -> tuple[str | None, str | None, str | None]:
         """Return (stop_uid, group_id, match_method) or (None, None, None)."""
-        rs = route_stops_idx.get((r.from_op.upper(), r.from_route.upper(), (r.from_bound or "").upper()))
+        bound_key = (eff_bound if eff_bound is not None else (r.from_bound or "")).upper()
+        rs = route_stops_idx.get((r.from_op.upper(), r.from_route.upper(), bound_key))
         if not rs:
             rs = route_stops_idx.get((r.from_op.upper(), r.from_route.upper(), ""))
         if not rs:
@@ -1475,7 +1513,7 @@ def resolve_bbi_rules_against_db(
     # Pass 1: collect direct deterministic matches + legacy-code consensus votes.
     pass1_results: list[tuple[str | None, str | None, str | None, str | None]] = []
     code_votes: dict[str, Counter[str]] = defaultdict(Counter)
-    for r in rules:
+    for r, eff_b in zip(rules, effective_bounds):
         if r.match_method == "any_stop":
             pass1_results.append((None, None, "any_stop", None))
             continue
@@ -1486,14 +1524,14 @@ def resolve_bbi_rules_against_db(
                 pass1_results.append((mapped, None, "exact_stop_code", raw_code))
                 continue
             _, clean_name = _extract_kmb_legacy_code_and_name(r.interchange_name or "")
-            su, gid, mm = _match_route_poles(r, clean_name) if clean_name else (None, None, None)
+            su, gid, mm = _match_route_poles(r, clean_name, eff_bound=eff_b) if clean_name else (None, None, None)
             if mm == "route_name_match" and su:
                 code_votes[raw_code][su] += 1
             pass1_results.append((su, gid, mm, raw_code))
             continue
         if r.match_method == "unresolved_name" and r.interchange_name:
             lcode, clean_name = _extract_kmb_legacy_code_and_name(r.interchange_name)
-            su, gid, mm = _match_route_poles(r, clean_name)
+            su, gid, mm = _match_route_poles(r, clean_name, eff_bound=eff_b)
             if mm == "route_name_match" and su and lcode:
                 code_votes[lcode][su] += 1
             pass1_results.append((su, gid, mm, lcode))
@@ -1578,6 +1616,7 @@ def resolve_bbi_rules_against_db(
         "legacy_codes_ambiguous": len(code_votes) - len(unambig_legacy_map),
         "direction_seed_resolved": direction_seed_resolved,
         "direction_seed_blocked": direction_seed_blocked,
+        "direction_bound_inferred": direction_bound_inferred,
     }
 
 

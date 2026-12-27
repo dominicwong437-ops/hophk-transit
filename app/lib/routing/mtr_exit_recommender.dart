@@ -9,6 +9,10 @@ import 'dart:math' as math;
 
 import 'package:sqflite/sqflite.dart';
 
+/// Required attribution under CSDI Terms and Conditions of Use, cl. 3 (T30c-fix1).
+const String kMtrExitAttribution =
+    'Source: Government of HKSAR / CSDI Portal / Lands Department';
+
 class MtrExitPoint {
   const MtrExitPoint({
     required this.stationCode,

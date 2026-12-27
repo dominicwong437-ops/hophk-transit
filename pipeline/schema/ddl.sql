@@ -297,3 +297,20 @@ CREATE TABLE IF NOT EXISTS mtr_exit (
 );
 CREATE INDEX IF NOT EXISTS idx_mtr_exit_station
     ON mtr_exit(station_code);
+
+-- Optional additive heuristic walk-penalty layer (DDL v3, T32c).
+-- Source: CSDI 3D Pedestrian Network (landsd_rcd_1637222018065_52265) +
+-- 3D Indoor Network (landsd_rcd_1742809197336_78665), TNC cl. 3.
+-- App credits: "Source: Government of HKSAR / CSDI Portal / Lands Department".
+-- v2-LKG safe: Flutter loads via sqlite_master check (absent = no penalty).
+CREATE TABLE IF NOT EXISTS walk_penalty (
+    stop_uid TEXT PRIMARY KEY,
+    signalized INTEGER NOT NULL DEFAULT 0,
+    zebra INTEGER NOT NULL DEFAULT 0,
+    footbridge INTEGER NOT NULL DEFAULT 0,
+    subway INTEGER NOT NULL DEFAULT 0,
+    stairs INTEGER NOT NULL DEFAULT 0,
+    escalator INTEGER NOT NULL DEFAULT 0,
+    lift INTEGER NOT NULL DEFAULT 0,
+    covered_frac REAL NOT NULL DEFAULT 0.0
+);

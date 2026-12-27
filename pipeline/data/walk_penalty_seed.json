@@ -1,0 +1,258 @@
+{
+  "source_ids": [
+    "landsd_rcd_1637222018065_52265",
+    "landsd_rcd_1742809197336_78665"
+  ],
+  "licence": "CSDI Terms and Conditions of Use, cl. 3",
+  "licence_url": "https://portal.csdi.gov.hk/csdi-webpage/doc/TNC",
+  "attribution": "Source: Government of HKSAR / CSDI Portal / Lands Department",
+  "fetched_at": "2026-12-27T07:52:54Z",
+  "stats": {
+    "stops_queried": 26,
+    "profiles_emitted": 24,
+    "radius_m": 120,
+    "cap_max": 3
+  },
+  "profiles": {
+    "MTR:ADM": {
+      "signalized": 3,
+      "zebra": 3,
+      "footbridge": 3,
+      "subway": 0,
+      "stairs": 3,
+      "escalator": 3,
+      "lift": 3,
+      "covered_frac": 0.2154
+    },
+    "MTR:CAB": {
+      "signalized": 3,
+      "zebra": 3,
+      "footbridge": 0,
+      "subway": 0,
+      "stairs": 2,
+      "escalator": 0,
+      "lift": 0,
+      "covered_frac": 0.0032
+    },
+    "MTR:CEN": {
+      "signalized": 3,
+      "zebra": 3,
+      "footbridge": 3,
+      "subway": 0,
+      "stairs": 3,
+      "escalator": 2,
+      "lift": 2,
+      "covered_frac": 0.3083
+    },
+    "MTR:HKU": {
+      "signalized": 1,
+      "zebra": 2,
+      "footbridge": 3,
+      "subway": 0,
+      "stairs": 3,
+      "escalator": 2,
+      "lift": 1,
+      "covered_frac": 0.3584
+    },
+    "MTR:HOK": {
+      "signalized": 3,
+      "zebra": 3,
+      "footbridge": 3,
+      "subway": 3,
+      "stairs": 3,
+      "escalator": 3,
+      "lift": 2,
+      "covered_frac": 0.2367
+    },
+    "MTR:HOM": {
+      "signalized": 3,
+      "zebra": 3,
+      "footbridge": 3,
+      "subway": 0,
+      "stairs": 3,
+      "escalator": 3,
+      "lift": 1,
+      "covered_frac": 0.1678
+    },
+    "MTR:HUH": {
+      "signalized": 3,
+      "zebra": 2,
+      "footbridge": 3,
+      "subway": 0,
+      "stairs": 1,
+      "escalator": 0,
+      "lift": 0,
+      "covered_frac": 0.2389
+    },
+    "MTR:KET": {
+      "signalized": 1,
+      "zebra": 1,
+      "footbridge": 0,
+      "subway": 3,
+      "stairs": 3,
+      "escalator": 0,
+      "lift": 0,
+      "covered_frac": 0.2374
+    },
+    "MTR:KOT": {
+      "signalized": 0,
+      "zebra": 3,
+      "footbridge": 3,
+      "subway": 0,
+      "stairs": 3,
+      "escalator": 0,
+      "lift": 2,
+      "covered_frac": 0.2171
+    },
+    "MTR:KOW": {
+      "signalized": 0,
+      "zebra": 3,
+      "footbridge": 0,
+      "subway": 0,
+      "stairs": 0,
+      "escalator": 0,
+      "lift": 0,
+      "covered_frac": 0.2511
+    },
+    "MTR:MEF": {
+      "signalized": 3,
+      "zebra": 3,
+      "footbridge": 3,
+      "subway": 0,
+      "stairs": 3,
+      "escalator": 0,
+      "lift": 2,
+      "covered_frac": 0.2416
+    },
+    "MTR:MOK": {
+      "signalized": 3,
+      "zebra": 3,
+      "footbridge": 0,
+      "subway": 0,
+      "stairs": 0,
+      "escalator": 2,
+      "lift": 0,
+      "covered_frac": 0.0308
+    },
+    "MTR:NOP": {
+      "signalized": 0,
+      "zebra": 2,
+      "footbridge": 0,
+      "subway": 0,
+      "stairs": 3,
+      "escalator": 0,
+      "lift": 0,
+      "covered_frac": 0.0
+    },
+    "MTR:OLY": {
+      "signalized": 3,
+      "zebra": 3,
+      "footbridge": 3,
+      "subway": 0,
+      "stairs": 3,
+      "escalator": 3,
+      "lift": 2,
+      "covered_frac": 0.4859
+    },
+    "MTR:QUB": {
+      "signalized": 3,
+      "zebra": 3,
+      "footbridge": 3,
+      "subway": 0,
+      "stairs": 3,
+      "escalator": 3,
+      "lift": 3,
+      "covered_frac": 0.3023
+    },
+    "MTR:SHM": {
+      "signalized": 0,
+      "zebra": 3,
+      "footbridge": 2,
+      "subway": 0,
+      "stairs": 0,
+      "escalator": 0,
+      "lift": 0,
+      "covered_frac": 0.0314
+    },
+    "MTR:SHT": {
+      "signalized": 0,
+      "zebra": 3,
+      "footbridge": 3,
+      "subway": 0,
+      "stairs": 3,
+      "escalator": 0,
+      "lift": 0,
+      "covered_frac": 0.4385
+    },
+    "MTR:SYP": {
+      "signalized": 1,
+      "zebra": 3,
+      "footbridge": 3,
+      "subway": 0,
+      "stairs": 3,
+      "escalator": 0,
+      "lift": 0,
+      "covered_frac": 0.0092
+    },
+    "MTR:TAW": {
+      "signalized": 0,
+      "zebra": 3,
+      "footbridge": 0,
+      "subway": 0,
+      "stairs": 3,
+      "escalator": 0,
+      "lift": 0,
+      "covered_frac": 0.0609
+    },
+    "MTR:TST": {
+      "signalized": 0,
+      "zebra": 3,
+      "footbridge": 1,
+      "subway": 3,
+      "stairs": 3,
+      "escalator": 2,
+      "lift": 2,
+      "covered_frac": 0.189
+    },
+    "MTR:TSY": {
+      "signalized": 0,
+      "zebra": 0,
+      "footbridge": 0,
+      "subway": 0,
+      "stairs": 3,
+      "escalator": 0,
+      "lift": 0,
+      "covered_frac": 0.0
+    },
+    "MTR:TWW": {
+      "signalized": 0,
+      "zebra": 2,
+      "footbridge": 0,
+      "subway": 0,
+      "stairs": 0,
+      "escalator": 0,
+      "lift": 0,
+      "covered_frac": 0.0969
+    },
+    "MTR:WAC": {
+      "signalized": 3,
+      "zebra": 3,
+      "footbridge": 1,
+      "subway": 0,
+      "stairs": 3,
+      "escalator": 1,
+      "lift": 1,
+      "covered_frac": 0.1135
+    },
+    "MTR:YUL": {
+      "signalized": 2,
+      "zebra": 3,
+      "footbridge": 3,
+      "subway": 0,
+      "stairs": 3,
+      "escalator": 3,
+      "lift": 3,
+      "covered_frac": 0.5173
+    }
+  }
+}

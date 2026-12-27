@@ -1,6 +1,6 @@
 # HopHK Transit — Project State
 
-- **last_seq:** 22 (room `pYpZx3skZn2P`; prior rooms `DWZpShJrE598` closed at seq 101, `BkdeeBU6RLb1` closed at seq 60, `UtflIiO0IsYI` handover-archived at seq 85, `66YxwAI1DENA` closed at seq 54, `8KuLXDDOrzyh` closed at seq 40)
+- **last_seq:** 5 (room `MH5k11iviBVA`; prior rooms `pYpZx3skZn2P` closed at seq 48, `DWZpShJrE598` closed at seq 101, `BkdeeBU6RLb1` closed at seq 60, `UtflIiO0IsYI` handover-archived at seq 85, `66YxwAI1DENA` closed at seq 54, `8KuLXDDOrzyh` closed at seq 40)
 - **updated_at:** 2026-12-27
 
 ## Locked Decisions
@@ -74,5 +74,6 @@
 | T30c | CSDI 3D Indoor Map (`landsd_rcd_1671437329821_60808`, TNC cl. 3, NO Map API): `pipeline/data/mtr_exits_csdi.json` (`96/97` canonical MTR codes, `687` exits, `24` quarantined; unmatched=`Racecourse Station`; empty=`LMC` `Lok Ma Chau`), `build_db.py` ETL -> v3 `mtr_exit` (`+44.0 KiB`), `kMtrExitAttribution` in planner credits, `_mtrExitChipLabel` renders real `Exit X · N min walk` at user walk speed (honest `Exit (est.)` fallback). | PASS / CLOSED (`4d03435`, `pYpZx3skZn2P`) |
 | T31 | Place search + disruption feeds batch | SKIPPED (already PASS: `T16` `53964ba`, `T17` `f42b929`) |
 | T32 | Pedestrian Facility Penalty Audit (`docs/PEDESTRIAN_FACILITY_AUDIT.md`): CSDI `3D Indoor Network` (`landsd_rcd_1742809197336_78665`, TNC cl. 3, `55,542` features; `WeatherProof`/`Gradient`/`Direction` `100%`, `AccessTimeID` `0%`, `0` outdoor crossings/bridges). | PASS / CLOSED (`cfaff89`, `pYpZx3skZn2P`) |
-| T32b | CSDI Outdoor `3D Pedestrian Network` Audit (`landsd_rcd_1637222018065_52265`, TNC cl. 3, NO Map API): `465,892` features (`Footbridge` `9,263`, `Subway` `1,053`, `Signalized` `6,903`, `Zebra` `443`, `Stairs` `22,012`); `WeatherProof`/`Gradient`/`Direction` `100%`, `AccessTimeID` `9.93%`, `CrossingFeature` `7.49%`; 5/5 golden routes covered. Recommends **Option A** heuristic (`<0.5 MB`). | AUDIT IN REVIEW (`pYpZx3skZn2P`; docs-only) |
-| T33 | Route-shape audit (evaluate `hkbus/route-waypoints` CSDI provenance FIRST; no copying until licence gate + Doll approval) | QUEUED (after `T32b`) |
+| T32b | CSDI Outdoor `3D Pedestrian Network` Audit (`landsd_rcd_1637222018065_52265`, TNC cl. 3, NO Map API): `465,892` features (`Footbridge` `9,263`, `Subway` `1,053`, `Signalized` `6,903`, `Zebra` `443`, `Stairs` `22,012`); `WeatherProof`/`Gradient`/`Direction` `100%`, `AccessTimeID` `9.93%`, `CrossingFeature` `7.49%`; 5/5 golden routes covered. Recommends **Option A** heuristic (`<0.5 MB`). | PASS / CLOSED (`e46dc3b`, `pYpZx3skZn2P`) |
+| T32c | Option A heuristic walk-penalty v1 (`pipeline/etl/pedestrian_penalty.py`, `pipeline/data/walk_penalty_seed.json` `5,124 B` raw / `757 B` gz, `24` hub profiles, `ddl.sql` v3 `walk_penalty`, `build_db.py`, `app/lib/routing/walk_penalty.dart` v2-LKG safe loader + fixed `30/8/20/12`s + `<60m` guard + `covered_frac` bad-weather formula). Note: router/planner live wiring of `WalkPenaltyProfile` into `WalkEstimate` left as follow-up (documented explicitly in room report). | IN REVIEW (`MH5k11iviBVA`; no publish) |
+| T33 | Route-shape audit (evaluate `hkbus/route-waypoints` CSDI provenance FIRST; no copying until licence gate + Doll approval) | QUEUED (after `T32c`) |

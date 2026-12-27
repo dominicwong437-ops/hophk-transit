@@ -1,0 +1,60 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hophk_transit/routing/walk_penalty.dart';
+
+void main() {
+  group('T32c heuristic walk penalty v1', () {
+    test('exact fixed seconds 30/8/20/12 and escalator/lift 0', () {
+      final sigBridge = computeWalkPenalty(
+        effectiveMeters: 100,
+        fromProfile: const WalkPenaltyProfile(signalized: 2, footbridge: 1, escalator: 3, lift: 2),
+      );
+      expect(sigBridge.crossingPenaltySec, 30);
+      expect(sigBridge.verticalPenaltySec, 20);
+      expect(sigBridge.totalPenaltySec, 50);
+
+      final zebraStairs = computeWalkPenalty(
+        effectiveMeters: 80,
+        toProfile: const WalkPenaltyProfile(zebra: 1, stairs: 2),
+      );
+      expect(zebraStairs.crossingPenaltySec, 8);
+      expect(zebraStairs.verticalPenaltySec, 12);
+      expect(zebraStairs.totalPenaltySec, 20);
+
+      final escLiftOnly = computeWalkPenalty(
+        effectiveMeters: 120,
+        fromProfile: const WalkPenaltyProfile(escalator: 3, lift: 3),
+      );
+      expect(escLiftOnly.totalPenaltySec, 0);
+    });
+
+    test('short walk < 60m applies zero penalty', () {
+      final short = computeWalkPenalty(
+        effectiveMeters: 59.9,
+        fromProfile: const WalkPenaltyProfile(signalized: 3, footbridge: 3),
+      );
+      expect(short.crossingPenaltySec, 0);
+      expect(short.verticalPenaltySec, 0);
+    });
+
+    test('covered fraction reduces bad-weather 1.35 factor', () {
+      final noProf = computeWalkPenalty(effectiveMeters: 100, badWeather: true);
+      expect(noProf.weatherFactor, closeTo(1.35, 1e-6));
+
+      final halfCovered = computeWalkPenalty(
+        effectiveMeters: 100,
+        fromProfile: const WalkPenaltyProfile(coveredFrac: 0.5),
+        toProfile: const WalkPenaltyProfile(coveredFrac: 0.5),
+        badWeather: true,
+      );
+      expect(halfCovered.weatherFactor, closeTo(1.175, 1e-6));
+
+      final fullyCovered = computeWalkPenalty(
+        effectiveMeters: 100,
+        fromProfile: const WalkPenaltyProfile(coveredFrac: 1.0),
+        toProfile: const WalkPenaltyProfile(coveredFrac: 1.0),
+        badWeather: true,
+      );
+      expect(fullyCovered.weatherFactor, closeTo(1.0, 1e-6));
+    });
+  });
+}

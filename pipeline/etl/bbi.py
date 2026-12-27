@@ -238,6 +238,25 @@ class BbiRule:
     from_dest_text: str | None = None
 
 
+def _extract_dest_text(raw: Any) -> str | None:
+    """Extract clean destination text from source direction/destination strings.
+
+    Returns None when empty or when the source carries no direction text (honest, blocked).
+    """
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    m = re.search(r"往\s*([^\s\|,;]+)", s)
+    if m:
+        val = m.group(1).strip()
+        if val.endswith((")", "）")) and val.count("(") + val.count("（") < val.count(")") + val.count("）"):
+            val = val[:-1].strip()
+        return val or None
+    return s if len(s) >= 2 else None
+
+
 def _parse_cents(raw: Any) -> int | None:
     if raw is None:
         return None
@@ -516,6 +535,9 @@ def parse_kmb_bbi(
                     effective_from=None,
                     effective_to=None,
                     recheck_after=recheck_after,
+                    from_dest_text=_extract_dest_text(
+                        rec.get("dest_tc") or rec.get("dest_zh") or rec.get("direction") or rec.get("from_dest")
+                    ),
                 )
             )
     return rules, quarantine
@@ -1286,6 +1308,7 @@ def parse_fandom_bbi_wikitext(
                     effective_from=effective_from,
                     effective_to=effective_to,
                     recheck_after=recheck_after,
+                    from_dest_text=_extract_dest_text(_clean_wiki_text(cols[1])),
                 )
             )
     return rules, quarantine

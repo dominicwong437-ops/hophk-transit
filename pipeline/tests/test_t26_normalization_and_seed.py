@@ -198,3 +198,116 @@ def test_resolve_bbi_rules_against_db_wires_direction_alias_seed():
     assert resolved[0].match_method == "route_name_match"
     conn.close()
 
+
+def test_e2e_prod_parsers_populate_from_dest_text():
+    from pipeline.etl.bbi import (
+        parse_fandom_bbi_wikitext,
+        parse_kmb_bbi,
+        resolve_bbi_rules_against_db,
+    )
+
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(DDL_PATH.read_text(encoding="utf-8"))
+    conn.executemany(
+        """
+        INSERT INTO stop (stop_uid, operator, mode, stop_code, name_zh, name_en, lat, lon, active, source_id, coord_source)
+        VALUES (?, 'CTB', 'bus', ?, ?, ?, 22.2819, 114.1580, 1, 'test', 'api')
+        """,
+        [
+            ("CTB:S1_O", "S1O", "港澳碼頭", "Macau Ferry"),
+            ("CTB:S1_I", "S1I", "港澳碼頭", "Macau Ferry"),
+        ],
+    )
+    conn.executemany(
+        """
+        INSERT INTO route (route_uid, operator, mode, route_code, bound, svc_type, dest_zh, dest_en, active, source_id)
+        VALUES (?, 'CTB', 'bus', ?, ?, '1', ?, ?, 1, 'test')
+        """,
+        [
+            ("CTB:1:O:1", "1", "O", "中環(港澳碼頭)", "Central (Macau Ferry)"),
+            ("CTB:1:I:1", "1", "I", "跑馬地", "Happy Valley"),
+        ],
+    )
+    conn.executemany(
+        "INSERT INTO route_stop (route_uid, seq, stop_uid, has_eta) VALUES (?, 1, ?, 1)",
+        [("CTB:1:O:1", "CTB:S1_O"), ("CTB:1:I:1", "CTB:S1_I")],
+    )
+
+    wikitext = """
+{| class="wikitable"
+! 目標
+! 第一程路線
+! 轉車站
+! 第二程路線
+! 優惠
+! 時限
+! 備註
+|-
+| 成人
+| {{CTB|1}} 往中環(港澳碼頭)
+| 港澳碼頭
+| {{CTB|2}}
+| 免費
+| 60分鐘
+|
+|}
+"""
+    wiki_rules, wiki_q = parse_fandom_bbi_wikitext(
+        wikitext,
+        page_title="test_bbi_page",
+        rev_id="r1",
+        source_id="hkbus_wiki_bbi",
+        source_url="https://example.com/wiki",
+        fetched_at="2026-12-27T00:00:00Z",
+    )
+    assert not wiki_q
+    assert len(wiki_rules) == 1
+    assert wiki_rules[0].from_dest_text == "中環(港澳碼頭)"
+
+    # KMB row with NO direction/destination text stays honest None (blocked).
+    kmb_rules, kmb_q = parse_kmb_bbi(
+        {
+            "12": {
+                "Records": [
+                    {
+                        "sec_routeno": "3B",
+                        "xchange": "九龍城轉車站",
+                        "discount_max": "免費",
+                        "validity": "*",
+                        "success_cnt": "1",
+                    }
+                ]
+            }
+        },
+        bound="O",
+        source_id="kmb_bbi_f1",
+        source_url="https://example.com/kmb",
+        fetched_at="2026-12-27T00:00:00Z",
+    )
+    assert not kmb_q
+    assert len(kmb_rules) == 1
+    assert kmb_rules[0].from_dest_text is None
+
+    all_rules = wiki_rules + kmb_rules
+    assert sum(1 for r in all_rules if r.from_dest_text) == 1
+
+    # Before: without direction_alias_seed, wiki rule cannot disambiguate bound via route_name_match (0/2).
+    before_resolved, _ = resolve_bbi_rules_against_db(
+        conn, all_rules, direction_alias_seed={"direction_aliases": {}, "blocked_keys": set()}
+    )
+    before_route_matched = sum(1 for r in before_resolved if r.match_method == "route_name_match")
+
+    # After: with real seed, wiki rule infers O bound -> disambiguates CTB:S1_O via route_name_match (1/2).
+    after_resolved, stats = resolve_bbi_rules_against_db(conn, all_rules)
+    after_route_matched = sum(1 for r in after_resolved if r.match_method == "route_name_match")
+
+    assert stats["direction_seed_resolved"] == 1
+    assert stats["direction_seed_blocked"] == 1
+    assert stats["direction_bound_inferred"] == 1
+    assert before_route_matched == 0
+    assert after_route_matched == 1
+    assert after_resolved[0].interchange_stop_uid == "CTB:S1_O"
+    assert after_resolved[0].match_method == "route_name_match"
+    conn.close()
+
+

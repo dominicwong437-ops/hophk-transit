@@ -1995,6 +1995,23 @@ class _ItineraryCard extends StatelessWidget {
                       '$stopsCount stop${stopsCount == 1 ? '' : 's'}$modeTag',
                       style: const TextStyle(fontSize: 11, color: Color(0xFF475569), fontWeight: FontWeight.w600),
                     ),
+                    if (tLeg.operatorCode == 'MTR' || tLeg.operatorCode == 'AEL')
+                      Container(
+                        key: Key('leg_mtr_exit_${tLeg.routeCode}'),
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: const Text(
+                          'Exit (est.)',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF92400E),
+                          ),
+                        ),
+                      ),
                     if (tLeg.ferryVariantCode != null)
                       Container(
                         key: Key('ferry_variant_${tLeg.routeCode}_${tLeg.ferryVariantCode}'),

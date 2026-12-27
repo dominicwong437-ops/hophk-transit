@@ -348,6 +348,8 @@ void main() {
         200,
         scrollable: find.byType(Scrollable).first,
       );
+      await tester.ensureVisible(fbTile);
+      await tester.pumpAndSettle();
       await tester.tap(fbTile);
       await tester.pumpAndSettle();
       final aelHeader = find.text('JoyYou HK\$65.0');

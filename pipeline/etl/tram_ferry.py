@@ -437,32 +437,53 @@ def load_tram_ferry_to_sqlite(
         if seq_int > max_seq_by_route.get(route_uid, 0):
             max_seq_by_route[route_uid] = seq_int
 
-    # Populate fare_stage from TD GTFS fare_attributes.txt + fare_rules.txt
-    fare_attrs: dict[str, int] = {}
-    for fa in _read_csv(gtfs_en_dir / "fare_attributes.txt"):
-        fid = fa.get("fare_id", "").strip()
-        raw_price = fa.get("price", "").strip()
-        if not fid:
-            continue
-        try:
-            cents = int(round(float(raw_price) * 100))
-        except ValueError:
-            quarantine.append(
-                {"entity": "fare_attr", "id": fid, "reason": f"invalid_fare_price:{raw_price}"}
-            )
-            continue
-        if cents < 0:
-            quarantine.append(
-                {"entity": "fare_attr", "id": fid, "reason": f"negative_fare_price:{raw_price}"}
-            )
-            continue
-        fare_attrs[fid] = cents
-
-    fare_stage_rows: list[tuple[Any, ...]] = []
+    # Index fare_rules belonging to accepted TRAM/FERRY routes FIRST so we never
+    # parse/quarantine the ~884k non-ferry fare_attributes rows.
+    accepted_fare_rules: list[dict[str, str]] = []
+    needed_fare_ids: set[str] = set()
     for fr in _read_csv(gtfs_en_dir / "fare_rules.txt"):
         rid = fr.get("route_id", "").strip()
         if rid not in accepted_routes:
             continue
+        accepted_fare_rules.append(fr)
+        fid = fr.get("fare_id", "").strip()
+        if fid:
+            needed_fare_ids.add(fid)
+
+    # Parse ONLY needed fare_attributes using Decimal + finite/bounds check
+    from decimal import Decimal, InvalidOperation
+
+    fare_attrs: dict[str, int] = {}
+    for fa in _read_csv(gtfs_en_dir / "fare_attributes.txt"):
+        fid = fa.get("fare_id", "").strip()
+        if fid not in needed_fare_ids:
+            continue
+        raw_price = fa.get("price", "").strip()
+        try:
+            dec = Decimal(raw_price)
+        except InvalidOperation:
+            quarantine.append(
+                {"entity": "fare_attr", "id": fid, "reason": f"invalid_fare_price:{raw_price}"}
+            )
+            continue
+        if not dec.is_finite():
+            quarantine.append(
+                {"entity": "fare_attr", "id": fid, "reason": f"non_finite_fare_price:{raw_price}"}
+            )
+            continue
+        if dec < 0 or dec > Decimal("10000"):
+            quarantine.append(
+                {"entity": "fare_attr", "id": fid, "reason": f"out_of_bounds_fare_price:{raw_price}"}
+            )
+            continue
+        fare_attrs[fid] = int((dec * 100).quantize(Decimal("1")))
+
+    # Map fare_rules deterministically (lowest standard fare on collision; count skips/collisions)
+    fare_stage_map: dict[tuple[str, int, int, str], tuple[int, str]] = {}
+    fare_rule_collisions = 0
+    direction_skipped_fare_rules = 0
+    for fr in accepted_fare_rules:
+        rid = fr.get("route_id", "").strip()
         fid = fr.get("fare_id", "").strip()
         if not fid or fid not in fare_attrs:
             quarantine.append(
@@ -474,7 +495,9 @@ def load_tram_ferry_to_sqlite(
         dest_id = fr.get("destination_id", "").strip()
         meta = accepted_routes[rid]
         source_id = meta["source_id"]
-        for ruid in route_uids_by_route_id.get(rid, set()):
+        ruids = sorted(route_uids_by_route_id.get(rid, set()))
+        matched_any_dir = False
+        for ruid in ruids:
             if ruid in tainted_routes or ruid not in max_seq_by_route:
                 continue
             max_seq = max_seq_by_route[ruid]
@@ -484,20 +507,31 @@ def load_tram_ferry_to_sqlite(
                 from_seq = seq_by_route_stop.get((ruid, orig_id)) if orig_id else 1
                 to_seq = seq_by_route_stop.get((ruid, dest_id)) if dest_id else max_seq
                 if from_seq is None or to_seq is None:
-                    quarantine.append(
-                        {
-                            "entity": "fare_rule",
-                            "id": f"{ruid}:{fid}:{orig_id}->{dest_id}",
-                            "reason": "unmapped_fare_zone",
-                        }
-                    )
                     continue
                 if from_seq > to_seq:
+                    direction_skipped_fare_rules += 1
                     continue
-            fare_stage_rows.append(
-                (ruid, from_seq, to_seq, "ALL", cents, None, source_id, None, None)
+            matched_any_dir = True
+            key = (ruid, from_seq, to_seq, "ALL")
+            if key in fare_stage_map:
+                fare_rule_collisions += 1
+                if cents < fare_stage_map[key][0]:
+                    fare_stage_map[key] = (cents, source_id)
+            else:
+                fare_stage_map[key] = (cents, source_id)
+        if not matched_any_dir and (orig_id or dest_id):
+            quarantine.append(
+                {
+                    "entity": "fare_rule",
+                    "id": f"{rid}:{fid}:{orig_id}->{dest_id}",
+                    "reason": "unmapped_fare_zone",
+                }
             )
 
+    fare_stage_rows = [
+        (ruid, from_seq, to_seq, dt, cents, None, source_id, None, None)
+        for (ruid, from_seq, to_seq, dt), (cents, source_id) in sorted(fare_stage_map.items())
+    ]
     if fare_stage_rows:
         conn.executemany(
             """
@@ -509,8 +543,9 @@ def load_tram_ferry_to_sqlite(
             fare_stage_rows,
         )
 
-    # Populate first_last per day_type from calendar.txt + trips.txt + stop_times.txt
-    service_day_type: dict[str, str] = {}
+    # Populate first_last per day-class (WEEKDAY / SATURDAY / SUNDAY) so mixed
+    # services like Mon-Sat emit BOTH WEEKDAY and SATURDAY rows instead of losing Sat.
+    service_day_types: dict[str, list[str]] = {}
     for cal in _read_csv(gtfs_en_dir / "calendar.txt"):
         sid = cal.get("service_id", "").strip()
         if not sid:
@@ -518,17 +553,14 @@ def load_tram_ferry_to_sqlite(
         wk = any(cal.get(d, "").strip() == "1" for d in ("monday", "tuesday", "wednesday", "thursday", "friday"))
         sat = cal.get("saturday", "").strip() == "1"
         sun = cal.get("sunday", "").strip() == "1"
-        if wk and sat and sun:
-            dt = "ALL"
-        elif sun and not wk and not sat:
-            dt = "SUNDAY"
-        elif sat and not wk and not sun:
-            dt = "SATURDAY"
-        elif wk and not sun:
-            dt = "WEEKDAY"
-        else:
-            dt = "ALL"
-        service_day_type[sid] = dt
+        dts: list[str] = []
+        if wk:
+            dts.append("WEEKDAY")
+        if sat:
+            dts.append("SATURDAY")
+        if sun:
+            dts.append("SUNDAY")
+        service_day_types[sid] = dts if dts else ["ALL"]
 
     trip_service: dict[str, str] = {
         t.get("trip_id", "").strip(): t.get("service_id", "").strip()
@@ -549,19 +581,19 @@ def load_tram_ferry_to_sqlite(
         seq_raw = st.get("stop_sequence", "").strip()
         if seq_raw != "1":
             continue
-        dt = service_day_type.get(trip_service.get(tid, ""), "ALL")
-        key = (ruid, dt)
-        if key not in first_last_bounds:
-            first_last_bounds[key] = [dep, dep]
-        else:
-            if dep < first_last_bounds[key][0]:
-                first_last_bounds[key][0] = dep
-            if dep > first_last_bounds[key][1]:
-                first_last_bounds[key][1] = dep
+        for dt in service_day_types.get(trip_service.get(tid, ""), ["ALL"]):
+            key = (ruid, dt)
+            if key not in first_last_bounds:
+                first_last_bounds[key] = [dep, dep]
+            else:
+                if dep < first_last_bounds[key][0]:
+                    first_last_bounds[key][0] = dep
+                if dep > first_last_bounds[key][1]:
+                    first_last_bounds[key][1] = dep
 
     first_last_rows = [
         (ruid, dt, bounds[0], bounds[1])
-        for (ruid, dt), bounds in first_last_bounds.items()
+        for (ruid, dt), bounds in sorted(first_last_bounds.items())
     ]
     if first_last_rows:
         conn.executemany(
@@ -582,6 +614,8 @@ def load_tram_ferry_to_sqlite(
     return {
         "operator_route_counts": dict(sorted(operator_route_counts.items())),
         "table_counts": table_counts,
+        "fare_rule_collisions": fare_rule_collisions,
+        "direction_skipped_fare_rules": direction_skipped_fare_rules,
         "quarantine": quarantine,
     }
 

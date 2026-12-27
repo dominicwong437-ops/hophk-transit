@@ -32,15 +32,16 @@
 
 ---
 
-## 2. 導覽架構（Bottom Navigation — 最終 3 個主分頁，Stage 3 定案）
+## 2. 導覽架構（Bottom Navigation — 4 個主分頁，Stage 4 定案）
 
-為避免主頁與搜尋重複，合併「附近」與「搜尋」，以 iOS 27 Liquid Glass 浮動膠囊列固定 **3 個主分頁**：
+以 iOS 27 Liquid Glass 浮動膠囊列固定 **4 個主分頁**（支援淺色／深色玻璃效果）：
 
 | 分頁 | 繁體中文標籤 | Icon | 對應頁面 |
 |---|---|---|---|
 | 1 | **搜尋** | `Icons.search_outlined` / `Icons.search_rounded` | Page 1+2：B Map-First 首頁（上方 `45%` 地圖 + 搜尋膠囊 + 單一設定齒輪，下方 `55%` 可拖曳 `附近班次` 面板） |
 | 2 | **規劃** | `Icons.directions_outlined` / `Icons.directions_rounded` | Page 5+6：Journey Planner |
-| 3 | **收藏** | `Icons.star_outline_rounded` / `Icons.star_rounded` | Page 7：Favourites / Saved（屋企／公司卡片 + 收藏路線／車站） |
+| 3 | **消息** | `Icons.campaign_outlined` / `Icons.campaign_rounded` | **交通消息**：港鐵 10 條重鐵（嚴禁高鐵／城際／輕鐵）+ 僅限香港本地運輸署特別交通消息（過濾高鐵／內地／跨境關鍵字） |
+| 4 | **收藏** | `Icons.star_outline_rounded` / `Icons.star_rounded` | Page 7：Favourites / Saved（屋企／公司卡片 + 收藏路線／車站） |
 
 **次級頁面入口（不佔 Bottom Nav）：**
 - **搜尋疊層／結果頁（Page 2）**：由首頁頂部浮動搜尋膠囊 (`搜尋車站、路線或地點`) 進入，顯示最近搜尋、路線／車站／地點結果，以及顯示目前 `data_version` 與一鍵更新 CTA 的非空白空狀態。
@@ -48,9 +49,9 @@
 - **Page 4（Stop ETA）**：由「附近地圖／收藏／搜尋站點／路線詳情站點」進入。
 - **Page 6（Journey Result Detail）**：由「規劃」展開行程卡片檢視。
 - **統一設定中心（Page 10 — Settings Hub）**：由首頁搜尋膠囊旁**單一齒輪圖示**進入，內含：
-  - **通知與提醒**：`提醒管理`（Page 8 — 啟用／取消 `落車提醒` 與 `出門提醒`）、`通知權限`、`精準鬧鐘權限`。
+  - **通知與提醒**：`提醒管理`（Page 8）、`通知權限` 互動開關 `Switch`、`精準鬧鐘權限`。
   - **離線地圖及資料**（Page 9）：香港離線地圖 PMTiles (`z10–z15`) 下載／狀態／SHA-256 驗證／更新／刪除 + `© OpenStreetMap · Protomaps`；香港交通資料庫目前 `data_version` + Schema v3 + `檢查資料更新`。
-  - **步行與顯示**：`步行速度`、`外觀主題`（`淺色高對比`）。
+  - **步行與顯示**：`步行速度`、`字體大小`（`標準 (1.0x)` / `大 (1.15x)` / `特大 (1.3x)`）、`外觀主題`（`淺色` / `深色` / `跟隨系統`）、`還原規劃預設值`（重設起點、目的地、出發時間、車費類別及篩選條件）。
   - **關於與授權**（Page 11）：CSDI TNC cl.3 步行與路線幾何署名、`pmtiles`/ODbL/Protomaps、開放數據聲明、應用程式版本。
 
 ---

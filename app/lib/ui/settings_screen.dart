@@ -207,9 +207,33 @@ class _SettingsScreenState extends State<SettingsScreen>
                               _notifLabel(_notifStatus),
                               key: const Key('settings_notif_status'),
                               style: TextStyle(
+                                fontSize: 12,
                                 fontWeight: FontWeight.w700,
                                 color: _notifColor(_notifStatus),
                               ),
+                            ),
+                            const SizedBox(width: 8),
+                            Switch(
+                              key: const Key('settings_notif_switch'),
+                              value: (prefs?.notificationsEnabled ?? true) &&
+                                  _notifStatus ==
+                                      NotificationPermissionStatus.granted,
+                              onChanged: (enabled) async {
+                                if (enabled) {
+                                  if (_notifStatus ==
+                                      NotificationPermissionStatus
+                                          .permanentlyDenied) {
+                                    await _openAppSettings();
+                                  } else if (_notifStatus !=
+                                      NotificationPermissionStatus.granted) {
+                                    await _requestNotificationPermission();
+                                  }
+                                  await prefs?.setNotificationsEnabled(true);
+                                } else {
+                                  await prefs?.setNotificationsEnabled(false);
+                                }
+                                if (mounted) setState(() {});
+                              },
                             ),
                           ],
                         ),
@@ -430,26 +454,151 @@ class _SettingsScreenState extends State<SettingsScreen>
                         ),
                       ),
                       const Divider(height: 1),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Row(
+                              children: [
+                                Icon(Icons.format_size_rounded),
+                                SizedBox(width: 12),
+                                Text(
+                                  '字體大小',
+                                  style: TextStyle(fontWeight: FontWeight.w600),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              key: const Key('settings_font_size_selector'),
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                for (final opt in const [
+                                  (1.0, '標準 (1.0x)'),
+                                  (1.15, '大 (1.15x)'),
+                                  (1.3, '特大 (1.3x)'),
+                                ])
+                                  ChoiceChip(
+                                    label: Text(opt.$2),
+                                    selected: ((prefs?.fontScale ?? 1.0) - opt.$1).abs() < 0.02,
+                                    onSelected: prefs == null
+                                        ? null
+                                        : (selected) {
+                                            if (selected) {
+                                              prefs.setFontScale(opt.$1);
+                                            }
+                                          },
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.contrast_outlined),
+                                const SizedBox(width: 12),
+                                const Expanded(
+                                  child: Text(
+                                    '外觀主題',
+                                    style: TextStyle(fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                                if (isLargeText)
+                                  const Text(
+                                    '淺色高對比',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: HopHkTheme.textSecondary,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              key: const Key('settings_theme_mode_selector'),
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                for (final opt in const [
+                                  (ThemeMode.light, '淺色'),
+                                  (ThemeMode.dark, '深色'),
+                                  (ThemeMode.system, '跟隨系統'),
+                                ])
+                                  ChoiceChip(
+                                    label: Text(opt.$2),
+                                    selected: (prefs?.themeMode ?? ThemeMode.light) == opt.$1,
+                                    onSelected: prefs == null
+                                        ? null
+                                        : (selected) {
+                                            if (selected) {
+                                              prefs.setThemeMode(opt.$1);
+                                            }
+                                          },
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Divider(height: 1),
                       ListTile(
-                        leading: const Icon(Icons.contrast_outlined),
+                        key: const Key('settings_reset_planner_button'),
+                        leading: const Icon(Icons.restart_alt_rounded),
                         title: const Text(
-                          '外觀主題',
+                          '還原規劃預設值',
                           style: TextStyle(fontWeight: FontWeight.w600),
                         ),
-                        subtitle: Text(
-                          isLargeText ? '淺色高對比（大字模式）' : '淺色高對比',
-                          style: const TextStyle(
+                        subtitle: const Text(
+                          '清除起點、目的地、出發時間、車費類別及篩選條件',
+                          style: TextStyle(
                             fontSize: 12,
                             color: HopHkTheme.textSecondary,
                           ),
                         ),
-                        trailing: prefs != null
-                            ? Switch(
-                                key: const Key('settings_large_text_switch'),
-                                value: isLargeText,
-                                onChanged: (v) => prefs.setLargeTextMode(v),
-                              )
-                            : const Text('淺色高對比'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () async {
+                          final confirmed = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('還原規劃預設值'),
+                              content: const Text(
+                                '確定要重設起點、目的地、出發時間（現在出發）、車費類別（成人）及篩選條件（最快）嗎？',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.of(ctx).pop(false),
+                                  child: const Text('取消'),
+                                ),
+                                FilledButton(
+                                  key: const Key('settings_reset_planner_confirm'),
+                                  onPressed: () => Navigator.of(ctx).pop(true),
+                                  child: const Text('確定還原'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirmed == true) {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final future = prefs?.resetPlannerDefaults();
+                            if (mounted) {
+                              messenger.showSnackBar(
+                                const SnackBar(
+                                  content: Text('已還原規劃預設值'),
+                                ),
+                              );
+                            }
+                            await future;
+                          }
+                        },
                       ),
                     ],
                   ),

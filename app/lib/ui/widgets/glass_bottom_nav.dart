@@ -17,7 +17,7 @@ class GlassNavTab {
   final IconData selectedIcon;
 }
 
-/// Fixed 3-tab order locked by Doll (UI Stage 3): 搜尋, 規劃, 收藏.
+/// Fixed 4-tab order locked by Doll (UI Stage 4): 搜尋, 規劃, 消息, 收藏.
 const List<GlassNavTab> kHopHkGlassTabs = [
   GlassNavTab(
     label: '搜尋',
@@ -28,6 +28,11 @@ const List<GlassNavTab> kHopHkGlassTabs = [
     label: '規劃',
     icon: Icons.directions_outlined,
     selectedIcon: Icons.directions_rounded,
+  ),
+  GlassNavTab(
+    label: '消息',
+    icon: Icons.campaign_outlined,
+    selectedIcon: Icons.campaign_rounded,
   ),
   GlassNavTab(
     label: '收藏',
@@ -52,6 +57,12 @@ class GlassBottomNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fillColor =
+        isDark ? HopHkDarkTokens.glassFill : HopHkTheme.glassLightFill;
+    final borderColor =
+        isDark ? HopHkDarkTokens.glassBorder : HopHkTheme.glassLightBorder;
+
     return Padding(
       padding: EdgeInsets.fromLTRB(
         16,
@@ -82,10 +93,10 @@ class GlassBottomNav extends StatelessWidget {
               constraints: const BoxConstraints(minHeight: 62),
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
               decoration: BoxDecoration(
-                color: HopHkTheme.glassLightFill,
+                color: fillColor,
                 borderRadius: BorderRadius.circular(32),
                 border: Border.all(
-                  color: HopHkTheme.glassLightBorder,
+                  color: borderColor,
                   width: 1.1,
                 ),
               ),
@@ -124,7 +135,15 @@ class _GlassNavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? HopHkTheme.primaryInk : HopHkTheme.textSecondary;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final activeColor =
+        isDark ? HopHkDarkTokens.primaryInk : HopHkTheme.primaryInk;
+    final inactiveColor =
+        isDark ? HopHkDarkTokens.textSecondary : HopHkTheme.textSecondary;
+    final activePill = isDark
+        ? HopHkDarkTokens.glassActivePill
+        : HopHkTheme.glassLightActivePill;
+    final color = selected ? activeColor : inactiveColor;
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -135,9 +154,7 @@ class _GlassNavItem extends StatelessWidget {
           curve: Curves.easeOutCubic,
           padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
           decoration: BoxDecoration(
-            color: selected
-                ? HopHkTheme.glassLightActivePill
-                : Colors.transparent,
+            color: selected ? activePill : Colors.transparent,
             borderRadius: BorderRadius.circular(26),
           ),
           child: Column(

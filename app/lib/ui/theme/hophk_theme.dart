@@ -70,6 +70,7 @@ class HopHkDarkTokens {
   static const Color textSecondary = Color(0xFFCBD5E1);
   static const Color glassFill = Color(0xB8162032);
   static const Color glassBorder = Color(0x3DFFFFFF);
+  static const Color glassActivePill = Color(0x337DD3FC);
 }
 
 /// Hong Kong transit design system tokens and Material 3 theme for HopHK Transit.
@@ -276,19 +277,64 @@ class HopHkTheme {
     );
   }
 
-  /// Dark theme stub returning a coherent dark palette for future activation.
-  static ThemeData darkThemeStub() {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: HopHkDarkTokens.primaryInk,
-      brightness: Brightness.dark,
-      surface: HopHkDarkTokens.surfaceBg,
+  /// Full readable dark theme backed by [HopHkDarkTokens] (UI Stage 4).
+  static ThemeData darkTheme() {
+    const scheme = ColorScheme.dark(
+      primary: HopHkDarkTokens.primaryInk,
+      onPrimary: Color(0xFF071B2E),
+      secondary: HopHkDarkTokens.accentTeal,
+      onSecondary: Color(0xFF042F2E),
+      surface: HopHkDarkTokens.cardSurface,
+      onSurface: HopHkDarkTokens.textPrimary,
+      outline: HopHkDarkTokens.cardBorder,
     );
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
       scaffoldBackgroundColor: HopHkDarkTokens.surfaceBg,
+      appBarTheme: const AppBarTheme(
+        backgroundColor: HopHkDarkTokens.cardSurface,
+        foregroundColor: HopHkDarkTokens.textPrimary,
+        elevation: 0,
+        centerTitle: false,
+      ),
+      cardTheme: CardThemeData(
+        color: HopHkDarkTokens.cardSurface,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radiusCard),
+          side: const BorderSide(color: HopHkDarkTokens.cardBorder),
+        ),
+        margin: EdgeInsets.zero,
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: HopHkDarkTokens.cardSurface,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(radiusCard),
+          borderSide: const BorderSide(color: HopHkDarkTokens.cardBorder),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(radiusCard),
+          borderSide: const BorderSide(color: HopHkDarkTokens.cardBorder),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(radiusCard),
+          borderSide: const BorderSide(
+            color: HopHkDarkTokens.primaryInk,
+            width: 1.5,
+          ),
+        ),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 12,
+        ),
+      ),
     );
   }
+
+  /// Backward-compatible alias for [darkTheme].
+  static ThemeData darkThemeStub() => darkTheme();
 
   /// True when effective text scaling is in Elderly / Large-Text range (>= ~1.3x).
   static bool isLargeText(BuildContext context) {

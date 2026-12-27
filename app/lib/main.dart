@@ -21,6 +21,7 @@ import 'ui/nearby_map_screen.dart';
 import 'ui/route_search_screen.dart';
 import 'ui/settings_screen.dart';
 import 'ui/theme/hophk_theme.dart';
+import 'ui/traffic_news_screen.dart';
 import 'ui/widgets/glass_bottom_nav.dart';
 
 void main() {
@@ -209,19 +210,24 @@ class _HopHkAppState extends State<HopHkApp> {
         animation: _preferences,
         builder: (context, _) {
           final large = _preferences.largeTextMode;
+          final prefScale = _preferences.fontScale;
           return MaterialApp(
             title: 'HopHK Transit',
             debugShowCheckedModeBanner: false,
             theme: large
                 ? HopHkTheme.highContrastLightTheme()
                 : HopHkTheme.lightTheme(),
+            darkTheme: HopHkTheme.darkTheme(),
+            themeMode: _preferences.themeMode,
             builder: (context, child) {
-              if (!large || child == null) return child ?? const SizedBox.shrink();
+              if (child == null) return const SizedBox.shrink();
+              if (!large && (prefScale - 1.0).abs() < 1e-6) return child;
               final mq = MediaQuery.of(context);
               final systemScale = mq.textScaler.scale(1.0);
-              final targetScale = systemScale > AppPreferencesController.largeTextScaleFactor
-                  ? systemScale
-                  : AppPreferencesController.largeTextScaleFactor;
+              final minScale = large
+                  ? AppPreferencesController.largeTextScaleFactor
+                  : prefScale;
+              final targetScale = systemScale > minScale ? systemScale : minScale;
               return MediaQuery(
                 data: mq.copyWith(
                   textScaler: TextScaler.linear(targetScale),
@@ -391,6 +397,9 @@ class _HopHkAppState extends State<HopHkApp> {
                             externalDestinationPlace:
                                 _plannerExternalDestinationPlace,
                             externalEndpointSeq: _plannerExternalSeq,
+                          ),
+                          TrafficNewsScreen(
+                            disruptionCoordinator: _disruptionCoordinator,
                           ),
                           FavouritesTabScreen(
                             repository: _repository,

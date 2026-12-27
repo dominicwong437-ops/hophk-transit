@@ -41,6 +41,15 @@ class AppPreferencesController extends ChangeNotifier {
   final Future<Directory> Function() _supportDirProvider;
   bool _largeTextMode;
   double _walkSpeedMps;
+  bool _notificationsEnabled = true;
+  double _fontScale = 1.0;
+  ThemeMode _themeMode = ThemeMode.light;
+  String? _plannerOriginLabel;
+  String? _plannerDestLabel;
+  String _plannerDepartMode = 'now';
+  String _plannerFareProfile = 'adult';
+  String _plannerRankingFilter = 'fastest';
+  int _plannerResetSeq = 0;
   FavouriteStop? _homeStop;
   final List<FavouriteStop> _favouriteStops = [];
   final List<FavouriteRoute> _favouriteRoutes = [];
@@ -48,10 +57,41 @@ class AppPreferencesController extends ChangeNotifier {
 
   bool get largeTextMode => _largeTextMode;
   double get walkSpeedMps => _walkSpeedMps;
+  bool get notificationsEnabled => _notificationsEnabled;
+  double get fontScale => _fontScale;
+  ThemeMode get themeMode => _themeMode;
+  String? get plannerOriginLabel => _plannerOriginLabel;
+  String? get plannerDestLabel => _plannerDestLabel;
+  String get plannerDepartMode => _plannerDepartMode;
+  String get plannerFareProfile => _plannerFareProfile;
+  String get plannerRankingFilter => _plannerRankingFilter;
+  int get plannerResetSeq => _plannerResetSeq;
   bool get isLoaded => _loaded;
   FavouriteStop? get homeStop => _homeStop;
   List<FavouriteStop> get favouriteStops => List.unmodifiable(_favouriteStops);
   List<FavouriteRoute> get favouriteRoutes => List.unmodifiable(_favouriteRoutes);
+
+  static ThemeMode _parseThemeMode(Object? raw) {
+    switch (raw) {
+      case 'dark':
+        return ThemeMode.dark;
+      case 'system':
+        return ThemeMode.system;
+      default:
+        return ThemeMode.light;
+    }
+  }
+
+  static String _themeModeName(ThemeMode mode) {
+    switch (mode) {
+      case ThemeMode.dark:
+        return 'dark';
+      case ThemeMode.system:
+        return 'system';
+      case ThemeMode.light:
+        return 'light';
+    }
+  }
 
   bool isFavouriteStop(String stopUid) =>
       _favouriteStops.any((s) => s.stopUid == stopUid);
@@ -79,6 +119,14 @@ class AppPreferencesController extends ChangeNotifier {
         jsonEncode({
           'largeTextMode': _largeTextMode,
           'walkSpeedMps': _walkSpeedMps,
+          'notificationsEnabled': _notificationsEnabled,
+          'fontScale': _fontScale,
+          'themeMode': _themeModeName(_themeMode),
+          'plannerOriginLabel': _plannerOriginLabel,
+          'plannerDestLabel': _plannerDestLabel,
+          'plannerDepartMode': _plannerDepartMode,
+          'plannerFareProfile': _plannerFareProfile,
+          'plannerRankingFilter': _plannerRankingFilter,
           'homeStop': _homeStop?.toJson(),
           'favouriteStops': _favouriteStops.map((s) => s.toJson()).toList(),
           'favouriteRoutes': _favouriteRoutes.map((r) => r.toJson()).toList(),
@@ -103,6 +151,32 @@ class AppPreferencesController extends ChangeNotifier {
           final ws = decoded['walkSpeedMps'];
           if (ws is num && ws.isFinite) {
             _walkSpeedMps = clampWalkSpeed(ws.toDouble());
+          }
+          final notif = decoded['notificationsEnabled'];
+          if (notif is bool) {
+            _notificationsEnabled = notif;
+          }
+          final fs = decoded['fontScale'];
+          if (fs is num && fs.isFinite) {
+            _fontScale = fs.toDouble().clamp(1.0, 1.4).toDouble();
+          }
+          if (decoded.containsKey('themeMode')) {
+            _themeMode = _parseThemeMode(decoded['themeMode']);
+          }
+          if (decoded['plannerOriginLabel'] is String) {
+            _plannerOriginLabel = decoded['plannerOriginLabel'] as String;
+          }
+          if (decoded['plannerDestLabel'] is String) {
+            _plannerDestLabel = decoded['plannerDestLabel'] as String;
+          }
+          if (decoded['plannerDepartMode'] is String) {
+            _plannerDepartMode = decoded['plannerDepartMode'] as String;
+          }
+          if (decoded['plannerFareProfile'] is String) {
+            _plannerFareProfile = decoded['plannerFareProfile'] as String;
+          }
+          if (decoded['plannerRankingFilter'] is String) {
+            _plannerRankingFilter = decoded['plannerRankingFilter'] as String;
           }
           final home = decoded['homeStop'];
           if (home is Map<String, dynamic>) {
@@ -150,6 +224,58 @@ class AppPreferencesController extends ChangeNotifier {
     final clamped = clampWalkSpeed(speedMps);
     if ((_walkSpeedMps - clamped).abs() < 1e-6) return;
     _walkSpeedMps = clamped;
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> setNotificationsEnabled(bool enabled) async {
+    if (_notificationsEnabled == enabled) return;
+    _notificationsEnabled = enabled;
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> setFontScale(double scale) async {
+    final clamped = scale.clamp(1.0, 1.4).toDouble();
+    if ((_fontScale - clamped).abs() < 1e-6) return;
+    _fontScale = clamped;
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    if (_themeMode == mode) return;
+    _themeMode = mode;
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> setPlannerState({
+    String? originLabel,
+    String? destLabel,
+    String? departMode,
+    String? fareProfile,
+    String? rankingFilter,
+  }) async {
+    _plannerOriginLabel = originLabel;
+    _plannerDestLabel = destLabel;
+    if (departMode != null) _plannerDepartMode = departMode;
+    if (fareProfile != null) _plannerFareProfile = fareProfile;
+    if (rankingFilter != null) _plannerRankingFilter = rankingFilter;
+    notifyListeners();
+    await _persist();
+  }
+
+  /// Resets all persisted Journey Planner inputs & filters back to defaults:
+  /// origin/dest cleared, depart mode = 'now', fare profile = 'adult',
+  /// ranking filter = 'fastest'.
+  Future<void> resetPlannerDefaults() async {
+    _plannerOriginLabel = null;
+    _plannerDestLabel = null;
+    _plannerDepartMode = 'now';
+    _plannerFareProfile = 'adult';
+    _plannerRankingFilter = 'fastest';
+    _plannerResetSeq++;
     notifyListeners();
     await _persist();
   }

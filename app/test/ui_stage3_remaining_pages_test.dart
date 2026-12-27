@@ -234,7 +234,9 @@ void main() {
       expect(find.text('步行與顯示'), findsOneWidget);
       expect(find.text('步行速度'), findsOneWidget);
       expect(find.text('外觀主題'), findsOneWidget);
-      expect(find.text('淺色高對比'), findsWidgets);
+      expect(find.text('淺色'), findsOneWidget);
+      expect(find.text('深色'), findsOneWidget);
+      expect(find.text('跟隨系統'), findsOneWidget);
 
       await tester.scrollUntilVisible(
         find.byKey(const Key('settings_about_tile')),

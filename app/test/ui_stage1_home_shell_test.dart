@@ -64,8 +64,8 @@ void main() {
     });
   });
 
-  group('UI Stage 3 — iOS 27 Liquid Glass 3-Tab Nav', () {
-    testWidgets('renders fixed 3 tabs (搜尋/規劃/收藏) and switches index', (tester) async {
+  group('UI Stage 4 — iOS 27 Liquid Glass 4-Tab Nav', () {
+    testWidgets('renders fixed 4 tabs (搜尋/規劃/消息/收藏) and switches index', (tester) async {
       var selected = 0;
       await tester.pumpWidget(
         MaterialApp(
@@ -85,6 +85,7 @@ void main() {
       expect(find.text('附近'), findsNothing);
       expect(find.text('搜尋'), findsOneWidget);
       expect(find.text('規劃'), findsOneWidget);
+      expect(find.text('消息'), findsOneWidget);
       expect(find.text('收藏'), findsOneWidget);
       expect(find.text('TAB_0'), findsOneWidget);
 
@@ -92,9 +93,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('TAB_1'), findsOneWidget);
 
-      await tester.tap(find.text('收藏'));
+      await tester.tap(find.text('消息'));
       await tester.pumpAndSettle();
       expect(find.text('TAB_2'), findsOneWidget);
+
+      await tester.tap(find.text('收藏'));
+      await tester.pumpAndSettle();
+      expect(find.text('TAB_3'), findsOneWidget);
     });
   });
 

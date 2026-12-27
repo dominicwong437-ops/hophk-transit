@@ -1,0 +1,308 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../data/traffic_news_filter.dart';
+import '../disruptions/disruption_coordinator.dart';
+import '../disruptions/disruption_models.dart';
+import '../routing/disruption_overlay.dart';
+import 'theme/hophk_theme.dart';
+
+/// Page: 交通消息 (UI Stage 4).
+///
+/// Two focused sections:
+/// 1. **港鐵重鐵**: compact 2-column grid of the EXACT 10 MTR Heavy Rail lines
+///    using official line colors and dot/icon-only [ServiceStatusIndicator]
+///    (ZERO redundant status prose like 「服務正常」; strictly NO 高鐵/城際/輕鐵).
+/// 2. **運輸署交通消息**: HK-local only TD Special Traffic News filtered via
+///    [filterHkLocalIncidents] (excludes 高鐵 / XRL / 廣深港 / 內地 / 大陸 / etc.).
+class TrafficNewsScreen extends StatefulWidget {
+  const TrafficNewsScreen({
+    super.key,
+    this.disruptionCoordinator,
+    this.initialSnapshot,
+    this.nowFn,
+  });
+
+  final DisruptionCoordinator? disruptionCoordinator;
+  final DisruptionSnapshot? initialSnapshot;
+  final DateTime Function()? nowFn;
+
+  @override
+  State<TrafficNewsScreen> createState() => _TrafficNewsScreenState();
+}
+
+class _TrafficNewsScreenState extends State<TrafficNewsScreen> {
+  DisruptionSnapshot? _snapshot;
+  bool _loading = false;
+
+  DateTime _nowUtc() => (widget.nowFn ?? DateTime.now)().toUtc();
+
+  @override
+  void initState() {
+    super.initState();
+    _snapshot = widget.initialSnapshot ??
+        widget.disruptionCoordinator?.currentSnapshot;
+    if (widget.initialSnapshot == null && widget.disruptionCoordinator != null) {
+      _refresh(force: false);
+    }
+  }
+
+  Future<void> _refresh({bool force = true}) async {
+    final coord = widget.disruptionCoordinator;
+    if (coord == null) return;
+    setState(() => _loading = true);
+    try {
+      final snap = await coord.refresh(force: force);
+      if (!mounted) return;
+      setState(() {
+        _snapshot = snap;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+    }
+  }
+
+  String _relativeTimeLabel(DateTime observedUtc, DateTime nowUtc) {
+    final diff = nowUtc.difference(observedUtc.toUtc());
+    if (diff.inMinutes < 1) return '剛剛';
+    if (diff.inMinutes < 60) return '${diff.inMinutes} 分鐘前';
+    if (diff.inHours < 24) return '${diff.inHours} 小時前';
+    return '${diff.inDays} 日前';
+  }
+
+  TrafficIncident? _disruptionForLine(
+    String lineCode,
+    List<TrafficIncident> activeIncidents,
+  ) {
+    for (final inc in activeIncidents) {
+      if (inc.isRail && inc.routeCode?.toUpperCase() == lineCode) {
+        return inc;
+      }
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final nowUtc = _nowUtc();
+    final allActive = _snapshot?.activeAt(nowUtc) ?? const <TrafficIncident>[];
+    final hkIncidents = filterHkLocalIncidents(allActive);
+    final roadAndNews = hkIncidents.toList(growable: false);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final secondaryColor =
+        isDark ? HopHkDarkTokens.textSecondary : HopHkTheme.textSecondary;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('交通消息'),
+        actions: [
+          IconButton(
+            key: const Key('traffic_news_refresh_button'),
+            tooltip: '重新整理',
+            onPressed: _loading ? null : () => _refresh(force: true),
+            icon: _loading
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.refresh_rounded),
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: () => _refresh(force: true),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),
+          children: [
+            const Text(
+              '港鐵重鐵',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 10),
+            GridView.builder(
+              key: const Key('traffic_news_mtr_grid'),
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+                mainAxisExtent: 64,
+              ),
+              itemCount: kMtrHeavyRailLines.length,
+              itemBuilder: (context, idx) {
+                final line = kMtrHeavyRailLines[idx];
+                final lineColor = HopHkTheme.mtrLineColor(line.code);
+                final inc = _disruptionForLine(line.code, allActive);
+                final tone = inc == null
+                    ? ServiceStatusTone.normal
+                    : (inc.severity == DisruptionSeverity.suspended
+                        ? ServiceStatusTone.red
+                        : ServiceStatusTone.amber);
+
+                return Card(
+                  key: Key('mtr_line_card_${line.code}'),
+                  clipBehavior: Clip.antiAlias,
+                  child: Row(
+                    children: [
+                      Container(width: 6, color: lineColor),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              line.nameZh,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            if (inc != null)
+                              Text(
+                                inc.titleCn.isNotEmpty
+                                    ? inc.titleCn
+                                    : inc.displayTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: HopHkTheme.serviceStatusColor(tone),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 12),
+                        child: ServiceStatusIndicator(
+                          tone: tone,
+                          dotSize: 10,
+                          iconSize: 18,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 22),
+            const Text(
+              '運輸署交通消息',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 10),
+            if (roadAndNews.isEmpty)
+              Card(
+                key: const Key('traffic_news_empty_card'),
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    children: [
+                      Icon(
+                        Icons.check_circle_outline_rounded,
+                        size: 36,
+                        color: HopHkTheme.statusNormal,
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        '目前沒有特別交通消息',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '資料來源：運輸署（DATA.GOV.HK）',
+                        style: TextStyle(fontSize: 12, color: secondaryColor),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              for (final inc in roadAndNews)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Card(
+                    key: Key('traffic_news_card_${inc.id}'),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: ServiceStatusIndicator(
+                              tone: inc.severity == DisruptionSeverity.suspended
+                                  ? ServiceStatusTone.red
+                                  : ServiceStatusTone.amber,
+                              iconSize: 18,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  inc.titleCn.isNotEmpty
+                                      ? inc.titleCn
+                                      : inc.displayTitle,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                if (inc.contentCn.isNotEmpty ||
+                                    inc.contentEn.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    inc.contentCn.isNotEmpty
+                                        ? inc.contentCn
+                                        : inc.displaySummary,
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: secondaryColor,
+                                    ),
+                                  ),
+                                ],
+                                const SizedBox(height: 6),
+                                Text(
+                                  _relativeTimeLabel(inc.observedAtUtc, nowUtc),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: secondaryColor,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            const SizedBox(height: 8),
+            Text(
+              '資料來源：香港特別行政區政府運輸署（DATA.GOV.HK）',
+              style: TextStyle(fontSize: 11, color: secondaryColor),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

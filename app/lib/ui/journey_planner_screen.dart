@@ -129,7 +129,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   PlaceResult? _destinationPlace;
   late DateTime _departureTime;
   bool _isPublicHoliday = false;
-  double _walkSpeedMps = 1.2;
+  double _walkSpeedMps = AppPreferencesController.defaultWalkSpeedMps;
+  bool _userOverrodeWalkSpeed = false;
   bool _badWeather = false;
   FareProfile _fareProfile = FareProfile.adult;
   bool _userOverrodeFareProfile = false;
@@ -237,6 +238,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final prefs = AppPreferencesScope.maybeOf(context);
+    if (prefs != null && !_userOverrodeWalkSpeed && _walkSpeedMps != prefs.walkSpeedMps) {
+      _walkSpeedMps = prefs.walkSpeedMps;
+    }
     final largeOn = prefs?.largeTextMode ?? false;
     if (largeOn && !_lastLargeTextMode && !_userOverrodeFareProfile) {
       _fareProfile = FareProfile.joyYou;
@@ -1250,7 +1254,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                     ),
                     child: DropdownButton<double>(
                       key: const Key('planner_walk_speed_dropdown'),
-                      value: const [0.6, 0.8, 1.0, 1.2, 1.5, 1.8, 2.0]
+                      value: const [0.6, 0.8, 1.0, 1.2, 1.5, 1.6, 1.8, 2.0]
                               .contains(_walkSpeedMps)
                           ? _walkSpeedMps
                           : AppPreferencesController.defaultWalkSpeedMps,
@@ -1261,12 +1265,16 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                         DropdownMenuItem(value: 1.0, child: Text('1.0 m/s')),
                         DropdownMenuItem(value: 1.2, child: Text('1.2 m/s')),
                         DropdownMenuItem(value: 1.5, child: Text('1.5 m/s')),
+                        DropdownMenuItem(value: 1.6, child: Text('1.6 m/s')),
                         DropdownMenuItem(value: 1.8, child: Text('1.8 m/s')),
                         DropdownMenuItem(value: 2.0, child: Text('2.0 m/s')),
                       ],
                       onChanged: (v) {
                         if (v == null) return;
-                        setState(() => _walkSpeedMps = v);
+                        setState(() {
+                          _walkSpeedMps = v;
+                          _userOverrodeWalkSpeed = true;
+                        });
                         final prefs = AppPreferencesScope.maybeOf(context);
                         if (prefs != null) {
                           unawaited(prefs.setWalkSpeedMps(v));

@@ -1,6 +1,6 @@
 # HopHK Transit — Project State
 
-- **last_seq:** 96 (room `DWZpShJrE598`; prior rooms `BkdeeBU6RLb1` closed at seq 60, `UtflIiO0IsYI` handover-archived at seq 85, `66YxwAI1DENA` closed at seq 54, `8KuLXDDOrzyh` closed at seq 40)
+- **last_seq:** 100 (room `DWZpShJrE598`; prior rooms `BkdeeBU6RLb1` closed at seq 60, `UtflIiO0IsYI` handover-archived at seq 85, `66YxwAI1DENA` closed at seq 54, `8KuLXDDOrzyh` closed at seq 40)
 - **updated_at:** 2026-12-27
 
 ## Locked Decisions
@@ -70,4 +70,4 @@
 | T28 | UX batch 1: 60s foreground-only ETA auto-refresh, ETA trust labels (`Updated X ago`, `Live`/`Scheduled`/`>120s` greyed), one-tap reverse preserving datetime, per-itinerary fare breakdown (actual paid final per-leg fares `sum==total`, informational `incl. BBI saving HK$X.X` via counterfactual `computeJoyYouFareCents`, `concessionExcluded` incl. `A*`/deluxe/AEL, unknown!=0) | PASS / CLOSED (`4a32533`, dual PASS `DWZpShJrE598 seq 80–81`) |
 | T29 | UX batch 2: opt-in alighting/transfer reminder (`JourneyReminderController`, real `Geolocator` `distanceFilter: 50`m, underground MTR/AEL & GPS-denied time fallback, transfer countdown, cancel paths), leave-by (`departure - walk - buffer`, stale lock), planner UI + native Kotlin `MainActivity.kt` `MethodChannel` + `ReminderReceiver.kt` (`exported=false`, `POST_NOTIFICATIONS` + `VIBRATE`, inexact alarm fallback; 0 new pubspec/Maven deps; on-device delivery check at publish gate) | PASS / CLOSED (`3ee7ea3`, dual PASS `DWZpShJrE598 seq 90–91`) |
 | T30a | MTR exit recommendation audit + fallback UI (`docs/MTR_EXIT_AUDIT.md`, `mtr_exit_recommender.dart`, `loadMtrExitsSafely` v2-LKG safe, `Exit (est.)` chip in planner); coverage `0/97` stations, no exits fabricated | PASS / CLOSED (`81af13f`, `DWZpShJrE598 seq 96`) |
-| T30b | Global Walk-Speed Scaling (Doll rule `seq 93`): `AppPreferencesController.walkSpeedMps` persisted (`0.6–2.0`, default `1.2`, large-text never overrides), planner dropdown reads/writes + replans, nearby stops show scaled walk minutes, exit/WalkModel/leave-by scale | IN REVIEW (`DWZpShJrE598`; no schema/DB/publish) |
+| T30b | Global Walk-Speed Scaling (Doll rule `seq 93`): `AppPreferencesController.walkSpeedMps` persisted (`0.6–2.0`, default `1.2`, large-text never overrides), planner dropdown (`0.6–2.0` incl. `1.6`) syncs in `didChangeDependencies`, writes + replans, nearby stops show scaled walk minutes, exit/WalkModel/leave-by scale (exit chip minutes wiring lands in `T30c` with real exits) | IN REVIEW (`DWZpShJrE598`; no schema/DB/publish) |

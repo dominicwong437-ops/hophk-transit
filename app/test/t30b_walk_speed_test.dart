@@ -1,13 +1,22 @@
 import 'dart:io';
 
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hophk_transit/data/app_preferences.dart';
+import 'package:hophk_transit/data/database_manager.dart';
+import 'package:hophk_transit/data/transit_repository.dart';
+import 'package:hophk_transit/eta/eta_coordinator.dart';
 import 'package:hophk_transit/reminders/journey_reminder_service.dart';
 import 'package:hophk_transit/routing/mtr_exit_recommender.dart';
 import 'package:hophk_transit/routing/routing_models.dart';
 import 'package:hophk_transit/routing/walk_model.dart';
+import 'package:hophk_transit/ui/journey_planner_screen.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+
   test('AppPreferencesController persists walkSpeedMps, clamps 0.6-2.0, and large-text never overrides silently', () async {
     final tempDir = Directory.systemTemp.createTempSync('hophk_t30b_');
     try {
@@ -107,5 +116,53 @@ void main() {
       buffer: const Duration(minutes: 3),
     );
     expect(slowLeave.latestLeaveTime.isBefore(fastLeave.latestLeaveTime), isTrue);
+  });
+
+  testWidgets('JourneyPlannerScreen syncs walkSpeedMps from prefs and updates prefs on change', (tester) async {
+    final tempDir = Directory.systemTemp.createTempSync('hophk_t30b_widget_');
+    try {
+      final prefs = AppPreferencesController(supportDirProvider: () async => tempDir);
+      await tester.runAsync(() => prefs.setWalkSpeedMps(0.8));
+
+      final dm = DatabaseManager();
+      final repo = TransitRepository(dm);
+
+      tester.view.physicalSize = const Size(800, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        AppPreferencesScope(
+          controller: prefs,
+          child: MaterialApp(
+            home: JourneyPlannerScreen(
+              databaseManager: dm,
+              repository: repo,
+              etaCoordinator: EtaCoordinator(),
+              enableEtaEnrichment: false,
+              autoRefreshInterval: Duration.zero,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final dropdownFinder = find.byKey(const Key('planner_walk_speed_dropdown'));
+      expect(dropdownFinder, findsOneWidget);
+      expect(tester.widget<DropdownButton<double>>(dropdownFinder).value, 0.8);
+
+      // Change dropdown to 1.6 m/s -> UI updates and persists to prefs.
+      await tester.ensureVisible(dropdownFinder);
+      await tester.tap(dropdownFinder);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1.6 m/s').last);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<DropdownButton<double>>(dropdownFinder).value, 1.6);
+      expect(prefs.walkSpeedMps, 1.6);
+    } finally {
+      tempDir.deleteSync(recursive: true);
+    }
   });
 }

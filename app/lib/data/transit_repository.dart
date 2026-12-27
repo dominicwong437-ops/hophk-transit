@@ -586,6 +586,50 @@ class TransitRepository {
         )
         .toList();
 
+    final freqRows = await _db.rawQuery(
+      '''
+      SELECT service_id, start_time, end_time, headway_sec
+      FROM frequency
+      WHERE route_uid = ? AND headway_sec IS NOT NULL AND headway_sec > 0
+      ORDER BY start_time ASC;
+      ''',
+      [routeUid],
+    );
+    final frequencies = freqRows
+        .map(
+          (r) => FrequencyInfo(
+            serviceId: (r['service_id'] as String?) ?? '',
+            startTime: (r['start_time'] as String?) ?? '',
+            endTime: (r['end_time'] as String?) ?? '',
+            headwaySec: (r['headway_sec'] as num?)?.toInt() ?? 0,
+          ),
+        )
+        .toList();
+
+    final sectionRows = await _db.rawQuery(
+      '''
+      SELECT from_seq, to_seq, day_type, fare_full_cents
+      FROM fare_stage
+      WHERE route_uid = ? AND fare_full_cents IS NOT NULL AND fare_full_cents > 0
+      ORDER BY from_seq ASC, fare_full_cents DESC;
+      ''',
+      [routeUid],
+    );
+    final seenFrom = <int>{};
+    final sectionFares = <SectionFareInfo>[];
+    for (final r in sectionRows) {
+      final fromSeq = (r['from_seq'] as num?)?.toInt() ?? 0;
+      if (fromSeq <= 0 || !seenFrom.add(fromSeq)) continue;
+      sectionFares.add(
+        SectionFareInfo(
+          fromSeq: fromSeq,
+          toSeq: (r['to_seq'] as num?)?.toInt() ?? fromSeq,
+          dayType: (r['day_type'] as String?) ?? 'WEEKDAY',
+          fareFullCents: (r['fare_full_cents'] as num?)?.toInt() ?? 0,
+        ),
+      );
+    }
+
     return RouteDetail(
       route: route,
       stops: stops,
@@ -593,6 +637,8 @@ class TransitRepository {
       minFareCents: minFare,
       maxFareCents: maxFare,
       firstLast: firstLast,
+      frequencies: frequencies,
+      sectionFares: sectionFares,
     );
   }
 

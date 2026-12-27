@@ -23,8 +23,12 @@ import '../routing/routing.dart';
 import '../routing/sqlite_routing_loader.dart';
 import '../routing/walk_penalty.dart';
 import 'theme.dart';
+import 'widgets/itinerary_card.dart';
 import 'widgets/operator_badge.dart';
 import 'widgets/unified_place_stop_picker.dart';
+
+/// Four ranking chips locked by Doll for UI Stage 2 Journey Planner.
+enum PlannerRankMode { fastest, cheapest, fewestTransfers, leastWalking }
 
 /// Top-level isolate entry point so planning never blocks the UI thread on live DBs.
 RoutingResult _runPlanInIsolate(
@@ -142,6 +146,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   double _walkSpeedMps = AppPreferencesController.defaultWalkSpeedMps;
   bool _userOverrodeWalkSpeed = false;
   bool _badWeather = false;
+  PlannerRankMode _rankMode = PlannerRankMode.fastest;
   FareProfile _fareProfile = FareProfile.adult;
   bool _userOverrodeFareProfile = false;
   bool _lastLargeTextMode = false;
@@ -903,7 +908,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 108),
         children: [
           _buildInputCard(),
           _buildFavouritesBar(prefs),
@@ -1005,14 +1010,38 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                       ),
                     ),
                 ];
-                if (_typhoonWarning.isT8OrAbove) {
-                  entries.sort((a, b) {
-                    if (a.adv.isDemoted == b.adv.isDemoted) {
-                      return a.idx.compareTo(b.idx);
-                    }
+                entries.sort((a, b) {
+                  if (_typhoonWarning.isT8OrAbove &&
+                      a.adv.isDemoted != b.adv.isDemoted) {
                     return a.adv.isDemoted ? 1 : -1;
-                  });
-                }
+                  }
+                  int walkSec(JourneyItinerary it) => it.legs
+                      .whereType<WalkLeg>()
+                      .fold<int>(0, (s, l) => s + l.durationSec);
+                  switch (_rankMode) {
+                    case PlannerRankMode.fastest:
+                      final c = a.itin.totalTimeSec
+                          .compareTo(b.itin.totalTimeSec);
+                      return c != 0 ? c : a.idx.compareTo(b.idx);
+                    case PlannerRankMode.cheapest:
+                      final af = a.itin.totalFareCents ?? 999999;
+                      final bf = b.itin.totalFareCents ?? 999999;
+                      final c = af.compareTo(bf);
+                      return c != 0
+                          ? c
+                          : a.itin.totalTimeSec.compareTo(b.itin.totalTimeSec);
+                    case PlannerRankMode.fewestTransfers:
+                      final c = a.itin.transfers.compareTo(b.itin.transfers);
+                      return c != 0
+                          ? c
+                          : a.itin.totalTimeSec.compareTo(b.itin.totalTimeSec);
+                    case PlannerRankMode.leastWalking:
+                      final c = walkSec(a.itin).compareTo(walkSec(b.itin));
+                      return c != 0
+                          ? c
+                          : a.itin.totalTimeSec.compareTo(b.itin.totalTimeSec);
+                  }
+                });
                 final remSt = _reminderController.state;
                 return [
                   if (remSt.isActive || remSt.status == ReminderStatus.triggered)
@@ -1299,13 +1328,6 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                   selected: _isPublicHoliday,
                   onSelected: (v) => setState(() => _isPublicHoliday = v),
                 ),
-                FilterChip(
-                  key: const Key('planner_weather_chip'),
-                  avatar: const Icon(Icons.umbrella_outlined, size: 16),
-                  label: const Text('Bad weather'),
-                  selected: _badWeather,
-                  onSelected: (v) => setState(() => _badWeather = v),
-                ),
                 DropdownButtonHideUnderline(
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -1397,6 +1419,52 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
               onPressed: _planning ? null : _planJourney,
               icon: const Icon(Icons.directions),
               label: const Text('Plan Journey'),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              key: const Key('planner_ranking_chips'),
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                ChoiceChip(
+                  key: const Key('planner_rank_fastest'),
+                  label: const Text('最快'),
+                  selected: _rankMode == PlannerRankMode.fastest,
+                  onSelected: (s) {
+                    if (s) setState(() => _rankMode = PlannerRankMode.fastest);
+                  },
+                ),
+                ChoiceChip(
+                  key: const Key('planner_rank_cheapest'),
+                  label: const Text('最平'),
+                  selected: _rankMode == PlannerRankMode.cheapest,
+                  onSelected: (s) {
+                    if (s) setState(() => _rankMode = PlannerRankMode.cheapest);
+                  },
+                ),
+                ChoiceChip(
+                  key: const Key('planner_rank_transfers'),
+                  label: const Text('少轉車'),
+                  selected: _rankMode == PlannerRankMode.fewestTransfers,
+                  onSelected: (s) {
+                    if (s) {
+                      setState(
+                        () => _rankMode = PlannerRankMode.fewestTransfers,
+                      );
+                    }
+                  },
+                ),
+                ChoiceChip(
+                  key: const Key('planner_rank_walk'),
+                  label: const Text('少步行'),
+                  selected: _rankMode == PlannerRankMode.leastWalking,
+                  onSelected: (s) {
+                    if (s) {
+                      setState(() => _rankMode = PlannerRankMode.leastWalking);
+                    }
+                  },
+                ),
+              ],
             ),
           ],
         ),

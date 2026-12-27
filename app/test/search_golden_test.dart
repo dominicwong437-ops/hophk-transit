@@ -192,9 +192,10 @@ void main() {
       await tester.tap(find.textContaining('Kennedy Town').first);
       await settleWithRealAsync(tester);
 
-      // Now on RouteDetailScreen -> Live ETA badge shown; tapping fixture stop (unmapped code) fails closed to Static Only.
-      expect(find.text('Live ETA'), findsWidgets);
-      await tester.tap(find.byType(ListTile).first);
+      // Now on Stage 2 RouteDetailScreen -> unmapped fixture TRAM stop renders static 班次 chip.
+      expect(find.text('班次'), findsWidgets);
+      await tester.ensureVisible(find.text('班次').first);
+      await tester.tap(find.text('班次').first);
       await settleWithRealAsync(tester);
 
       expect(find.text('Static Schedule Only'), findsOneWidget);

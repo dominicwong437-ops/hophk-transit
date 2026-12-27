@@ -186,7 +186,6 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('planner_swap_button')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('planner_holiday_chip')));
-    await tester.tap(find.byKey(const Key('planner_weather_chip')));
     await tester.tap(find.byKey(const Key('planner_swap_button')));
     await tester.pump();
     // After swap, origin field should now show Tsim Sha Tsui.

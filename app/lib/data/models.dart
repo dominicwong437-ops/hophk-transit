@@ -136,6 +136,34 @@ class FirstLastInfo {
   final String lastTime;
 }
 
+class FrequencyInfo {
+  const FrequencyInfo({
+    required this.serviceId,
+    required this.startTime,
+    required this.endTime,
+    required this.headwaySec,
+  });
+
+  final String serviceId;
+  final String startTime;
+  final String endTime;
+  final int headwaySec;
+}
+
+class SectionFareInfo {
+  const SectionFareInfo({
+    required this.fromSeq,
+    required this.toSeq,
+    required this.fareFullCents,
+    this.dayType = 'WEEKDAY',
+  });
+
+  final int fromSeq;
+  final int toSeq;
+  final int fareFullCents;
+  final String dayType;
+}
+
 class RouteDetail {
   const RouteDetail({
     required this.route,
@@ -144,6 +172,8 @@ class RouteDetail {
     this.minFareCents,
     this.maxFareCents,
     this.firstLast = const [],
+    this.frequencies = const [],
+    this.sectionFares = const [],
   });
 
   final TransitRoute route;
@@ -152,10 +182,12 @@ class RouteDetail {
   final int? minFareCents;
   final int? maxFareCents;
   final List<FirstLastInfo> firstLast;
+  final List<FrequencyInfo> frequencies;
+  final List<SectionFareInfo> sectionFares;
 
   String? get formattedFareRange {
     if (minFareCents == null) return null;
-    String fmt(int c) => 'HK\$${(c / 100).toStringAsFixed(1)}';
+    String fmt(int c) => '\$${(c / 100).toStringAsFixed(1)}';
     if (maxFareCents == null || maxFareCents == minFareCents) {
       return fmt(minFareCents!);
     }

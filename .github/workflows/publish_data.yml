@@ -1,6 +1,9 @@
 name: Publish Transit Data (T10b)
 
 on:
+  schedule:
+    # Weekly live publish: Sunday 03:00 HKT (UTC+8) = Saturday 19:00 UTC
+    - cron: "0 19 * * 6"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -18,18 +21,23 @@ on:
         type: string
         required: false
         default: ""
+      allow_schema_bump:
+        description: "Optional explicit schema bump for manual dispatch only (e.g. 3:4); never used on schedule"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: hophk-data-publish
+  group: publish-data
   cancel-in-progress: false
 
 jobs:
   dry_run_build:
     name: Offline Dry-Run Build & Gates
-    if: ${{ inputs.dry_run != false }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run != false }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -80,7 +88,7 @@ jobs:
 
   publish_live:
     name: Live Fetch, Strict Build, Sign, Release & Pages Flip
-    if: ${{ inputs.dry_run == false }}
+    if: ${{ github.event_name == 'schedule' || inputs.dry_run == false }}
     timeout-minutes: 90
     environment:
       name: github-pages
@@ -282,14 +290,25 @@ jobs:
           retention-days: 7
 
       - name: Run delta gate vs previous live manifest (404=baseline)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ALLOW_SCHEMA_BUMP: ${{ inputs.allow_schema_bump }}
         shell: bash
         run: |
           set -euo pipefail
           if [ -f /tmp/t10_prev/prev_manifest.json ]; then
-            python3 -m pipeline.delta_gate \
-              --current /tmp/t10_build/manifest_unsigned.json \
-              --prev /tmp/t10_prev/prev_manifest.json \
-              --allow-schema-bump 2:3
+            DELTA_ARGS=(
+              --current /tmp/t10_build/manifest_unsigned.json
+              --prev /tmp/t10_prev/prev_manifest.json
+            )
+            if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${INPUT_ALLOW_SCHEMA_BUMP}" ]; then
+              if ! [[ "${INPUT_ALLOW_SCHEMA_BUMP}" =~ ^[0-9]+:[0-9]+$ ]]; then
+                echo "ERROR: Invalid allow_schema_bump format (expected <prev>:<curr>)." >&2
+                exit 1
+              fi
+              DELTA_ARGS+=(--allow-schema-bump "${INPUT_ALLOW_SCHEMA_BUMP}")
+            fi
+            python3 -m pipeline.delta_gate "${DELTA_ARGS[@]}"
           else
             python3 -m pipeline.delta_gate \
               --current /tmp/t10_build/manifest_unsigned.json

@@ -495,12 +495,16 @@ def test_publish_workflow_yaml_safety():
     wf = yaml.safe_load(raw_yaml)
 
     triggers = wf.get("on") or wf.get(True)
-    assert set(triggers.keys()) == {"workflow_dispatch"}
+    assert set(triggers.keys()) == {"schedule", "workflow_dispatch"}
+    assert triggers["schedule"] == [{"cron": "0 19 * * 6"}]
     assert triggers["workflow_dispatch"]["inputs"]["dry_run"]["default"] is True
+    assert triggers["workflow_dispatch"]["inputs"]["allow_schema_bump"]["default"] == ""
 
     assert wf["permissions"] == {"contents": "read"}
-    assert wf["concurrency"]["cancel-in-progress"] is False
+    assert wf["concurrency"] == {"group": "publish-data", "cancel-in-progress": False}
     assert wf["jobs"]["dry_run_build"]["permissions"] == {"contents": "read"}
+    assert "github.event_name == 'schedule'" in wf["jobs"]["publish_live"]["if"]
+    assert "github.event_name == 'workflow_dispatch'" in wf["jobs"]["dry_run_build"]["if"]
 
     # ZERO ${{ }} expression interpolation inside any run: block (GHA injection guard)
     for job_name, job in wf["jobs"].items():
@@ -508,6 +512,7 @@ def test_publish_workflow_yaml_safety():
             run_script = step.get("run", "")
             assert "${{" not in run_script, f"Unsafe expression in {job_name}/{step.get('name')}"
 
+    assert "--allow-schema-bump 2:3" not in raw_yaml
     assert "^[A-Za-z0-9._-]{1,64}$" in raw_yaml
     assert "Fetch existing Pages history.json and latest.json" in raw_yaml
     assert "build_latest_pointer" in raw_yaml

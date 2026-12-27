@@ -1,15 +1,46 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Service status indicator semantics locked by Doll for UI Redesign.
+/// 4-state service status indicator semantics locked by Doll.
+///
+/// Visual dot/icon ONLY — never print redundant status words such as
+/// 「服務正常」「服務中」「延誤或部分受阻」「暫停服務或嚴重受阻」「不在服務時間」.
 enum ServiceStatusTone {
-  /// Green dot: normal service.
+  /// Green dot: in service / normal.
   normal,
 
-  /// Amber dot / warning icon: delay or minor disruption.
-  delay,
+  /// Amber dot / warning icon: delay, partial disruption, or last-bus warning.
+  amber,
 
-  /// Red alert icon: suspended or severe disruption.
-  disrupted,
+  /// Red alert icon: suspended / severe disruption.
+  red,
+
+  /// Grey dot: out of service hours.
+  grey,
+}
+
+/// Compact 4-state status dot/icon with zero redundant prose.
+class ServiceStatusIndicator extends StatelessWidget {
+  const ServiceStatusIndicator({
+    super.key,
+    required this.tone,
+    this.dotSize = 8,
+    this.iconSize = 14,
+  });
+
+  final ServiceStatusTone tone;
+  final double dotSize;
+  final double iconSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDot =
+        tone == ServiceStatusTone.normal || tone == ServiceStatusTone.grey;
+    return Icon(
+      HopHkTheme.serviceStatusIcon(tone),
+      size: isDot ? dotSize : iconSize,
+      color: HopHkTheme.serviceStatusColor(tone),
+    );
+  }
 }
 
 /// Visual trust style for ETA chips (WCAG AA contrast >= 4.5:1).
@@ -73,29 +104,33 @@ class HopHkTheme {
   static const Color glassLightActivePill = Color(0x1F0F2D46); // soft ink tint
   static const Color glassShadow = Color(0x1F0F172A);
 
-  // Service status indicator colors.
+  // 4-state service status indicator colors.
   static const Color statusNormal = Color(0xFF15803D); // green dot
-  static const Color statusDelay = Color(0xFFB45309); // amber dot / warning
-  static const Color statusDisrupted = Color(0xFFB91C1C); // red alert
+  static const Color statusAmber = Color(0xFFB45309); // amber dot / warning
+  static const Color statusRed = Color(0xFFB91C1C); // red alert
+  static const Color statusGrey = Color(0xFF64748B); // grey dot (out of service)
 
   static Color serviceStatusColor(ServiceStatusTone tone) {
     switch (tone) {
       case ServiceStatusTone.normal:
         return statusNormal;
-      case ServiceStatusTone.delay:
-        return statusDelay;
-      case ServiceStatusTone.disrupted:
-        return statusDisrupted;
+      case ServiceStatusTone.amber:
+        return statusAmber;
+      case ServiceStatusTone.red:
+        return statusRed;
+      case ServiceStatusTone.grey:
+        return statusGrey;
     }
   }
 
   static IconData serviceStatusIcon(ServiceStatusTone tone) {
     switch (tone) {
       case ServiceStatusTone.normal:
+      case ServiceStatusTone.grey:
         return Icons.circle;
-      case ServiceStatusTone.delay:
+      case ServiceStatusTone.amber:
         return Icons.warning_amber_rounded;
-      case ServiceStatusTone.disrupted:
+      case ServiceStatusTone.red:
         return Icons.error_outline_rounded;
     }
   }

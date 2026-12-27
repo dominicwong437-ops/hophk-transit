@@ -519,8 +519,6 @@ class _DepartureRowCard extends StatelessWidget {
         : item.route.destEn;
     final stopName =
         item.stop.nameZh.isNotEmpty ? item.stop.nameZh : item.stop.nameEn;
-    final statusColor = HopHkTheme.serviceStatusColor(item.statusTone);
-    final statusIcon = HopHkTheme.serviceStatusIcon(item.statusTone);
 
     return Material(
       color: HopHkTheme.cardSurface,
@@ -598,13 +596,7 @@ class _DepartureRowCard extends StatelessWidget {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
-                        statusIcon,
-                        size: item.statusTone == ServiceStatusTone.normal
-                            ? 8
-                            : 14,
-                        color: statusColor,
-                      ),
+                      ServiceStatusIndicator(tone: item.statusTone),
                       const SizedBox(width: 5),
                       Text(
                         item.etaLabel,

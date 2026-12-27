@@ -30,8 +30,37 @@ void main() {
 
       expect(HopHkTheme.darkThemeStub().brightness, Brightness.dark);
       expect(HopHkTheme.serviceStatusColor(ServiceStatusTone.normal), HopHkTheme.statusNormal);
-      expect(HopHkTheme.serviceStatusColor(ServiceStatusTone.delay), HopHkTheme.statusDelay);
-      expect(HopHkTheme.serviceStatusColor(ServiceStatusTone.disrupted), HopHkTheme.statusDisrupted);
+      expect(HopHkTheme.serviceStatusColor(ServiceStatusTone.amber), HopHkTheme.statusAmber);
+      expect(HopHkTheme.serviceStatusColor(ServiceStatusTone.red), HopHkTheme.statusRed);
+      expect(HopHkTheme.serviceStatusColor(ServiceStatusTone.grey), HopHkTheme.statusGrey);
+    });
+
+    testWidgets('4-state ServiceStatusIndicator renders dot/icon with zero redundant status words', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Row(
+              children: [
+                ServiceStatusIndicator(tone: ServiceStatusTone.normal),
+                ServiceStatusIndicator(tone: ServiceStatusTone.amber),
+                ServiceStatusIndicator(tone: ServiceStatusTone.red),
+                ServiceStatusIndicator(tone: ServiceStatusTone.grey),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(ServiceStatusIndicator), findsNWidgets(4));
+      for (final forbidden in [
+        '服務正常',
+        '服務中',
+        '延誤或部分受阻',
+        '暫停服務或嚴重受阻',
+        '不在服務時間',
+      ]) {
+        expect(find.textContaining(forbidden), findsNothing);
+      }
     });
   });
 
@@ -143,7 +172,7 @@ void main() {
           distanceMeters: 250,
           walkMinutes: 4,
           etaLabel: '8 分鐘',
-          statusTone: ServiceStatusTone.delay,
+          statusTone: ServiceStatusTone.amber,
           isLive: true,
         ),
       ];

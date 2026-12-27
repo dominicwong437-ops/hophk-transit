@@ -333,7 +333,8 @@ def test_t10b_publish_workflow_wiring():
     wf = yaml.safe_load(raw_yaml)
 
     triggers = wf.get("on") or wf.get(True)
-    assert set(triggers.keys()) == {"workflow_dispatch"}
+    assert set(triggers.keys()) == {"schedule", "workflow_dispatch"}
+    assert triggers["schedule"] == [{"cron": "0 19 * * 6"}]
     assert triggers["workflow_dispatch"]["inputs"]["dry_run"]["default"] is True
 
     # ZERO ${{ }} in run blocks; valid Python syntax in all inline python blocks

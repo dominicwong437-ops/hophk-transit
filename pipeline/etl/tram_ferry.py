@@ -25,6 +25,7 @@ import csv
 import hashlib
 import json
 import sqlite3
+import statistics
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -97,6 +98,24 @@ def _parse_strict_pos_int(raw: Any) -> int | None:
     return None
 
 
+def _parse_gtfs_time_sec(raw: Any) -> int | None:
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if not s:
+        return None
+    parts = s.split(":")
+    if len(parts) != 3:
+        return None
+    try:
+        h, m, sec = (int(p) for p in parts)
+    except ValueError:
+        return None
+    if h < 0 or not (0 <= m < 60) or not (0 <= sec < 60):
+        return None
+    return h * 3600 + m * 60 + sec
+
+
 def _split_long_name(name: str) -> tuple[str, str]:
     if " - " in name:
         a, b = name.split(" - ", 1)
@@ -114,6 +133,9 @@ def load_tram_ferry_to_sqlite(
     """Load static-only TRAM and FERRY routes/stops from TD GTFS EN/TC."""
     sources = require_tier_a_tram_ferry_sources(register_path)
     conn.executescript(ddl_path.read_text(encoding="utf-8"))
+    rs_cols = {row[1] for row in conn.execute("PRAGMA table_info(route_stop)").fetchall()}
+    if "sched_offset_sec" not in rs_cols:
+        conn.execute("ALTER TABLE route_stop ADD COLUMN sched_offset_sec INTEGER")
 
     en_routes_path = gtfs_en_dir / "routes.txt"
     tc_routes_path = gtfs_tc_dir / "routes.txt"
@@ -305,14 +327,28 @@ def load_tram_ferry_to_sqlite(
         list(route_rows.values()),
     )
 
-    # Group stop_times by route_uid (using first trip per route_uid)
+    # Group stop_times by route_uid (using first trip per route_uid for stop sequence)
+    # and collect arrival/departure times across all trips for median sched_offset_sec.
     first_trip_for_route: dict[str, str] = {}
     grouped_rs: dict[str, list[tuple[Any, str, str]]] = defaultdict(list)
+    trip_stop_times: dict[str, dict[int, int]] = defaultdict(dict)
+    trips_by_route_uid: dict[str, list[str]] = defaultdict(list)
+    seen_trips: set[str] = set()
     for st in stop_times_en:
         trip_id = st.get("trip_id", "").strip()
         if trip_id not in trip_to_route_uid:
             continue
         route_uid, agency_id = trip_to_route_uid[trip_id]
+        if trip_id not in seen_trips:
+            seen_trips.add(trip_id)
+            trips_by_route_uid[route_uid].append(trip_id)
+        seq_for_time = _parse_strict_pos_int(st.get("stop_sequence"))
+        if seq_for_time is not None:
+            t_sec = _parse_gtfs_time_sec(st.get("arrival_time") or st.get("departure_time") or "")
+            if seq_for_time == 1:
+                t_sec = _parse_gtfs_time_sec(st.get("departure_time") or st.get("arrival_time") or "")
+            if t_sec is not None:
+                trip_stop_times[trip_id][seq_for_time] = t_sec
         chosen = first_trip_for_route.setdefault(route_uid, trip_id)
         if trip_id != chosen:
             continue
@@ -329,8 +365,27 @@ def load_tram_ferry_to_sqlite(
             continue
         grouped_rs[route_uid].append((st.get("stop_sequence"), stop_id, agency_id))
 
+    # Median schedule offset (seconds from seq 1 departure) per (route_uid, seq)
+    sched_offsets_by_route_seq: dict[tuple[str, int], int] = {}
+    for route_uid, tids in trips_by_route_uid.items():
+        if route_uid in tainted_routes:
+            continue
+        samples: dict[int, list[int]] = defaultdict(list)
+        for tid in tids:
+            seq_times = trip_stop_times.get(tid)
+            if not seq_times or 1 not in seq_times:
+                continue
+            t0 = seq_times[1]
+            for seq_int, t_sec in seq_times.items():
+                off = t_sec - t0
+                if off >= 0:
+                    samples[seq_int].append(off)
+        for seq_int, vals in samples.items():
+            if vals:
+                sched_offsets_by_route_seq[(route_uid, seq_int)] = int(round(statistics.median(vals)))
+
     stop_rows: dict[str, tuple[Any, ...]] = {}
-    rs_rows: list[tuple[str, int, str, int]] = []
+    rs_rows: list[tuple[str, int, str, int, int | None]] = []
     for route_uid, items in grouped_rs.items():
         if route_uid in tainted_routes:
             quarantine.append(
@@ -400,7 +455,8 @@ def load_tram_ferry_to_sqlite(
                 "td_gtfs",
                 stop_id,
             )
-            rs_rows.append((route_uid, seq_int, stop_uid, 0))
+            sched_off = sched_offsets_by_route_seq.get((route_uid, seq_int))
+            rs_rows.append((route_uid, seq_int, stop_uid, 0, sched_off))
 
     conn.executemany(
         """
@@ -424,14 +480,14 @@ def load_tram_ferry_to_sqlite(
         list(stop_rows.values()),
     )
     conn.executemany(
-        "INSERT OR REPLACE INTO route_stop (route_uid, seq, stop_uid, has_eta) VALUES (?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO route_stop (route_uid, seq, stop_uid, has_eta, sched_offset_sec) VALUES (?, ?, ?, ?, ?)",
         rs_rows,
     )
 
     # Map (route_uid, stop_id) -> seq and max seq per route_uid for fare_stage mapping
     seq_by_route_stop: dict[tuple[str, str], int] = {}
     max_seq_by_route: dict[str, int] = {}
-    for route_uid, seq_int, stop_uid, _ in rs_rows:
+    for route_uid, seq_int, stop_uid, _, _ in rs_rows:
         _, _, raw_stop_id = stop_uid.partition(":")
         seq_by_route_stop[(route_uid, raw_stop_id)] = seq_int
         if seq_int > max_seq_by_route.get(route_uid, 0):
@@ -478,14 +534,40 @@ def load_tram_ferry_to_sqlite(
             continue
         fare_attrs[fid] = int((dec * 100).quantize(Decimal("1")))
 
-    # Map fare_rules deterministically (lowest standard fare on collision; count skips/collisions)
+    # Map fare_rules deterministically (lowest standard fare on collision; split TRAM vs FERRY metrics)
     fare_stage_map: dict[tuple[str, int, int, str], tuple[int, str]] = {}
     fare_rule_collisions = 0
     direction_skipped_fare_rules = 0
+    by_op: dict[str, dict[str, Any]] = {
+        op: {
+            "fare_rules_total": 0,
+            "fare_rules_matched": 0,
+            "fare_rules_dir_skipped": 0,
+            "fare_rules_unmapped": 0,
+            "fare_rule_collisions": 0,
+            "direction_skipped_pairs": 0,
+        }
+        for op in ("TRAM", "FERRY")
+    }
     for fr in accepted_fare_rules:
         rid = fr.get("route_id", "").strip()
         fid = fr.get("fare_id", "").strip()
+        meta = accepted_routes[rid]
+        op = meta["agency_id"]
+        op_stats = by_op.setdefault(
+            op,
+            {
+                "fare_rules_total": 0,
+                "fare_rules_matched": 0,
+                "fare_rules_dir_skipped": 0,
+                "fare_rules_unmapped": 0,
+                "fare_rule_collisions": 0,
+                "direction_skipped_pairs": 0,
+            },
+        )
+        op_stats["fare_rules_total"] += 1
         if not fid or fid not in fare_attrs:
+            op_stats["fare_rules_unmapped"] += 1
             quarantine.append(
                 {"entity": "fare_rule", "id": f"{rid}:{fid}", "reason": "missing_or_unknown_fare_id"}
             )
@@ -493,10 +575,10 @@ def load_tram_ferry_to_sqlite(
         cents = fare_attrs[fid]
         orig_id = fr.get("origin_id", "").strip()
         dest_id = fr.get("destination_id", "").strip()
-        meta = accepted_routes[rid]
         source_id = meta["source_id"]
         ruids = sorted(route_uids_by_route_id.get(rid, set()))
         matched_any_dir = False
+        dir_skipped_this_rule = False
         for ruid in ruids:
             if ruid in tainted_routes or ruid not in max_seq_by_route:
                 continue
@@ -510,23 +592,32 @@ def load_tram_ferry_to_sqlite(
                     continue
                 if from_seq > to_seq:
                     direction_skipped_fare_rules += 1
+                    op_stats["direction_skipped_pairs"] += 1
+                    dir_skipped_this_rule = True
                     continue
             matched_any_dir = True
             key = (ruid, from_seq, to_seq, "ALL")
             if key in fare_stage_map:
                 fare_rule_collisions += 1
+                op_stats["fare_rule_collisions"] += 1
                 if cents < fare_stage_map[key][0]:
                     fare_stage_map[key] = (cents, source_id)
             else:
                 fare_stage_map[key] = (cents, source_id)
-        if not matched_any_dir and (orig_id or dest_id):
-            quarantine.append(
-                {
-                    "entity": "fare_rule",
-                    "id": f"{rid}:{fid}:{orig_id}->{dest_id}",
-                    "reason": "unmapped_fare_zone",
-                }
-            )
+        if matched_any_dir:
+            op_stats["fare_rules_matched"] += 1
+        elif dir_skipped_this_rule:
+            op_stats["fare_rules_dir_skipped"] += 1
+        else:
+            op_stats["fare_rules_unmapped"] += 1
+            if orig_id or dest_id:
+                quarantine.append(
+                    {
+                        "entity": "fare_rule",
+                        "id": f"{rid}:{fid}:{orig_id}->{dest_id}",
+                        "reason": "unmapped_fare_zone",
+                    }
+                )
 
     fare_stage_rows = [
         (ruid, from_seq, to_seq, dt, cents, None, source_id, None, None)
@@ -607,6 +698,25 @@ def load_tram_ferry_to_sqlite(
 
     conn.commit()
 
+    # Per-operator directed route fare coverage & sched_offset_sec coverage
+    routes_with_fare = {ruid for (ruid, _, _, _) in fare_stage_map}
+    for op in sorted(by_op.keys()):
+        op_ruids = sorted(ruid for ruid in route_rows if ruid.startswith(f"{op}:"))
+        missing_fare = [ruid for ruid in op_ruids if ruid not in routes_with_fare]
+        op_fs = sum(1 for (ruid, _, _, _) in fare_stage_map if ruid.startswith(f"{op}:"))
+        op_rs_total = sum(1 for r in rs_rows if r[0].startswith(f"{op}:"))
+        op_rs_with_off = sum(1 for r in rs_rows if r[0].startswith(f"{op}:") and r[4] is not None)
+        by_op[op].update(
+            {
+                "directed_routes_total": len(op_ruids),
+                "directed_routes_with_fare": len(op_ruids) - len(missing_fare),
+                "directed_routes_missing_fare": missing_fare,
+                "fare_stage_rows": op_fs,
+                "route_stop_rows": op_rs_total,
+                "route_stop_with_sched_offset": op_rs_with_off,
+            }
+        )
+
     table_counts = {
         tbl: conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
         for tbl in ("route", "stop", "route_stop", "fare_stage", "first_last", "source_provenance")
@@ -616,6 +726,7 @@ def load_tram_ferry_to_sqlite(
         "table_counts": table_counts,
         "fare_rule_collisions": fare_rule_collisions,
         "direction_skipped_fare_rules": direction_skipped_fare_rules,
+        "by_operator": by_op,
         "quarantine": quarantine,
     }
 

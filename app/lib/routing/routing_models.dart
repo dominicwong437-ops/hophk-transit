@@ -368,12 +368,14 @@ class RoutingRouteStop {
     required this.seq,
     required this.stopUid,
     this.hasEta = false,
+    this.schedOffsetSec,
   });
 
   final String routeUid;
   final int seq;
   final String stopUid;
   final bool hasEta;
+  final int? schedOffsetSec;
 }
 
 class RoutingFareStage {

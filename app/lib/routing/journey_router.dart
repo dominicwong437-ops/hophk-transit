@@ -587,6 +587,7 @@ class JourneyRouter {
               if (legTargets.isEmpty) continue;
             }
 
+            final boardSchedOffset = routeStops[startIdx].schedOffsetSec;
             final boardDistToDest = bestDistToDest(fromStop.lat, fromStop.lon);
             var cumInVehicle = cfg.boardingPenaltySec.toDouble();
             var prevStop = fromStop;
@@ -645,7 +646,13 @@ class JourneyRouter {
                 break;
               }
 
-              final inVehSec = math.max(30, cumInVehicle.round());
+              final int? schedDiff = (boardSchedOffset != null &&
+                      targetRs.schedOffsetSec != null &&
+                      targetRs.seq > srv.seq &&
+                      targetRs.schedOffsetSec! >= boardSchedOffset)
+                  ? (targetRs.schedOffsetSec! - boardSchedOffset)
+                  : null;
+              final inVehSec = math.max(30, schedDiff ?? cumInVehicle.round());
               final fare = resolveLegFare(
                 route: route,
                 fromStopUid: fromStop.stopUid,

@@ -22,11 +22,21 @@ Future<RoutingGraph> loadRoutingGraphFromDb(
            orig_zh, orig_en, dest_zh, dest_en, active, bbi_scheme_id
     FROM route
   ''');
-  final routeStopRows = await db.rawQuery('''
-    SELECT route_uid, seq, stop_uid, has_eta
-    FROM route_stop
-    ORDER BY route_uid, seq
-  ''');
+  final rsCols = await db.rawQuery('PRAGMA table_info(route_stop)');
+  final hasSchedOffset = rsCols.any((c) => c['name'] == 'sched_offset_sec');
+  final routeStopRows = await db.rawQuery(
+    hasSchedOffset
+        ? '''
+          SELECT route_uid, seq, stop_uid, has_eta, sched_offset_sec
+          FROM route_stop
+          ORDER BY route_uid, seq
+        '''
+        : '''
+          SELECT route_uid, seq, stop_uid, has_eta
+          FROM route_stop
+          ORDER BY route_uid, seq
+        ''',
+  );
   final groupRows = await db.rawQuery('''
     SELECT group_id, stop_uid
     FROM physical_stop_group
@@ -148,6 +158,9 @@ Future<RoutingGraph> loadRoutingGraphFromDb(
               seq: (r['seq'] as int?) ?? 0,
               stopUid: (r['stop_uid'] as String?) ?? '',
               hasEta: (r['has_eta'] as int? ?? 0) == 1,
+              schedOffsetSec: hasSchedOffset
+                  ? (r['sched_offset_sec'] as num?)?.toInt()
+                  : null,
             ))
         .toList(growable: false),
     stopGroupMembers: groupRows

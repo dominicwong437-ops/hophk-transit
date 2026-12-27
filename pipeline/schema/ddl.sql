@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS route_stop (
     seq INTEGER,
     stop_uid TEXT,
     has_eta INTEGER,
+    sched_offset_sec INTEGER,
     PRIMARY KEY (route_uid, seq)
 );
 

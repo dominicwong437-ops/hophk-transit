@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../routing/ferry_variant_logic.dart';
 import '../theme/hophk_theme.dart';
 
 /// Proportional color bar segment for collapsed itinerary cards.
@@ -88,6 +89,9 @@ class ItineraryCard extends StatelessWidget {
     this.alightingButtonKey = const Key('itinerary_alighting_reminder_button'),
     this.leaveByButtonKey = const Key('itinerary_leave_by_reminder_button'),
     this.extraExpandedChildren = const [],
+    this.ferryVariants = const [],
+    this.selectedFerryVariantId,
+    this.onSelectFerryVariant,
   });
 
   final int totalMinutes;
@@ -111,6 +115,9 @@ class ItineraryCard extends StatelessWidget {
   final Key alightingButtonKey;
   final Key leaveByButtonKey;
   final List<Widget> extraExpandedChildren;
+  final List<FerryVariantOption> ferryVariants;
+  final String? selectedFerryVariantId;
+  final ValueChanged<FerryVariantOption>? onSelectFerryVariant;
 
   @override
   Widget build(BuildContext context) {
@@ -206,6 +213,32 @@ class ItineraryCard extends StatelessWidget {
                 key: const Key('itinerary_proportional_bar'),
                 segments: segments,
               ),
+              if (ferryVariants.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  key: const Key('ferry_variant_selector'),
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final v in ferryVariants)
+                      ChoiceChip(
+                        key: Key('ferry_variant_pill_${v.id}'),
+                        label: Text(
+                          v.pillLabel,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        selected: v.id == selectedFerryVariantId ||
+                            (selectedFerryVariantId == null &&
+                                v == ferryVariants.first),
+                        onSelected: onSelectFerryVariant == null
+                            ? null
+                            : (selected) {
+                                if (selected) onSelectFerryVariant!(v);
+                              },
+                      ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 8),
               // Row 3: Status dot + countdown + boarding stop + transfer count
               // (NO redundant route number/line name next to status dot).

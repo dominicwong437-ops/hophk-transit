@@ -19,6 +19,7 @@ import '../map/route_shape.dart';
 import '../places/place_models.dart';
 import '../places/place_search_service.dart';
 import '../reminders/journey_reminder_service.dart';
+import '../routing/ferry_variant_logic.dart';
 import '../routing/mtr_exit_recommender.dart';
 import '../routing/routing.dart';
 import '../routing/sqlite_routing_loader.dart';
@@ -30,8 +31,7 @@ import 'widgets/itinerary_card.dart';
 import 'widgets/operator_badge.dart';
 import 'widgets/unified_place_stop_picker.dart';
 
-/// Four ranking chips locked by Doll for UI Stage 2 Journey Planner.
-enum PlannerRankMode { fastest, cheapest, fewestTransfers, leastWalking }
+export '../routing/ferry_variant_logic.dart' show PlannerRankMode;
 
 /// Top-level isolate entry point so planning never blocks the UI thread on live DBs.
 RoutingResult _runPlanInIsolate(
@@ -87,6 +87,7 @@ class JourneyPlannerScreen extends StatefulWidget {
     this.nowFn,
     this.reminderController,
     this.locationProvider = const GeolocatorLocationProvider(),
+    this.initialFerryVariants,
   });
 
   final DatabaseManager databaseManager;
@@ -134,6 +135,9 @@ class JourneyPlannerScreen extends StatefulWidget {
   /// Injectable foreground-only GPS provider for Origin locate button (UI-S4b).
   final LocationProvider locationProvider;
 
+  /// Optional preloaded ferry vessel/class variants keyed by itinerary signature (UI-S4c).
+  final Map<String, List<FerryVariantOption>>? initialFerryVariants;
+
   @override
   State<JourneyPlannerScreen> createState() => _JourneyPlannerScreenState();
 }
@@ -155,6 +159,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   bool _badWeather = false;
   PlannerRankMode _rankMode = PlannerRankMode.fastest;
   final Set<String> _expandedSignatures = <String>{};
+  final Map<String, String> _selectedFerryVariantBySig = <String, String>{};
   String? _autoExpandedFirstSig;
   FareProfile _fareProfile = FareProfile.adult;
   bool _userOverrodeFareProfile = false;
@@ -1120,26 +1125,72 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                         ],
                       ),
                     ),
-                  for (var i = 0; i < entries.length; i++) ...[
-                    _buildLiveItineraryCard(
-                      itinerary: entries[i].itin,
-                      activeGraph: activeGraph,
-                      departNow: departNow,
-                      isFastest: i == 0 &&
-                          _rankMode == PlannerRankMode.fastest,
-                      isCheapest: entries[i].itin.totalFareCents != null &&
-                          entries[i].itin.totalFareCents ==
-                              entries
-                                  .map((e) => e.itin.totalFareCents)
-                                  .whereType<int>()
-                                  .fold<int?>(
-                                    null,
-                                    (m, v) => m == null || v < m ? v : m,
-                                  ),
-                      initiallyExpanded: i == 0,
-                      typhoonAdvisory: entries[i].adv,
-                      onRefreshEta: () => unawaited(_planJourney()),
-                      onRemindMe: (it) {
+                  ...() {
+                    final resolved = entries.map((e) {
+                      final rawVariants =
+                          widget.initialFerryVariants?[e.itin.signature] ??
+                              const <FerryVariantOption>[];
+                      final allowed = filterFerryVariantsForRankMode(
+                        options: rawVariants,
+                        rankMode: _rankMode,
+                      );
+                      final ferryIdx = e.itin.legs.indexWhere(
+                        (l) =>
+                            l is TransitLeg &&
+                            (l.mode.toLowerCase() == 'ferry' ||
+                                l.operatorCode.toUpperCase() == 'FERRY'),
+                      );
+                      FerryVariantOption? activeVar;
+                      if (allowed.isNotEmpty) {
+                        final chosenId =
+                            _selectedFerryVariantBySig[e.itin.signature];
+                        activeVar = allowed.firstWhere(
+                          (v) => v.id == chosenId,
+                          orElse: () => allowed.first,
+                        );
+                      }
+                      final effectiveItin =
+                          (activeVar != null && ferryIdx >= 0)
+                              ? applyFerryVariantToItinerary(
+                                  base: e.itin,
+                                  ferryLegIndex: ferryIdx,
+                                  selected: activeVar,
+                                )
+                              : e.itin;
+                      return (
+                        entry: e,
+                        allowed: allowed,
+                        activeVar: activeVar,
+                        effective: effectiveItin,
+                      );
+                    }).toList(growable: false);
+
+                    final bounds = computeActiveFastestCheapest(
+                      resolved.map((r) => r.effective).toList(growable: false),
+                    );
+
+                    return [
+                      for (var i = 0; i < resolved.length; i++)
+                        _buildLiveItineraryCard(
+                          itinerary: resolved[i].effective,
+                          activeGraph: activeGraph,
+                          departNow: departNow,
+                          isFastest: bounds.minTimeSec != null &&
+                              resolved[i].effective.totalTimeSec ==
+                                  bounds.minTimeSec,
+                          isCheapest: bounds.minFareCents != null &&
+                              resolved[i].effective.totalFareCents ==
+                                  bounds.minFareCents,
+                          initiallyExpanded: i == 0,
+                          typhoonAdvisory: resolved[i].entry.adv,
+                          ferryVariants: resolved[i].allowed,
+                          selectedFerryVariant: resolved[i].activeVar,
+                          onSelectFerryVariant: (v) => setState(() {
+                            _selectedFerryVariantBySig[
+                                resolved[i].entry.itin.signature] = v.id;
+                          }),
+                          onRefreshEta: () => unawaited(_planJourney()),
+                          onRemindMe: (it) {
                         final tLegs = it.transitLegs;
                         if (tLegs.isEmpty) return;
                         final firstLeg = tLegs.first;
@@ -1196,7 +1247,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                         );
                       },
                     ),
-                  ],
+                    ];
+                  }(),
                 ];
               })(),
             ],
@@ -1262,6 +1314,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     bool initiallyExpanded = false,
     bool isFallback = false,
     TyphoonItineraryAdvisory? typhoonAdvisory,
+    List<FerryVariantOption> ferryVariants = const [],
+    FerryVariantOption? selectedFerryVariant,
+    ValueChanged<FerryVariantOption>? onSelectFerryVariant,
     VoidCallback? onRefreshEta,
     void Function(JourneyItinerary)? onRemindMe,
     void Function(JourneyItinerary)? onSetLeaveByAlarm,
@@ -1377,7 +1432,14 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         final inVehMin = (tLeg.inVehicleSec / 60).round().clamp(1, 240);
         final etaRes = _legEtas[_etaKey(tLeg)];
         String? nextDepLabel;
-        if (etaRes != null && etaRes.entries.isNotEmpty) {
+        final isFerryLeg = tLeg.mode.toLowerCase() == 'ferry' ||
+            tLeg.operatorCode.toUpperCase() == 'FERRY';
+        if (isFerryLeg &&
+            selectedFerryVariant?.nextSailingLabel != null &&
+            selectedFerryVariant!.nextSailingLabel!.isNotEmpty) {
+          nextDepLabel =
+              '${selectedFerryVariant.label} · ${selectedFerryVariant.nextSailingLabel}';
+        } else if (etaRes != null && etaRes.entries.isNotEmpty) {
           final etaTimes = etaRes.entries
               .map((e) => e.etaTime)
               .whereType<DateTime>()
@@ -1633,6 +1695,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       alightingButtonKey: const Key('itinerary_remind_me_button'),
       leaveByButtonKey: const Key('itinerary_leave_by_alarm_button'),
       extraExpandedChildren: extraChildren,
+      ferryVariants: ferryVariants,
+      selectedFerryVariantId: selectedFerryVariant?.id,
+      onSelectFerryVariant: onSelectFerryVariant,
     );
   }
 

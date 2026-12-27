@@ -20,6 +20,7 @@ import '../reminders/journey_reminder_service.dart';
 import '../routing/mtr_exit_recommender.dart';
 import '../routing/routing.dart';
 import '../routing/sqlite_routing_loader.dart';
+import '../routing/walk_penalty.dart';
 import 'theme.dart';
 import 'widgets/operator_badge.dart';
 import 'widgets/unified_place_stop_picker.dart';
@@ -140,6 +141,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   RoutingGraph? _cachedGraph;
   String? _cachedVersion;
   Map<String, List<MtrExitPoint>> _mtrExitsByStation = const {};
+  Map<String, WalkPenaltyProfile> _walkPenalties = const {};
   bool _planning = false;
   String? _error;
   RoutingResult? _result;
@@ -381,8 +383,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     }
     final loaded = await loadRoutingGraphFromDb(widget.databaseManager.database);
     final exits = await loadMtrExitsSafely(widget.databaseManager.database);
+    final penalties = await loadWalkPenaltiesSafely(widget.databaseManager.database);
     _cachedGraph = loaded;
     _mtrExitsByStation = exits;
+    _walkPenalties = penalties;
     _cachedVersion = version;
     return loaded;
   }

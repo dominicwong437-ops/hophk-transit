@@ -4,6 +4,7 @@
 import 'dart:math' as math;
 
 import 'routing_models.dart';
+import 'walk_penalty.dart';
 
 const double _earthRadiusMeters = 6371000.0;
 
@@ -20,12 +21,13 @@ double haversineMeters(double lat1, double lon1, double lat2, double lon2) {
 
 /// Direction-aware walk calculator and cache.
 ///
-/// Cache keys include `(fromId, toId, isUrban, badWeather, slopeBucket)` so future
-/// asymmetric uphill/downhill slope penalties never collide between A->B and B->A.
+/// Cache keys include `(fromId, toId, isUrban, badWeather, slopeBucket, speedBucket, pen)`
+/// so future asymmetric uphill/downhill slope penalties never collide between A->B and B->A.
 class WalkModel {
-  WalkModel(this.config);
+  WalkModel(this.config, {this.walkPenalties = const {}});
 
   final RoutingConfig config;
+  final Map<String, WalkPenaltyProfile> walkPenalties;
   final Map<String, WalkEstimate> _cache = {};
   int cacheHits = 0;
   int cacheMisses = 0;
@@ -46,11 +48,15 @@ class WalkModel {
     bool? isUrban,
     double? slopeFactor,
     WalkDistanceSource source = WalkDistanceSource.estimated,
+    bool applyFacilityPenalty = true,
   }) {
     final urban = isUrban ?? config.urbanDefault;
     final slope = slopeFactor ?? config.slopeFactor;
     final slopeBucket = (slope * 100).round();
-    final key = '$fromId->$toId|u=${urban ? 1 : 0}|w=${config.badWeather ? 1 : 0}|s=$slopeBucket';
+    final speed = config.walkSpeedMps > 0 ? config.walkSpeedMps : 1.2;
+    final speedBucket = (speed * 100).round();
+    final key =
+        '$fromId->$toId|u=${urban ? 1 : 0}|w=${config.badWeather ? 1 : 0}|s=$slopeBucket|v=$speedBucket|p=${applyFacilityPenalty ? 1 : 0}';
 
     final cached = _cache[key];
     if (cached != null) {
@@ -62,10 +68,21 @@ class WalkModel {
     final straight = haversineMeters(fromLat, fromLon, toLat, toLon);
     final detour = urban ? config.urbanDetourFactor : config.flatDetourFactor;
     final effective = straight * detour;
-    final speed = config.walkSpeedMps > 0 ? config.walkSpeedMps : 1.2;
-    final weatherFactor = config.badWeather ? config.badWeatherWalkFactor : 1.0;
+
+    final fromProf = applyFacilityPenalty ? walkPenalties[fromId] : null;
+    final toProf = applyFacilityPenalty ? walkPenalties[toId] : null;
+    final pen = computeWalkPenalty(
+      effectiveMeters: effective,
+      fromProfile: fromProf,
+      toProfile: toProf,
+      badWeather: config.badWeather,
+    );
+    final weatherFactor = config.badWeather
+        ? (fromProf != null || toProf != null ? pen.weatherFactor : config.badWeatherWalkFactor)
+        : 1.0;
     final rawSec = (effective / speed) * slope * weatherFactor;
-    final durationSec = math.max(0, rawSec.ceil());
+    final baseSec = math.max(0, rawSec.ceil());
+    final durationSec = baseSec + pen.crossingPenaltySec + pen.verticalPenaltySec;
 
     final result = WalkEstimate(
       fromId: fromId,
@@ -77,6 +94,8 @@ class WalkModel {
       isUrban: urban,
       badWeatherApplied: config.badWeather,
       slopeFactor: slope,
+      crossingPenaltySec: pen.crossingPenaltySec,
+      verticalPenaltySec: pen.verticalPenaltySec,
     );
     _cache[key] = result;
     return result;

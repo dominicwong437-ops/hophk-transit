@@ -534,6 +534,8 @@ class WalkEstimate {
     required this.isUrban,
     required this.badWeatherApplied,
     required this.slopeFactor,
+    this.crossingPenaltySec = 0,
+    this.verticalPenaltySec = 0,
   });
 
   final String fromId;
@@ -545,6 +547,8 @@ class WalkEstimate {
   final bool isUrban;
   final bool badWeatherApplied;
   final double slopeFactor;
+  final int crossingPenaltySec;
+  final int verticalPenaltySec;
 }
 
 sealed class JourneyLeg {

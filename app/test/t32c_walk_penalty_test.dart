@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hophk_transit/routing/routing_models.dart';
+import 'package:hophk_transit/routing/walk_model.dart';
 import 'package:hophk_transit/routing/walk_penalty.dart';
 
 void main() {
@@ -55,6 +57,55 @@ void main() {
         badWeather: true,
       );
       expect(fullyCovered.weatherFactor, closeTo(1.0, 1e-6));
+    });
+
+    test('WalkModel.estimate adds fixed penalty NOT speed-scaled (0.8 vs 1.6 m/s) and respects applyFacilityPenalty', () {
+      const profiles = {
+        'MTR:CAB': WalkPenaltyProfile(signalized: 3, footbridge: 1, coveredFrac: 0.5),
+      };
+      final slow = WalkModel(
+        const RoutingConfig(walkSpeedMps: 0.8),
+        walkPenalties: profiles,
+      );
+      final fast = WalkModel(
+        const RoutingConfig(walkSpeedMps: 1.6),
+        walkPenalties: profiles,
+      );
+      final eSlow = slow.estimate(
+        fromId: 'MTR:CAB',
+        fromLat: 22.2800,
+        fromLon: 114.1850,
+        toId: 'OTHER',
+        toLat: 22.2815,
+        toLon: 114.1850,
+      );
+      final eFast = fast.estimate(
+        fromId: 'MTR:CAB',
+        fromLat: 22.2800,
+        fromLon: 114.1850,
+        toId: 'OTHER',
+        toLat: 22.2815,
+        toLon: 114.1850,
+      );
+      expect(eSlow.crossingPenaltySec, 30);
+      expect(eSlow.verticalPenaltySec, 20);
+      expect(eFast.crossingPenaltySec, 30);
+      expect(eFast.verticalPenaltySec, 20);
+      expect(eFast.durationSec, lessThan(eSlow.durationSec));
+
+      // No double-count when applyFacilityPenalty is false (e.g. MTR interchange table)
+      final noPen = slow.estimate(
+        fromId: 'MTR:CAB',
+        fromLat: 22.2800,
+        fromLon: 114.1850,
+        toId: 'OTHER',
+        toLat: 22.2815,
+        toLon: 114.1850,
+        applyFacilityPenalty: false,
+      );
+      expect(noPen.crossingPenaltySec, 0);
+      expect(noPen.verticalPenaltySec, 0);
+      expect(noPen.durationSec, eSlow.durationSec - 50);
     });
   });
 }

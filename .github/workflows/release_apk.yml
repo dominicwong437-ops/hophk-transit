@@ -1,0 +1,245 @@
+name: Release Signed APK (Item 9)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "SemVer release version (X.Y.Z); leave empty to use app/pubspec.yaml version"
+        type: string
+        required: false
+        default: ""
+      build_number:
+        description: "Optional monotonic versionCode (>=1); leave empty to use github.run_number"
+        type: string
+        required: false
+        default: ""
+      dry_run:
+        description: "Dry-run build & apksigner verification only (no GitHub Release publish)"
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-apk
+  cancel-in-progress: false
+
+jobs:
+  release_apk:
+    name: Build, Sign, Verify & Release Split APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+
+      - name: Validate SemVer version, monotonic build_number, and tag immutability
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          RUN_NUMBER: ${{ github.run_number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="${INPUT_VERSION}"
+          if [ -z "${VER}" ]; then
+            VER="$(grep -E '^version:' app/pubspec.yaml | head -n1 | awk '{print $2}' | cut -d+ -f1)"
+          fi
+          if ! [[ "${VER}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: Invalid SemVer version '${VER}' (expected X.Y.Z)." >&2
+            exit 1
+          fi
+          BN="${INPUT_BUILD_NUMBER}"
+          if [ -z "${BN}" ]; then
+            BN="${RUN_NUMBER}"
+          fi
+          if ! [[ "${BN}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "ERROR: Invalid build_number '${BN}' (expected positive integer)." >&2
+            exit 1
+          fi
+          TAG="app-v${VER}"
+          if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q "refs/tags/${TAG}"; then
+            echo "ERROR: Immutable tag ${TAG} already exists on origin; refusing to overwrite." >&2
+            exit 1
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "ERROR: Immutable release ${TAG} already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+          echo "build_number=${BN}" >> "${GITHUB_OUTPUT}"
+          echo "release_tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "Validated version=${VER} build_number=${BN} tag=${TAG}"
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Fail-closed signing secret preflight & decode keystore to RUNNER_TEMP
+        id: signing
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          KS_PATH="${RUNNER_TEMP}/hophk-release.jks"
+          rm -f "${KS_PATH}"
+
+          MISSING=()
+          [ -z "${ANDROID_KEYSTORE_BASE64}" ] && MISSING+=("ANDROID_KEYSTORE_BASE64")
+          [ -z "${ANDROID_KEYSTORE_PASSWORD}" ] && MISSING+=("ANDROID_KEYSTORE_PASSWORD")
+          [ -z "${ANDROID_KEY_ALIAS}" ] && MISSING+=("ANDROID_KEY_ALIAS")
+          [ -z "${ANDROID_KEY_PASSWORD}" ] && MISSING+=("ANDROID_KEY_PASSWORD")
+
+          if [ "${#MISSING[@]}" -eq 0 ]; then
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KS_PATH}"
+            chmod 600 "${KS_PATH}"
+            echo "ANDROID_KEYSTORE_PATH=${KS_PATH}" >> "${GITHUB_ENV}"
+            echo "used_ephemeral=false" >> "${GITHUB_OUTPUT}"
+            echo "Real signing secrets present; keystore decoded to runner temp."
+            exit 0
+          fi
+
+          if [ "${DRY_RUN}" = "false" ]; then
+            echo "ERROR: Missing required GitHub Secrets for live release signing: ${MISSING[*]}" >&2
+            exit 1
+          fi
+
+          # Dry-run only: generate an ephemeral throwaway keystore (never uploaded, shredded in always() cleanup)
+          # so CI verifies the complete Gradle signing + apksigner + SHA256SUMS pipeline end-to-end.
+          echo "INFO: dry_run=true and secrets missing (${MISSING[*]}); generating ephemeral throwaway keystore for dry-run verification only."
+          EPHEM_PASS="$(openssl rand -hex 24)"
+          echo "::add-mask::${EPHEM_PASS}"
+          keytool -genkeypair -v \
+            -keystore "${KS_PATH}" \
+            -storetype PKCS12 \
+            -alias hophk-dryrun \
+            -keyalg RSA -keysize 4096 -validity 1 \
+            -storepass "${EPHEM_PASS}" \
+            -keypass "${EPHEM_PASS}" \
+            -dname "CN=HopHK DryRun Ephemeral,O=HopHK,C=HK" >/dev/null 2>&1
+          chmod 600 "${KS_PATH}"
+          echo "ANDROID_KEYSTORE_PATH=${KS_PATH}" >> "${GITHUB_ENV}"
+          echo "EPHEM_STORE_PASS=${EPHEM_PASS}" >> "${GITHUB_ENV}"
+          echo "EPHEM_KEY_ALIAS=hophk-dryrun" >> "${GITHUB_ENV}"
+          echo "EPHEM_KEY_PASS=${EPHEM_PASS}" >> "${GITHUB_ENV}"
+          echo "used_ephemeral=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Run Flutter pub get, full tests, and fail-closed signed split-ABI release build
+        working-directory: app
+        env:
+          REQUIRE_RELEASE_SIGNING: "true"
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          USED_EPHEMERAL: ${{ steps.signing.outputs.used_ephemeral }}
+          SECRET_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${USED_EPHEMERAL}" = "true" ]; then
+            export ANDROID_KEYSTORE_PASSWORD="${EPHEM_STORE_PASS}"
+            export ANDROID_KEY_ALIAS="${EPHEM_KEY_ALIAS}"
+            export ANDROID_KEY_PASSWORD="${EPHEM_KEY_PASS}"
+          else
+            export ANDROID_KEYSTORE_PASSWORD="${SECRET_STORE_PASS}"
+            export ANDROID_KEY_ALIAS="${SECRET_KEY_ALIAS}"
+            export ANDROID_KEY_PASSWORD="${SECRET_KEY_PASS}"
+          fi
+          flutter pub get
+          flutter test
+          flutter build apk --release --split-per-abi \
+            --build-name="${VERSION}" \
+            --build-number="${BUILD_NUMBER}"
+
+      - name: Verify apksigner on all split APKs and generate SHA256SUMS.txt
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/hophk_release_apks"
+          rm -rf "${OUT_DIR}"
+          mkdir -p "${OUT_DIR}"
+
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n1)"
+          if [ -z "${APKSIGNER}" ] || [ ! -x "${APKSIGNER}" ]; then
+            echo "ERROR: apksigner not found under ${ANDROID_HOME}/build-tools" >&2
+            exit 1
+          fi
+
+          for ABI in arm64-v8a armeabi-v7a x86_64; do
+            SRC="app/build/app/outputs/flutter-apk/app-${ABI}-release.apk"
+            if [ ! -f "${SRC}" ]; then
+              echo "ERROR: Missing expected split APK: ${SRC}" >&2
+              exit 1
+            fi
+            DST="${OUT_DIR}/hophk-${VERSION}+${BUILD_NUMBER}-${ABI}.apk"
+            cp "${SRC}" "${DST}"
+            CERT_OUT="$("${APKSIGNER}" verify --verbose --print-certs "${DST}")"
+            echo "=== apksigner verify PASS: $(basename "${DST}") ==="
+            echo "${CERT_OUT}" | grep -E "Verifies|Signer #1 certificate DN|Signer #1 certificate SHA-256"
+            if echo "${CERT_OUT}" | grep -q "CN=Android Debug"; then
+              echo "ERROR: Refusing release signed with Android Debug key!" >&2
+              exit 1
+            fi
+          done
+
+          (cd "${OUT_DIR}" && sha256sum hophk-*.apk > SHA256SUMS.txt)
+          cat "${OUT_DIR}/SHA256SUMS.txt"
+
+      - name: Clean up temporary keystore from runner (always)
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          KS_PATH="${RUNNER_TEMP}/hophk-release.jks"
+          if [ -f "${KS_PATH}" ]; then
+            shred -u "${KS_PATH}" 2>/dev/null || rm -f "${KS_PATH}"
+            echo "Temporary keystore removed."
+          fi
+
+      - name: Publish immutable GitHub Release (live only, dry_run=false)
+        if: ${{ inputs.dry_run == false }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          USED_EPHEMERAL: ${{ steps.signing.outputs.used_ephemeral }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${USED_EPHEMERAL}" = "true" ]; then
+            echo "ERROR: Refusing to publish a release signed with an ephemeral keystore!" >&2
+            exit 1
+          fi
+          OUT_DIR="${RUNNER_TEMP}/hophk_release_apks"
+          gh release create "${RELEASE_TAG}" \
+            "${OUT_DIR}/hophk-${VERSION}+${BUILD_NUMBER}-arm64-v8a.apk" \
+            "${OUT_DIR}/hophk-${VERSION}+${BUILD_NUMBER}-armeabi-v7a.apk" \
+            "${OUT_DIR}/hophk-${VERSION}+${BUILD_NUMBER}-x86_64.apk" \
+            "${OUT_DIR}/SHA256SUMS.txt" \
+            --target "${GITHUB_SHA}" \
+            --title "HopHK Transit ${RELEASE_TAG}" \
+            --notes "Signed split-ABI release APKs for HopHK Transit ${RELEASE_TAG} (versionCode=${BUILD_NUMBER}). Verify checksums with SHA256SUMS.txt."

@@ -15,6 +15,9 @@ __pycache__/
 # Local secrets / keys
 *.pem
 *.key
+*.jks
+*.keystore
+key.properties
 !pipeline/keys/public_keys.json
 
 # OS / editor

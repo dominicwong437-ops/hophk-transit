@@ -1,0 +1,21 @@
+# Map packs & large build artifacts (never commit binaries)
+*.pmtiles
+*.pmtiles.tmp
+*.mbtiles
+build/
+dist/
+out/map/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Local secrets / keys
+*.pem
+*.key
+!pipeline/keys/public_keys.json
+
+# OS / editor
+.DS_Store

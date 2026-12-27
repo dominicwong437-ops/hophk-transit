@@ -1,6 +1,6 @@
 # HopHK Transit — Project State
 
-- **last_seq:** 55 (room `DWZpShJrE598`; prior rooms `BkdeeBU6RLb1` closed at seq 60, `UtflIiO0IsYI` handover-archived at seq 85, `66YxwAI1DENA` closed at seq 54, `8KuLXDDOrzyh` closed at seq 40)
+- **last_seq:** 59 (room `DWZpShJrE598`; prior rooms `BkdeeBU6RLb1` closed at seq 60, `UtflIiO0IsYI` handover-archived at seq 85, `66YxwAI1DENA` closed at seq 54, `8KuLXDDOrzyh` closed at seq 40)
 - **updated_at:** 2026-12-27
 
 ## Locked Decisions
@@ -63,4 +63,6 @@
 | T25d | Isolated ferry variant supplement (`ferry_variant_seed.json`, `ferry_variant_source` + `ferry_variant` DDL v3, segment keys, TD `service_details` durations, `7007`/`7009` `FAST`, `7014` PC↔HLC null round-trip) | PASS / CLOSED (`19e6b75`, dual PASS `DWZpShJrE598 seq 27–28`) |
 | T25e | Ferry variant wiring: `td_service_details` provenance tidy, optional `ferry_variant` loader (v2 LKG safe), competing `7005` `ORD`/`FAST` legs + `DELUXE` JoyYou-excluded option, `7014` segment guard, UI `快船`/`普通船` + `豪華位` | PASS / CLOSED (`2443ea7`, dual PASS `DWZpShJrE598 seq 30+32`) |
 | T25f | Star Ferry upper/lower deck (`7030` `UPPER`/`LOWER` Mon–Fri `$5.0/$4.0`, Sat–Sun–PH `$6.5/$5.6`; `7031` upper-only `$5.0/$6.5`), DDL v3 `fare_class` CHECK, router `LOWER` cheapest + `上層 HK$X.X` line; `2027-01-25` increase flagged in seed gaps | PASS / CLOSED (`03e525a`, dual PASS `DWZpShJrE598 seq 35–36`) |
-| T26 | `bbi-direction-alias-seed.json` (`3a2248c`, 2,541,173 B), ETL `[op]`-prefix & pipe/`<BR>` normalise, `stop_group_overrides.json` w/ 500m distance guard, BBI direction resolver (blocks ambiguous/bare/agnostic keys), `searchStops` dedup by `stop_group` | IN REVIEW (`DWZpShJrE598`; NO v3 publish, NO `.pmtiles`) |
+| T26 | `bbi-direction-alias-seed.json` (`3a2248c`, 2,541,173 B), ETL `[op]`-prefix & pipe/`<BR>` normalise, `stop_group_overrides.json` w/ 500m distance guard, BBI Pass 0 `from_dest_text` resolver (blocks ambiguous/bare/agnostic keys, infers `O`/`I` bound via `route.dest_zh`, prod parsers wired), `searchStops` dedup by `stop_group` | PASS / CLOSED (`76637d6`, dual PASS `DWZpShJrE598 seq 52–54`) |
+| T27a | Offline map design & spike (`docs/OFFLINE_MAP_AUDIT.md` §5: OSM ODbL + Protomaps v4, bbox `[113.82,22.14,114.45,22.58]`, `z10–z15` cap `z14` if >40MB, `flutter_map`+`vector_map_tiles_pmtiles`, UX/manifest spec; doc-only) | PASS / CLOSED (`b1e7445`, Doll gate approved `DWZpShJrE598 seq 58–59`) |
+| T27b | HK Protomaps v4 `.pmtiles` dry-run builder (`pipeline/map/build_pmtiles.py`, `.gitignore`, `test_t27b_build_pmtiles.py`); measured `z10–z15` `37,094,769 B` (`37.09 MB` <= 40 MB cap, 3,468 tiles, 5/5 landmarks ok; NO binary in git, NO publish) | IN REVIEW (`DWZpShJrE598`) |

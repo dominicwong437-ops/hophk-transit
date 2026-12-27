@@ -1347,6 +1347,63 @@ def build_database(
                     int(fv_summary.get("variant_count", 0)),
                 ),
             )
+        mtr_exits_seed = Path(__file__).resolve().parent / "data" / "mtr_exits_csdi.json"
+        if mtr_exits_seed.is_file():
+            try:
+                mtr_payload = json.loads(mtr_exits_seed.read_text(encoding="utf-8"))
+                exits_rows = mtr_payload.get("exits", [])
+                inserted = 0
+                quarantined = 0
+                covered_stations: set[str] = set()
+                seen_keys: set[tuple[str, str]] = set()
+                for row in exits_rows:
+                    scode = str(row.get("station_code") or "").strip().upper()
+                    ecode = str(row.get("exit_code") or "").strip().upper()
+                    try:
+                        lat = float(row["lat"])
+                        lon = float(row["lon"])
+                    except (KeyError, TypeError, ValueError):
+                        quarantined += 1
+                        continue
+                    if (
+                        not scode
+                        or not ecode
+                        or not (22.1 <= lat <= 22.6 and 113.8 <= lon <= 114.5)
+                        or (scode, ecode) in seen_keys
+                    ):
+                        quarantined += 1
+                        continue
+                    seen_keys.add((scode, ecode))
+                    floor = row.get("floor")
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO mtr_exit (station_code, exit_code, lat, lon, floor)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (scode, ecode, lat, lon, str(floor) if floor else None),
+                    )
+                    inserted += 1
+                    covered_stations.add(scode)
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+                    VALUES (?, ?, ?, ?, 0)
+                    """,
+                    ("mtr_exit", dv, built_at, inserted),
+                )
+            except Exception as exc:
+                err_msg = str(exc)[:200]
+                print(
+                    f"[build_db] WARNING: mtr_exit supplement degraded: {err_msg}",
+                    file=sys.stderr,
+                )
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+                    VALUES (?, ?, ?, ?, 0)
+                    """,
+                    ("mtr_exit_degraded", dv, built_at, 0),
+                )
         rebuild_search_and_spatial_indexes(conn)
         conn.execute("PRAGMA journal_mode = DELETE;")
         conn.commit()

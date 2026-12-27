@@ -17,6 +17,7 @@ import '../eta/tram_ferry_mappings.dart';
 import '../places/place_models.dart';
 import '../places/place_search_service.dart';
 import '../reminders/journey_reminder_service.dart';
+import '../routing/mtr_exit_recommender.dart';
 import '../routing/routing.dart';
 import '../routing/sqlite_routing_loader.dart';
 import 'theme.dart';
@@ -292,6 +293,16 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
               SizedBox(height: 4),
               Text(
                 'Estimated arrival (est. HH:MM) = catchable boarding ETA or departure + modelled in-vehicle time. Alighting-stop next-bus lists are never shown as your bus arrival. Stale ETAs are never used to filter departures.',
+              ),
+              SizedBox(height: 12),
+              Text(
+                'MTR Exit Coordinates',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              SizedBox(height: 4),
+              Text(
+                kMtrExitAttribution,
+                key: Key('planner_mtr_exit_attribution'),
               ),
             ],
           ),

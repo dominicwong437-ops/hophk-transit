@@ -19,11 +19,11 @@ def test_real_seed_loads_and_central_cheung_chau_ord_vs_fast_golden():
     assert report["by_confidence"] == {"operator_web": report["variant_count"]}
     assert set(report["by_route"].keys()) == {"7005", "7006", "7007", "7008", "7009", "7014"}
 
-    # All official effective_from dates updated to 2026-04-01
+    # All official effective_from dates updated (2026-04-01; sunferry_mw 2026-08-10 per TD)
     eff_dates = conn.execute(
         "SELECT source_url, effective_from FROM ferry_variant_source"
     ).fetchall()
-    assert all(eff == "2026-04-01" for _, eff in eff_dates), eff_dates
+    assert all(eff in ("2026-04-01", "2026-08-10") for _, eff in eff_dates), eff_dates
 
     # Every row has non-empty from_stop_code and to_stop_code
     empty_segs = conn.execute(
@@ -59,19 +59,38 @@ def test_real_seed_loads_and_central_cheung_chau_ord_vs_fast_golden():
     ).fetchall()
     assert mw_variants == [("FAST", "STD")]
 
-    # Central -> Peng Chau (7007) relabelled FAST eff 2026-04-01
-    pc_variants = conn.execute(
-        "SELECT DISTINCT variant_code, fare_class FROM ferry_variant WHERE route_code='7007'"
+    # Central -> Peng Chau (7007) relabelled FAST w/ TD 25-30m (1500-1800s)
+    pc_rows = conn.execute(
+        "SELECT DISTINCT variant_code, fare_class, duration_min_sec, duration_max_sec "
+        "FROM ferry_variant WHERE route_code='7007'"
     ).fetchall()
-    assert pc_variants == [("FAST", "STD")]
+    assert pc_rows == [("FAST", "STD", 1500, 1800)]
 
-    # 7014 scoped strictly to Peng Chau <-> Hei Ling Chau (101109 <-> 101324), NOT Central (101108)
+    # Central -> Sok Kwu Wan (7008) w/ TD 30-40m (1800-2400s)
+    skw_rows = conn.execute(
+        "SELECT DISTINCT variant_code, fare_class, duration_min_sec, duration_max_sec "
+        "FROM ferry_variant WHERE route_code='7008'"
+    ).fetchall()
+    assert skw_rows == [("ORD", "STD", 1800, 2400)]
+
+    # Central -> Yung Shue Wan (7009) FAST w/ TD ~27m (1620s)
+    ysw_rows = conn.execute(
+        "SELECT DISTINCT variant_code, fare_class, duration_min_sec, duration_max_sec "
+        "FROM ferry_variant WHERE route_code='7009'"
+    ).fetchall()
+    assert ysw_rows == [("FAST", "STD", 1620, 1620)]
+
+    # 7014 scoped strictly to Peng Chau <-> Hei Ling Chau (101109 <-> 101324); TD publishes round-trip only
     hlc_segs = set(
         conn.execute(
-            "SELECT bound, from_stop_code, to_stop_code FROM ferry_variant WHERE route_code='7014'"
+            "SELECT bound, from_stop_code, to_stop_code, duration_min_sec, duration_max_sec "
+            "FROM ferry_variant WHERE route_code='7014'"
         ).fetchall()
     )
-    assert hlc_segs == {("O", "101109", "101324"), ("I", "101324", "101109")}
+    assert hlc_segs == {
+        ("O", "101109", "101324", None, None),
+        ("I", "101324", "101109", None, None),
+    }
     conn.close()
 
 

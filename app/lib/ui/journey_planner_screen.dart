@@ -1057,6 +1057,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                       onShowInfo: _showInfoDialog,
                       typhoonAdvisory: entries[i].adv,
                       initiallyExpanded: i == 0,
+                      mtrExitsByStation: _mtrExitsByStation,
+                      walkSpeedMps: _walkSpeedMps,
+                      targetLat: _destination?.lat,
+                      targetLon: _destination?.lon,
                       leaveByBufferMin: _leaveByBufferMin,
                       onChangeLeaveByBuffer: (delta) {
                         setState(() {
@@ -1148,6 +1152,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                         isPublicHoliday: _isPublicHoliday,
                         isDepartNow: departNow,
                         onShowInfo: _showInfoDialog,
+                        mtrExitsByStation: _mtrExitsByStation,
+                        walkSpeedMps: _walkSpeedMps,
+                        targetLat: _destination?.lat,
+                        targetLon: _destination?.lon,
                         isFallback: true,
                       ),
                       if (i + 1 < result.fallbackItineraries.length)
@@ -1443,6 +1451,10 @@ class _ItineraryCard extends StatelessWidget {
     this.onChangeLeaveByBuffer,
     this.onRemindMe,
     this.onSetLeaveByAlarm,
+    this.mtrExitsByStation = const {},
+    this.walkSpeedMps = AppPreferencesController.defaultWalkSpeedMps,
+    this.targetLat,
+    this.targetLon,
   });
 
   final int index;
@@ -1462,6 +1474,10 @@ class _ItineraryCard extends StatelessWidget {
   final ValueChanged<int>? onChangeLeaveByBuffer;
   final ValueChanged<JourneyItinerary>? onRemindMe;
   final ValueChanged<JourneyItinerary>? onSetLeaveByAlarm;
+  final Map<String, List<MtrExitPoint>> mtrExitsByStation;
+  final double walkSpeedMps;
+  final double? targetLat;
+  final double? targetLon;
 
   @override
   Widget build(BuildContext context) {
@@ -1663,6 +1679,7 @@ class _ItineraryCard extends StatelessWidget {
               itinerary.legs[i],
               etaEvals: etaEvals,
               isLast: i + 1 == itinerary.legs.length,
+              nextLeg: i + 1 < itinerary.legs.length ? itinerary.legs[i + 1] : null,
             ),
           const SizedBox(height: 8),
           _buildFareBreakdown(itinerary),
@@ -1880,11 +1897,46 @@ class _ItineraryCard extends StatelessWidget {
     );
   }
 
+  String _mtrExitChipLabel(TransitLeg tLeg, JourneyLeg? nextLeg) {
+    final g = graph;
+    if (g == null) return 'Exit (est.)';
+    final alightingStop = g.stops[tLeg.toStopUid];
+    if (alightingStop == null) return 'Exit (est.)';
+    final code = WalkModel.normalizeRailStationCode(alightingStop);
+    final exits = mtrExitsByStation[code] ?? const <MtrExitPoint>[];
+    if (exits.isEmpty) return 'Exit (est.)';
+
+    double? tgtLat;
+    double? tgtLon;
+    if (nextLeg is WalkLeg) {
+      final dest = g.stops[nextLeg.toId];
+      tgtLat = dest?.lat;
+      tgtLon = dest?.lon;
+    } else if (nextLeg is TransitLeg) {
+      final nextOrigin = g.stops[nextLeg.fromStopUid];
+      tgtLat = nextOrigin?.lat;
+      tgtLon = nextOrigin?.lon;
+    }
+    tgtLat ??= targetLat;
+    tgtLon ??= targetLon;
+    if (tgtLat == null || tgtLon == null) return 'Exit (est.)';
+
+    return recommendMtrExit(
+      targetLat: tgtLat,
+      targetLon: tgtLon,
+      centroidLat: alightingStop.lat,
+      centroidLon: alightingStop.lon,
+      exits: exits,
+      walkSpeedMps: walkSpeedMps,
+    ).label;
+  }
+
   Widget _buildTimelineLeg(
     BuildContext context,
     JourneyLeg leg, {
     required Map<String, LegEtaEvaluation> etaEvals,
     required bool isLast,
+    JourneyLeg? nextLeg,
   }) {
     if (leg is WalkLeg) {
       return Padding(
@@ -2042,9 +2094,9 @@ class _ItineraryCard extends StatelessWidget {
                           color: const Color(0xFFFEF3C7),
                           borderRadius: BorderRadius.circular(4),
                         ),
-                        child: const Text(
-                          'Exit (est.)',
-                          style: TextStyle(
+                        child: Text(
+                          _mtrExitChipLabel(tLeg, nextLeg),
+                          style: const TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w700,
                             color: Color(0xFF92400E),

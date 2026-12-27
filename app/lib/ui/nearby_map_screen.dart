@@ -16,12 +16,15 @@ import 'dart:math' as math;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vector_map_tiles/vector_map_tiles.dart';
+import 'package:vector_map_tiles_pmtiles/vector_map_tiles_pmtiles.dart';
 
 import '../config/app_config.dart';
 import '../data/models.dart';
 import '../data/transit_repository.dart';
 import '../eta/eta_coordinator.dart';
 import '../map/location_provider.dart';
+import '../map/offline_map_manager.dart';
 import '../map/stop_clusterer.dart';
 import '../places/place_models.dart';
 import '../places/place_search_service.dart';
@@ -147,6 +150,7 @@ class NearbyMapScreen extends StatefulWidget {
     this.initialZoom = AppConfig.mapDefaultZoom,
     this.nearbyRadiusMeters = 1200.0,
     this.enableTiles = true,
+    this.offlineMapManager,
   });
 
   final TransitRepository repository;
@@ -170,6 +174,9 @@ class NearbyMapScreen extends StatefulWidget {
   final double nearbyRadiusMeters;
   final bool enableTiles;
 
+  /// Optional opt-in offline HK Protomaps v4 `.pmtiles` pack manager (T27c).
+  final OfflineMapManager? offlineMapManager;
+
   @override
   State<NearbyMapScreen> createState() => _NearbyMapScreenState();
 }
@@ -178,7 +185,11 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
   final MapController _mapController = MapController();
   late final LocationProvider _locationProvider;
   late final PlaceSearchService _placeSearchService;
+  late final OfflineMapManager _offlineMapManager;
   TileProvider? _ownedTileProvider;
+  PmTilesVectorTileProvider? _pmTilesProvider;
+  String? _loadedPmTilesPath;
+  bool _pmTilesOpenFailed = false;
 
   late LatLng _center;
   late double _zoom;
@@ -204,6 +215,8 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
     _locationProvider =
         widget.locationProvider ?? const GeolocatorLocationProvider();
     _placeSearchService = widget.placeSearchService ?? PlaceSearchService();
+    _offlineMapManager = widget.offlineMapManager ?? OfflineMapManager();
+    _offlineMapManager.addListener(_onOfflineMapChanged);
     _center = widget.initialCenter;
     _zoom = widget.initialZoom;
     if (widget.enableTiles && widget.tileProvider == null) {
@@ -215,12 +228,53 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
         ),
       );
     }
+    if (widget.offlineMapManager == null) {
+      unawaited(_offlineMapManager.initialize());
+    } else {
+      _syncPmTilesProvider();
+    }
     _refreshStops();
+  }
+
+  void _onOfflineMapChanged() {
+    _syncPmTilesProvider();
+    if (mounted) setState(() {});
+  }
+
+  void _syncPmTilesProvider() {
+    final st = _offlineMapManager.state;
+    if (!st.isReady || st.packPath == null) {
+      _pmTilesProvider = null;
+      _loadedPmTilesPath = null;
+      _pmTilesOpenFailed = false;
+      return;
+    }
+    if (_loadedPmTilesPath == st.packPath && _pmTilesProvider != null) return;
+    final path = st.packPath!;
+    _loadedPmTilesPath = path;
+    _pmTilesOpenFailed = false;
+    unawaited(
+      PmTilesVectorTileProvider.fromSource(path).then((provider) {
+        if (!mounted || _loadedPmTilesPath != path) return;
+        setState(() {
+          _pmTilesProvider = provider;
+          _pmTilesOpenFailed = false;
+        });
+      }).catchError((_) {
+        if (!mounted || _loadedPmTilesPath != path) return;
+        setState(() {
+          _pmTilesProvider = null;
+          _pmTilesOpenFailed = true;
+        });
+      }),
+    );
   }
 
   @override
   void dispose() {
     _moveDebounce?.cancel();
+    _offlineMapManager.removeListener(_onOfflineMapChanged);
+    if (widget.offlineMapManager == null) _offlineMapManager.dispose();
     if (widget.placeSearchService == null) _placeSearchService.dispose();
     _ownedTileProvider?.dispose();
     _mapController.dispose();
@@ -563,14 +617,161 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
     );
   }
 
+  Future<void> _showOfflineMapSheet() async {
+    OfflineMapManifest? latestManifest = _offlineMapManager.state.manifest;
+    String? sheetError;
+    bool checking = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => ListenableBuilder(
+          listenable: _offlineMapManager,
+          builder: (ctx, _) {
+            final st = _offlineMapManager.state;
+            final isBusy = checking || st.status == OfflineMapStatus.downloading;
+            final sizeLabel = (st.manifest ?? latestManifest)?.sizeLabel ?? '<= 40 MB';
+
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.offline_pin, color: HopHkTheme.accentTeal),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Offline Vector Map · 離線地圖',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: HopHkTheme.primaryInk,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    switch (st.status) {
+                      OfflineMapStatus.ready =>
+                        'Installed ($sizeLabel)${st.manifest != null ? ' · v${st.manifest!.version}' : ''}',
+                      OfflineMapStatus.downloading =>
+                        'Downloading ${((st.progress ?? 0) * 100).toStringAsFixed(0)}%...',
+                      OfflineMapStatus.corrupt =>
+                        'Corrupt file — using transit grid fallback.',
+                      OfflineMapStatus.error =>
+                        'Error — using transit grid fallback.',
+                      OfflineMapStatus.absent =>
+                        'Default transit grid (0 MB · zero network).',
+                    },
+                    key: const Key('offline_map_sheet_status'),
+                    style: const TextStyle(fontSize: 13, color: Color(0xFF334155)),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Optional HK Protomaps v4 pack ($sizeLabel, z10–z15). Recommend Wi-Fi before downloading.',
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                  ),
+                  if (st.status == OfflineMapStatus.downloading) ...[
+                    const SizedBox(height: 8),
+                    LinearProgressIndicator(value: st.progress),
+                  ],
+                  if (sheetError != null || st.errorMessage != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      sheetError ?? st.errorMessage!,
+                      style: const TextStyle(fontSize: 12, color: Color(0xFFB91C1C)),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      FilledButton.icon(
+                        key: const Key('nearby_offline_map_download'),
+                        icon: const Icon(Icons.download, size: 16),
+                        label: Text(st.isReady ? 'Re-download' : 'Download ($sizeLabel)'),
+                        onPressed: isBusy
+                            ? null
+                            : () async {
+                                setSheetState(() {
+                                  checking = true;
+                                  sheetError = null;
+                                });
+                                try {
+                                  final m = await _offlineMapManager.fetchManifest();
+                                  latestManifest = m;
+                                  setSheetState(() => checking = false);
+                                  await _offlineMapManager.downloadPack(m);
+                                } catch (e) {
+                                  setSheetState(() {
+                                    checking = false;
+                                    sheetError = 'Could not fetch map manifest: $e';
+                                  });
+                                }
+                              },
+                      ),
+                      if (st.isReady || st.status == OfflineMapStatus.corrupt)
+                        OutlinedButton.icon(
+                          key: const Key('nearby_offline_map_delete'),
+                          icon: const Icon(Icons.delete_outline, size: 16),
+                          label: const Text('Remove offline map'),
+                          onPressed: isBusy
+                              ? null
+                              : () async {
+                                  await _offlineMapManager.deletePack();
+                                },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    AppConfig.offlineMapAttributionLabel,
+                    style: TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final activeTileProvider = widget.tileProvider ?? _ownedTileProvider;
+    final offlineSt = _offlineMapManager.state;
+    final usePmTiles = offlineSt.isReady && _pmTilesProvider != null && !_pmTilesOpenFailed;
+    final showOfflineBadge = !usePmTiles &&
+        (offlineSt.status == OfflineMapStatus.corrupt ||
+            _pmTilesOpenFailed ||
+            !widget.enableTiles ||
+            _tileErrorSeen);
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Nearby Stops & Map'),
         actions: [
+          IconButton(
+            key: const Key('nearby_offline_map_button'),
+            tooltip: 'Offline map',
+            icon: Icon(
+              usePmTiles ? Icons.offline_pin : Icons.download_for_offline_outlined,
+            ),
+            onPressed: _showOfflineMapSheet,
+          ),
           IconButton(
             key: const Key('nearby_search_button'),
             tooltip: 'Search stop or place',
@@ -657,7 +858,15 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                     onMapEvent: _onMapEvent,
                   ),
                   children: [
-                    if (widget.enableTiles && activeTileProvider != null)
+                    if (usePmTiles)
+                      VectorTileLayer(
+                        theme: ProtomapsThemes.lightV4(),
+                        tileProviders: TileProviders({
+                          'protomaps': _pmTilesProvider!,
+                        }),
+                        maximumZoom: 18,
+                      )
+                    else if (widget.enableTiles && activeTileProvider != null)
                       TileLayer(
                         urlTemplate: widget.tileUrlTemplate,
                         userAgentPackageName:
@@ -753,9 +962,13 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                       borderRadius: BorderRadius.circular(4),
                       border: Border.all(color: HopHkTheme.cardBorder),
                     ),
-                    child: const Text(
-                      AppConfig.mapTileAttributionLabel,
-                      style: TextStyle(
+                    child: Text(
+                      usePmTiles
+                          ? (offlineSt.manifest?.attribution ??
+                              AppConfig.offlineMapAttributionLabel)
+                          : AppConfig.mapTileAttributionLabel,
+                      key: const Key('nearby_map_attribution'),
+                      style: const TextStyle(
                         fontSize: 10,
                         color: Color(0xFF334155),
                         fontWeight: FontWeight.w500,
@@ -763,6 +976,31 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                     ),
                   ),
                 ),
+                if (showOfflineBadge)
+                  Positioned(
+                    bottom: 6,
+                    left: 6,
+                    child: Container(
+                      key: const Key('nearby_offline_map_badge'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF7ED).withValues(alpha: 0.95),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: const Color(0xFFFDBA74)),
+                      ),
+                      child: const Text(
+                        AppConfig.offlineMapFallbackBadge,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF9A3412),
+                        ),
+                      ),
+                    ),
+                  ),
                 Positioned(
                   top: 8,
                   left: 8,
@@ -779,7 +1017,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                     child: Text(
                       'Zoom ${_zoom.toStringAsFixed(1)} · '
                       '${_zoom >= kExactPoleZoomThreshold ? 'Exact poles' : 'Clustered'}'
-                      '${!widget.enableTiles || _tileErrorSeen ? ' · Offline grid' : ''}',
+                      '${usePmTiles ? ' · Offline map' : (showOfflineBadge ? ' · Offline grid' : '')}',
                       style: const TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,

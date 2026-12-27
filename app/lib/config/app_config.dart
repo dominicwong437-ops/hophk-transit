@@ -42,6 +42,16 @@ class AppConfig {
   static const double mapDefaultCenterLon = 114.1772;
   static const double mapDefaultZoom = 13.0;
 
+  /// Opt-in offline HK Protomaps v4 `.pmtiles` pack config (T27c).
+  /// Default state is Option E procedural grid (`0 MB`, zero network).
+  static const String offlineMapManifestUrl =
+      'https://dominicwong437-ops.github.io/hophk-transit/v1/offline_map_manifest.json';
+  static const String offlineMapAttributionLabel =
+      '© OpenStreetMap contributors · Basemap © Protomaps';
+  static const String offlineMapFallbackBadge =
+      'Offline map · 離線地圖（僅顯示車站）';
+  static const int offlineMapDefaultMaxBytes = 40 * 1000 * 1000; // 40 MB
+
   /// Exact pinned Ed25519 public key registry from `pipeline/keys/public_keys.json`.
   static const Map<String, Object> pinnedPublicKeysJson = {
     'version': 1,

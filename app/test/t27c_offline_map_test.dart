@@ -1,0 +1,244 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hophk_transit/config/app_config.dart';
+import 'package:hophk_transit/data/database_manager.dart';
+import 'package:hophk_transit/data/transit_repository.dart';
+import 'package:hophk_transit/eta/eta_coordinator.dart';
+import 'package:hophk_transit/map/offline_map_manager.dart';
+import 'package:hophk_transit/ui/nearby_map_screen.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+Uint8List _fakePmTilesV3({int extraBytes = 64}) {
+  final bytes = Uint8List(127 + extraBytes);
+  final magic = utf8.encode('PMTiles');
+  bytes.setRange(0, magic.length, magic);
+  bytes[7] = 3; // spec version 3
+  return bytes;
+}
+
+OfflineMapManifest _manifestFor(Uint8List payload, {String? shaOverride, int? bytesOverride}) {
+  return OfflineMapManifest(
+    schemaVersion: 1,
+    packId: 'hk-protomaps-v1',
+    version: '20261226',
+    url: 'https://example.com/hk_z10_z15.pmtiles',
+    bytes: bytesOverride ?? payload.length,
+    sha256: shaOverride ?? sha256.convert(payload).toString(),
+    bbox: const [113.82, 22.14, 114.45, 22.58],
+    minZoom: 10,
+    maxZoom: 15,
+    schema: 'protomaps-v4',
+    attribution: AppConfig.offlineMapAttributionLabel,
+    licence: 'ODbL 1.0',
+  );
+}
+
+Future<DatabaseManager> _createMinimalDb(Directory dir) async {
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+  final seedBytes = await File('assets/seed/hophk_seed.db').readAsBytes();
+  final dm = DatabaseManager(
+    dbFactory: databaseFactoryFfi,
+    rootDirectory: dir,
+    seedBytesLoader: () async => seedBytes,
+  );
+  await dm.initialize();
+  return dm;
+}
+
+void main() {
+  late Directory tempDir;
+
+  setUp(() async {
+    tempDir = await Directory.systemTemp.createTemp('hophk_t27c_');
+  });
+
+  tearDown(() async {
+    if (await tempDir.exists()) {
+      await tempDir.delete(recursive: true);
+    }
+  });
+
+  test('default state is absent with zero network calls', () async {
+    var requests = 0;
+    final client = MockClient((_) async {
+      requests++;
+      return http.Response('unexpected', 500);
+    });
+    final mgr = OfflineMapManager(
+      mapsDirProvider: () async => Directory(p.join(tempDir.path, 'maps')),
+      client: client,
+    );
+    await mgr.initialize();
+    expect(mgr.state.status, OfflineMapStatus.absent);
+    expect(mgr.state.isReady, isFalse);
+    expect(requests, 0);
+    mgr.dispose();
+  });
+
+  test('opt-in download verifies bytes + sha256 and atomically swaps', () async {
+    final payload = _fakePmTilesV3(extraBytes: 256);
+    final manifest = _manifestFor(payload);
+    final mapsDir = Directory(p.join(tempDir.path, 'maps'));
+
+    final client = MockClient.streaming((req, _) async {
+      return http.StreamedResponse(Stream.value(payload), 200);
+    });
+    final mgr = OfflineMapManager(
+      mapsDirProvider: () async => mapsDir,
+      client: client,
+    );
+    await mgr.initialize();
+    final ok = await mgr.downloadPack(manifest);
+    expect(ok, isTrue);
+    expect(mgr.state.status, OfflineMapStatus.ready);
+    expect(mgr.state.attributionLabel, AppConfig.offlineMapAttributionLabel);
+    expect(await File(p.join(mapsDir.path, OfflineMapManager.packFileName)).exists(), isTrue);
+    expect(await File(p.join(mapsDir.path, OfflineMapManager.tmpFileName)).exists(), isFalse);
+    mgr.dispose();
+  });
+
+  test('sha256 mismatch rejects download, cleans .tmp, preserves prior pack', () async {
+    final goodPayload = _fakePmTilesV3(extraBytes: 128);
+    final goodManifest = _manifestFor(goodPayload);
+    final mapsDir = Directory(p.join(tempDir.path, 'maps'));
+
+    var serveBad = false;
+    final badPayload = _fakePmTilesV3(extraBytes: 128)..[100] = 0xFF;
+    final client = MockClient.streaming((req, _) async {
+      return http.StreamedResponse(Stream.value(serveBad ? badPayload : goodPayload), 200);
+    });
+    final mgr = OfflineMapManager(
+      mapsDirProvider: () async => mapsDir,
+      client: client,
+    );
+
+    // Seed valid pack first.
+    expect(await mgr.downloadPack(goodManifest), isTrue);
+    expect(mgr.state.status, OfflineMapStatus.ready);
+
+    // Now serve corrupted bytes claiming the good SHA-256.
+    serveBad = true;
+    final ok = await mgr.downloadPack(goodManifest);
+    expect(ok, isFalse);
+    expect(mgr.state.status, OfflineMapStatus.ready); // prior pack preserved
+    expect(mgr.state.errorMessage, contains('SHA-256'));
+    expect(await File(p.join(mapsDir.path, OfflineMapManager.tmpFileName)).exists(), isFalse);
+    final storedBytes = await File(p.join(mapsDir.path, OfflineMapManager.packFileName)).readAsBytes();
+    expect(storedBytes, equals(goodPayload));
+    mgr.dispose();
+  });
+
+  test('byte count mismatch rejects download and cleans .tmp', () async {
+    final payload = _fakePmTilesV3(extraBytes: 64);
+    final manifest = _manifestFor(payload, bytesOverride: payload.length + 50);
+    final mapsDir = Directory(p.join(tempDir.path, 'maps'));
+
+    final client = MockClient.streaming((req, _) async {
+      return http.StreamedResponse(Stream.value(payload), 200);
+    });
+    final mgr = OfflineMapManager(
+      mapsDirProvider: () async => mapsDir,
+      client: client,
+    );
+    final ok = await mgr.downloadPack(manifest);
+    expect(ok, isFalse);
+    expect(mgr.state.status, OfflineMapStatus.error);
+    expect(mgr.state.errorMessage, contains('Size mismatch'));
+    expect(await File(p.join(mapsDir.path, OfflineMapManager.tmpFileName)).exists(), isFalse);
+    mgr.dispose();
+  });
+
+  test('corrupt file on disk sets corrupt status and deletePack returns absent', () async {
+    final mapsDir = Directory(p.join(tempDir.path, 'maps'));
+    await mapsDir.create(recursive: true);
+    final pack = File(p.join(mapsDir.path, OfflineMapManager.packFileName));
+    await pack.writeAsBytes(utf8.encode('NOT_A_VALID_PMTILES_ARCHIVE' * 10));
+
+    final mgr = OfflineMapManager(mapsDirProvider: () async => mapsDir);
+    await mgr.initialize();
+    expect(mgr.state.status, OfflineMapStatus.corrupt);
+    expect(mgr.state.isReady, isFalse);
+
+    await mgr.deletePack();
+    expect(mgr.state.status, OfflineMapStatus.absent);
+    expect(await pack.exists(), isFalse);
+    mgr.dispose();
+  });
+
+  testWidgets('NearbyMapScreen shows Option E fallback badge, offline sheet, and Wi-Fi advisory', (tester) async {
+    late Directory dbDir;
+    late Directory mapsDir;
+    late DatabaseManager dm;
+    late OfflineMapManager mgr;
+
+    await tester.runAsync(() async {
+      dbDir = Directory(p.join(tempDir.path, 'db'));
+      await dbDir.create(recursive: true);
+      mapsDir = Directory(p.join(tempDir.path, 'maps'));
+      await mapsDir.create(recursive: true);
+      // Write corrupt pack to verify corrupt fallback badge + remove button.
+      await File(p.join(mapsDir.path, OfflineMapManager.packFileName))
+          .writeAsBytes(utf8.encode('CORRUPT' * 30));
+
+      dm = await _createMinimalDb(dbDir);
+      mgr = OfflineMapManager(mapsDirProvider: () async => mapsDir);
+      await mgr.initialize();
+    });
+
+    final repo = TransitRepository(dm);
+    final eta = EtaCoordinator();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NearbyMapScreen(
+          repository: repo,
+          etaCoordinator: eta,
+          onSetPlannerOrigin: (_) {},
+          onSetPlannerDestination: (_) {},
+          enableTiles: false,
+          offlineMapManager: mgr,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pump();
+
+    expect(find.byKey(const Key('nearby_offline_map_badge')), findsOneWidget);
+    expect(find.text(AppConfig.offlineMapFallbackBadge), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('nearby_offline_map_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Wi-Fi'), findsOneWidget);
+    expect(find.byKey(const Key('nearby_offline_map_download')), findsOneWidget);
+    expect(find.byKey(const Key('nearby_offline_map_delete')), findsOneWidget);
+    expect(find.text(AppConfig.offlineMapAttributionLabel), findsOneWidget);
+
+    final deleteBtn = tester.widget<OutlinedButton>(
+      find.byKey(const Key('nearby_offline_map_delete')),
+    );
+    await tester.runAsync(() async {
+      deleteBtn.onPressed!();
+      for (var i = 0; i < 20 && mgr.state.status != OfflineMapStatus.absent; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(mgr.state.status, OfflineMapStatus.absent);
+    expect(find.textContaining('Default transit grid (0 MB'), findsOneWidget);
+
+    mgr.dispose();
+    await tester.runAsync(() => dm.close());
+  });
+}

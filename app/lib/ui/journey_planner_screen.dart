@@ -33,6 +33,13 @@ RoutingResult _runPlanInIsolate(
   return JourneyRouter(graph, walkPenalties: walkPenalties).plan(query);
 }
 
+/// Top-level isolate dispatcher so the closure passed to [Isolate.run] captures
+/// ONLY the sendable [args] record and NEVER `State`/`BuildContext`/completers.
+Future<RoutingResult> planInIsolate(
+  (RoutingGraph, RoutingQuery, Map<String, WalkPenaltyProfile>) args,
+) =>
+    Isolate.run(() => _runPlanInIsolate(args));
+
 String _fmtDuration(int sec) {
   final mins = (sec / 60).ceil();
   if (mins < 60) return '$mins min';
@@ -518,7 +525,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       final RoutingResult res;
       if (graph.stops.length > 200) {
         final pen = _walkPenalties;
-        res = await Isolate.run(() => _runPlanInIsolate((graph, query, pen)));
+        res = await planInIsolate((graph, query, pen));
       } else {
         res = JourneyRouter(graph, walkPenalties: _walkPenalties).plan(query);
       }
@@ -536,11 +543,12 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       } else {
         _stopEtaRefreshTimer();
       }
-    } catch (e) {
+    } catch (e, st) {
+      debugPrint('[JourneyPlanner] planning failed: $e\n$st');
       if (!mounted || gen != _planGen) return;
       setState(() {
         _planning = false;
-        _error = 'Journey planning failed: $e';
+        _error = 'Unable to calculate routes right now. Please try again.';
       });
     }
   }
@@ -905,9 +913,24 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: Text(
-                _error!,
-                style: const TextStyle(color: Color(0xFF991B1B), fontWeight: FontWeight.w600),
+              child: Row(
+                key: const Key('planner_error_banner'),
+                children: [
+                  Expanded(
+                    child: Text(
+                      _error!,
+                      style: const TextStyle(
+                        color: Color(0xFF991B1B),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    key: const Key('planner_error_retry_button'),
+                    onPressed: _planning ? null : _planJourney,
+                    child: const Text('Retry'),
+                  ),
+                ],
               ),
             ),
           if (_planning)

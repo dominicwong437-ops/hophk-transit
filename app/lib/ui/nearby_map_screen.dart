@@ -41,6 +41,13 @@ List<StopCluster> _clusterStopsInIsolate((List<TransitStop>, double) args) {
   return StopClusterer.cluster(stops, zoom: zoom);
 }
 
+/// Top-level isolate dispatcher so the closure passed to [Isolate.run] captures
+/// ONLY the sendable [args] record and NEVER `State`/`BuildContext`/completers.
+Future<List<StopCluster>> clusterStopsInIsolate(
+  (List<TransitStop>, double) args,
+) =>
+    Isolate.run(() => _clusterStopsInIsolate(args));
+
 class _ModeChipSpec {
   const _ModeChipSpec(this.code, this.label, this.icon);
   final String code;
@@ -312,7 +319,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
     double zoom,
   ) async {
     if (stops.length > _kIsolateClusterThreshold) {
-      return Isolate.run(() => _clusterStopsInIsolate((stops, zoom)));
+      return clusterStopsInIsolate((stops, zoom));
     }
     return StopClusterer.cluster(stops, zoom: zoom);
   }

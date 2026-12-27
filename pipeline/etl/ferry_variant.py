@@ -156,6 +156,8 @@ def load_ferry_variants_to_sqlite(
             continue
         route_code = str(v.get("route_code") or "").strip().upper()
         bound = str(v.get("bound") or "").strip().upper()
+        from_stop_code = str(v.get("from_stop_code") or "").strip()
+        to_stop_code = str(v.get("to_stop_code") or "").strip()
         variant_code = str(v.get("variant_code") or "").strip().upper()
         fare_class = str(v.get("fare_class") or "").strip().upper()
         day_type = str(v.get("day_type") or "").strip().upper()
@@ -165,6 +167,9 @@ def load_ferry_variants_to_sqlite(
             continue
         if bound not in ALLOWED_BOUNDS:
             quarantine.append({"entity": "ferry_variant", "id": route_code, "reason": f"invalid_bound:{bound}"})
+            continue
+        if not from_stop_code or not to_stop_code:
+            quarantine.append({"entity": "ferry_variant", "id": route_code, "reason": "missing_stop_code"})
             continue
         if variant_code not in ALLOWED_VARIANTS:
             quarantine.append(
@@ -226,12 +231,14 @@ def load_ferry_variants_to_sqlite(
             )
             continue
 
-        key = (route_code, bound, variant_code, fare_class, day_type)
+        key = (route_code, bound, from_stop_code, to_stop_code, variant_code, fare_class, day_type)
         rank = CONFIDENCE_RANK[valid_sources[src_key]["confidence"]]
         row_dict = {
             "source_key": src_key,
             "route_code": route_code,
             "bound": bound,
+            "from_stop_code": from_stop_code,
+            "to_stop_code": to_stop_code,
             "variant_code": variant_code,
             "fare_class": fare_class,
             "day_type": day_type,
@@ -312,6 +319,8 @@ def load_ferry_variants_to_sqlite(
                 sid,
                 r["route_code"],
                 r["bound"],
+                r["from_stop_code"],
+                r["to_stop_code"],
                 r["variant_code"],
                 r["fare_class"],
                 r["day_type"],
@@ -331,11 +340,12 @@ def load_ferry_variants_to_sqlite(
         conn.executemany(
             """
             INSERT INTO ferry_variant (
-                source_id, route_code, bound, variant_code, fare_class, day_type,
+                source_id, route_code, bound, from_stop_code, to_stop_code,
+                variant_code, fare_class, day_type,
                 fare_full_cents, fare_half_cents, concession_eligible,
                 duration_min_sec, duration_max_sec, headway_min_sec,
                 first_time, last_time, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             rows_to_insert,
         )

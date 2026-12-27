@@ -32,6 +32,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from datetime import date, datetime, timezone
 from pathlib import Path
+import sys
 from typing import Any
 
 import yaml
@@ -1290,13 +1291,23 @@ def build_database(
                     ddl_path=ddl_path,
                 )
             except Exception as exc:
-                fv_summary = {"degraded": True, "error": str(exc)[:200], "variant_count": 0}
+                err_msg = str(exc)[:200]
+                print(
+                    f"[build_db] WARNING: ferry_variant supplement degraded: {err_msg}",
+                    file=sys.stderr,
+                )
+                fv_summary = {"degraded": True, "error": err_msg, "variant_count": 0}
             conn.execute(
                 """
                 INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
                 VALUES (?, ?, ?, ?, 0)
                 """,
-                ("ferry_variant", dv, built_at, int(fv_summary.get("variant_count", 0))),
+                (
+                    "ferry_variant_degraded" if fv_summary.get("degraded") else "ferry_variant",
+                    dv,
+                    built_at,
+                    int(fv_summary.get("variant_count", 0)),
+                ),
             )
         rebuild_search_and_spatial_indexes(conn)
         conn.execute("PRAGMA journal_mode = DELETE;")

@@ -263,6 +263,8 @@ CREATE TABLE IF NOT EXISTS ferry_variant (
     source_id INTEGER NOT NULL REFERENCES ferry_variant_source(source_id),
     route_code TEXT NOT NULL,
     bound TEXT NOT NULL CHECK (bound IN ('O', 'I')),
+    from_stop_code TEXT NOT NULL,
+    to_stop_code TEXT NOT NULL,
     variant_code TEXT NOT NULL CHECK (variant_code IN ('ORD', 'FAST')),
     fare_class TEXT NOT NULL CHECK (fare_class IN ('STD', 'DELUXE')),
     day_type TEXT NOT NULL CHECK (day_type IN ('WEEKDAY', 'SAT', 'SUN_PH')),
@@ -275,7 +277,7 @@ CREATE TABLE IF NOT EXISTS ferry_variant (
     first_time TEXT,
     last_time TEXT,
     notes TEXT,
-    UNIQUE (route_code, bound, variant_code, fare_class, day_type)
+    UNIQUE (route_code, bound, from_stop_code, to_stop_code, variant_code, fare_class, day_type)
 );
 CREATE INDEX IF NOT EXISTS idx_ferry_variant_route
-    ON ferry_variant(route_code, bound, day_type);
+    ON ferry_variant(route_code, bound, from_stop_code, to_stop_code, day_type);

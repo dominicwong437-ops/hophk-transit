@@ -33,6 +33,7 @@ class ItineraryTimelineLeg {
     this.nextDeparturesLabel,
     this.sectionFareNote,
     this.walkHint,
+    this.isTight = false,
     this.onTapStops,
   });
 
@@ -50,6 +51,7 @@ class ItineraryTimelineLeg {
   final String? nextDeparturesLabel;
   final String? sectionFareNote;
   final String? walkHint;
+  final bool isTight;
   final VoidCallback? onTapStops;
 }
 
@@ -534,6 +536,13 @@ class _TimelineLegRow extends StatelessWidget {
                           color: HopHkTheme.textSecondary,
                         ),
                       ),
+                      if (leg.isTight)
+                        const _TagPill(
+                          key: Key('timeline_tight_badge'),
+                          label: '時間緊迫',
+                          bg: Color(0xFFFEF3C7),
+                          fg: Color(0xFF92400E),
+                        ),
                       if (leg.stopCount != null && !leg.isWalk)
                         InkWell(
                           onTap: leg.onTapStops,
@@ -593,6 +602,7 @@ class _TimelineLegRow extends StatelessWidget {
 
 class _TagPill extends StatelessWidget {
   const _TagPill({
+    super.key,
     required this.label,
     required this.bg,
     required this.fg,

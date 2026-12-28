@@ -27,6 +27,7 @@ import '../routing/walk_penalty.dart';
 import 'route_detail_screen.dart';
 import 'route_service_status.dart';
 import 'theme/hophk_theme.dart';
+import 'timeline_formatters.dart';
 import 'widgets/itinerary_card.dart';
 import 'widgets/operator_badge.dart';
 import 'widgets/unified_place_stop_picker.dart';
@@ -1402,14 +1403,32 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     }
 
     var cursor = _departureTime;
+    final isCustomDeparture = _departureTime.difference(now).inMinutes.abs() >= 5;
     final timelineLegs = <ItineraryTimelineLeg>[];
-    for (final leg in itinerary.legs) {
+    for (var i = 0; i < itinerary.legs.length; i++) {
+      final leg = itinerary.legs[i];
       final startTime = cursor;
       final endTime = startTime.add(Duration(seconds: leg.durationSec));
       cursor = endTime;
       if (leg is WalkLeg) {
         final walkMin = (leg.durationSec / 60).round().clamp(1, 120);
         final distM = leg.distanceMeters.round();
+        final transferLabel = leg.isTransfer || leg.isMtrInterchange
+            ? formatTransferLabel(
+                isMtrInterchange: leg.isMtrInterchange,
+                isSameStopGroup: leg.isSameStopGroup,
+                fromStopId: leg.fromId,
+                toStopId: leg.toId,
+              )
+            : '';
+        final walkHint = formatWalkLegHint(
+          distanceMeters: leg.distanceMeters,
+          hardSlope: leg.hardSlope,
+        );
+        final nextLeg = i + 1 < itinerary.legs.length ? itinerary.legs[i + 1] : null;
+        final isTightWalk = leg.isTransfer &&
+            nextLeg is TransitLeg &&
+            isTightTransferWait(nextLeg.waitSec);
         timelineLegs.add(
           ItineraryTimelineLeg(
             startTimeLabel: _formatClockHhMm(startTime),
@@ -1417,12 +1436,15 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
             color: const Color(0xFF94A3B8),
             isWalk: true,
             badgeLabel: '步行',
-            fareLabel: leg.isMtrInterchange ? '站內轉乘' : '',
-            directionLabel: leg.isMtrInterchange ? '港鐵轉乘' : '步行',
+            fareLabel: transferLabel,
+            directionLabel: leg.isMtrInterchange
+                ? '港鐵轉乘'
+                : (leg.isTransfer ? transferLabel : '步行'),
             durationLabel: '$walkMin 分鐘 · ${distM}m',
             fromStopName: leg.fromLabel,
             toStopName: leg.toLabel,
-            walkHint: leg.hardSlope ? '斜路／梯級' : null,
+            walkHint: walkHint.isNotEmpty ? walkHint : null,
+            isTight: isTightWalk,
           ),
         );
       } else {
@@ -1431,33 +1453,61 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         final stopCount = (tLeg.toSeq - tLeg.fromSeq).abs();
         final inVehMin = (tLeg.inVehicleSec / 60).round().clamp(1, 240);
         final etaRes = _legEtas[_etaKey(tLeg)];
-        String? nextDepLabel;
         final isFerryLeg = tLeg.mode.toLowerCase() == 'ferry' ||
             tLeg.operatorCode.toUpperCase() == 'FERRY';
-        if (isFerryLeg &&
-            selectedFerryVariant?.nextSailingLabel != null &&
-            selectedFerryVariant!.nextSailingLabel!.isNotEmpty) {
-          nextDepLabel =
-              '${selectedFerryVariant.label} · ${selectedFerryVariant.nextSailingLabel}';
-        } else if (etaRes != null && etaRes.entries.isNotEmpty) {
-          final etaTimes = etaRes.entries
-              .map((e) => e.etaTime)
-              .whereType<DateTime>()
-              .take(3)
-              .toList();
-          if (etaTimes.isNotEmpty) {
-            final mins = etaTimes
-                .map((t) => t.difference(now).inMinutes.clamp(0, 180))
-                .join(' · ');
-            nextDepLabel = '下個班次 $mins 分鐘';
-          }
-        } else if (tLeg.headwaySec != null && tLeg.headwaySec! > 0) {
-          nextDepLabel =
-              '約 ${(tLeg.headwaySec! / 60).round()} 分鐘一班（估算）';
-        }
-        final legFare = tLeg.fareKnown && tLeg.fareCents != null
-            ? 'HK\$${(tLeg.fareCents! / 100).toStringAsFixed(1)}'
-            : 'Unknown fare';
+        final ferryScheduleNote = (isFerryLeg &&
+                selectedFerryVariant?.nextSailingLabel != null &&
+                selectedFerryVariant!.nextSailingLabel!.isNotEmpty)
+            ? '${selectedFerryVariant.label} · ${selectedFerryVariant.nextSailingLabel}'
+            : null;
+        final liveEtaMinutes = (etaRes != null && etaRes.entries.isNotEmpty)
+            ? etaRes.entries
+                .map((e) => e.etaTime)
+                .whereType<DateTime>()
+                .map((t) => t.difference(now).inMinutes)
+                .toList(growable: false)
+            : const <int>[];
+        final minEtaMin = startTime.difference(now).inMinutes.clamp(0, 180);
+        final headwayMin =
+            (tLeg.headwaySec != null && tLeg.headwaySec! > 0)
+                ? (tLeg.headwaySec! / 60).round()
+                : null;
+        final nextDepLabel = formatNextDeparturesLabel(
+          isCustomDeparture: isCustomDeparture,
+          etaChecked: etaRes != null,
+          liveEtaMinutes: liveEtaMinutes,
+          minEtaMinutes: minEtaMin,
+          estimatedWaitMinutes: (tLeg.waitSec / 60).round(),
+          headwayEstimateMinutes: headwayMin,
+          ferryScheduleNote: ferryScheduleNote,
+        );
+        final isRail = tLeg.operatorCode.toUpperCase() == 'MTR' ||
+            tLeg.operatorCode.toUpperCase() == 'AEL' ||
+            tLeg.operatorCode.toUpperCase() == 'LRT';
+        final firstPlatform = (etaRes != null && etaRes.entries.isNotEmpty)
+            ? etaRes.entries.first.platform
+            : null;
+        final boardingDisplayName = formatMtrBoardingStopWithPlatform(
+          tLeg.fromStopName,
+          platform: firstPlatform,
+          isRail: isRail,
+        );
+        final legFare = formatTransitLegFareLabel(
+          fareKnown: tLeg.fareKnown,
+          fareCents: tLeg.fareCents,
+          bbiAppliedCents: tLeg.bbiAppliedCents,
+        );
+        final sectionNote = tLeg.fareSource == 'section'
+            ? formatSectionFareNote(
+                legFareCents: tLeg.fareCents,
+                fullRouteFareCents: tLeg.adultFareCents != null &&
+                        tLeg.fareCents != null &&
+                        tLeg.adultFareCents! > tLeg.fareCents!
+                    ? tLeg.adultFareCents
+                    : null,
+              )
+            : null;
+        final isTightLeg = i > 0 && isTightTransferWait(tLeg.waitSec);
         timelineLegs.add(
           ItineraryTimelineLeg(
             startTimeLabel: _formatClockHhMm(estBoard),
@@ -1468,11 +1518,12 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
             fareLabel: legFare,
             directionLabel: '往 ${tLeg.toStopName}',
             durationLabel: '$inVehMin 分鐘',
-            fromStopName: tLeg.fromStopName,
+            fromStopName: boardingDisplayName,
             toStopName: tLeg.toStopName,
             stopCount: stopCount > 0 ? stopCount : 1,
             nextDeparturesLabel: nextDepLabel,
-            sectionFareNote: tLeg.fareSource == 'section' ? '分段收費' : null,
+            sectionFareNote: sectionNote,
+            isTight: isTightLeg,
             onTapStops: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
                 builder: (_) => RouteDetailScreen(

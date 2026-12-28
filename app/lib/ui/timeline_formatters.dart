@@ -1,0 +1,152 @@
+/// Pure-Dart formatting and rule helpers for the expanded Journey Planner
+/// timeline (UI Stage 4f).
+library;
+
+/// Formats a rich section-fare callout comparing the section fare against the
+/// route's full fare when known, or gracefully falls back to `'分段收費'`.
+String formatSectionFareNote({
+  required int? legFareCents,
+  int? fullRouteFareCents,
+}) {
+  if (legFareCents != null &&
+      fullRouteFareCents != null &&
+      fullRouteFareCents > legFareCents) {
+    final sec = (legFareCents / 100.0).toStringAsFixed(1);
+    final full = (fullRouteFareCents / 100.0).toStringAsFixed(1);
+    return '此站分段收費 \$$sec（本線全程 \$$full）';
+  }
+  return '分段收費';
+}
+
+/// Formats the 5-state next-departures fallback ladder for a transit leg:
+/// 1. Catchable live ETAs (non-custom departure, `minutes >= minEta`, up to 3):
+///    `下個班次 X · Y · Z 分鐘`
+/// 2. Custom departure time:
+///    `預約時段 · 預計候車約 X 分鐘`
+/// 3. Live ETAs exist but none catchable:
+///    `約 X 分鐘（估算）` (or `超出預報範圍（抵站時班次尚未公佈）` if no headway)
+/// 4. ETA checked, empty result:
+///    `暫無即時班次 · 預計候車約 X 分鐘`
+/// 5. Ferry timetable / schedule note (preserved verbatim when present).
+String? formatNextDeparturesLabel({
+  required bool isCustomDeparture,
+  required bool etaChecked,
+  required List<int> liveEtaMinutes,
+  required int minEtaMinutes,
+  required int estimatedWaitMinutes,
+  int? headwayEstimateMinutes,
+  String? ferryScheduleNote,
+}) {
+  // State 5: Ferry timetable / schedule note takes precedence for ferries.
+  if (ferryScheduleNote != null && ferryScheduleNote.trim().isNotEmpty) {
+    return ferryScheduleNote.trim();
+  }
+
+  // State 2: Custom departure suppresses live ETAs.
+  if (isCustomDeparture) {
+    final wait = estimatedWaitMinutes < 0 ? 0 : estimatedWaitMinutes;
+    return '預約時段 · 預計候車約 $wait 分鐘';
+  }
+
+  // State 1: Catchable live ETAs (up to 3).
+  final catchable = liveEtaMinutes
+      .where((m) => m >= minEtaMinutes)
+      .take(3)
+      .toList(growable: false);
+  if (catchable.isNotEmpty) {
+    return '下個班次 ${catchable.join(' · ')} 分鐘';
+  }
+
+  // State 3: Live ETAs exist, but none are catchable.
+  if (liveEtaMinutes.isNotEmpty) {
+    if (headwayEstimateMinutes != null && headwayEstimateMinutes > 0) {
+      return '約 $headwayEstimateMinutes 分鐘（估算）';
+    }
+    return '超出預報範圍（抵站時班次尚未公佈）';
+  }
+
+  // State 4: ETA checked, empty result.
+  if (etaChecked) {
+    final wait = estimatedWaitMinutes < 0 ? 0 : estimatedWaitMinutes;
+    return '暫無即時班次 · 預計候車約 $wait 分鐘';
+  }
+
+  // Pre-fetch fallback when headway is known.
+  if (headwayEstimateMinutes != null && headwayEstimateMinutes > 0) {
+    return '約 $headwayEstimateMinutes 分鐘（估算）';
+  }
+  return null;
+}
+
+/// Formats a transit leg fare label, explicitly returning `'轉乘免費'` when a
+/// BBI rule waives the leg fare to `$0`.
+String formatTransitLegFareLabel({
+  required bool fareKnown,
+  required int? fareCents,
+  int bbiAppliedCents = 0,
+}) {
+  if (!fareKnown || fareCents == null) return 'Unknown fare';
+  if (fareCents == 0 && bbiAppliedCents > 0) {
+    return '轉乘免費';
+  }
+  return 'HK\$${(fareCents / 100.0).toStringAsFixed(1)}';
+}
+
+/// Guards transfer wording so `'同站轉乘'` is only shown when the transfer is
+/// genuinely at the exact same stop ID or same `stop_group`.
+String formatTransferLabel({
+  required bool isMtrInterchange,
+  required bool isSameStopGroup,
+  required String fromStopId,
+  required String toStopId,
+}) {
+  if (isMtrInterchange) return '站內轉乘';
+  final sameId = fromStopId.trim().isNotEmpty && fromStopId == toStopId;
+  if (sameId || isSameStopGroup) return '同站轉乘';
+  return '步行轉乘';
+}
+
+/// Returns `true` when the transfer wait margin is tight (`0–119s`).
+bool isTightTransferWait(int? waitMarginSec) {
+  if (waitMarginSec == null) return false;
+  return waitMarginSec >= 0 && waitMarginSec <= 119;
+}
+
+/// Appends `（N 號月台）` next to an MTR/rail boarding stop name when live ETA
+/// reports a non-empty platform number.
+String formatMtrBoardingStopWithPlatform(
+  String stopName, {
+  String? platform,
+  required bool isRail,
+}) {
+  if (!isRail || platform == null) return stopName;
+  final trimmed = platform.trim();
+  if (trimmed.isEmpty) return stopName;
+  if (stopName.contains('號月台')) return stopName;
+  return '$stopName（$trimmed 號月台）';
+}
+
+/// Formats a consistent walk-leg distance and penalty hint (`約 Y 米` plus
+/// concise penalty labels for crossings, footbridges/subways, and slopes).
+String formatWalkLegHint({
+  required double distanceMeters,
+  int crossingPenaltySec = 0,
+  int verticalPenaltySec = 0,
+  bool hardSlope = false,
+}) {
+  final parts = <String>[];
+  final distM = distanceMeters.round();
+  if (distM > 0) {
+    parts.add('約 $distM 米');
+  }
+  if (crossingPenaltySec > 0) {
+    parts.add('含過馬路');
+  }
+  if (verticalPenaltySec > 0) {
+    parts.add('含天橋或隧道');
+  }
+  if (hardSlope) {
+    parts.add('斜路或梯級');
+  }
+  return parts.join(' · ');
+}

@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hophk_transit/ui/theme/hophk_theme.dart';
 import 'package:hophk_transit/ui/timeline_formatters.dart';
 import 'package:hophk_transit/ui/widgets/itinerary_card.dart';
+import 'package:hophk_transit/ui/widgets/walk_leg_map_sheet.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -343,6 +345,192 @@ void main() {
       expect(find.text('沙田（3 號月台） → 九龍塘'), findsOneWidget);
       expect(find.text('約 280 米 · 含過馬路 · 含天橋或隧道'), findsOneWidget);
       expect(find.text('下個班次 4 · 7 · 11 分鐘'), findsOneWidget);
+    });
+  });
+
+  group('UI Stage 4f-2 — Interactive Route Badge & Honest Offline Walk-Leg Map', () {
+    test('canShowWalkLegMap allows outdoor walks with valid coords and blocks MTR interchange / same-stop / 0m / missing coords', () {
+      expect(
+        canShowWalkLegMap(
+          isMtrInterchange: false,
+          fromStopId: 'A',
+          toStopId: 'B',
+          distanceMeters: 280,
+          startLat: 22.3820,
+          startLon: 114.1870,
+          endLat: 22.3835,
+          endLon: 114.1890,
+        ),
+        isTrue,
+      );
+      expect(
+        canShowWalkLegMap(
+          isMtrInterchange: true,
+          fromStopId: 'MTR:ADM:1',
+          toStopId: 'MTR:ADM:2',
+          distanceMeters: 120,
+          startLat: 22.279,
+          startLon: 114.165,
+          endLat: 22.280,
+          endLon: 114.166,
+        ),
+        isFalse,
+      );
+      expect(
+        canShowWalkLegMap(
+          isMtrInterchange: false,
+          fromStopId: 'KMB:1',
+          toStopId: 'KMB:1',
+          distanceMeters: 50,
+          startLat: 22.279,
+          startLon: 114.165,
+          endLat: 22.279,
+          endLon: 114.165,
+        ),
+        isFalse,
+      );
+      expect(
+        canShowWalkLegMap(
+          isMtrInterchange: false,
+          fromStopId: 'A',
+          toStopId: 'B',
+          distanceMeters: 0,
+          startLat: 22.279,
+          startLon: 114.165,
+          endLat: 22.280,
+          endLon: 114.166,
+        ),
+        isFalse,
+      );
+      expect(
+        canShowWalkLegMap(
+          isMtrInterchange: false,
+          fromStopId: 'A',
+          toStopId: 'B',
+          distanceMeters: 180,
+          startLat: null,
+          startLon: 114.165,
+          endLat: 22.280,
+          endLon: 114.166,
+        ),
+        isFalse,
+      );
+    });
+
+    testWidgets('tapping timeline route badge fires onTapStops; outdoor walk opens WalkLegMapSheet with 示意步行方向; indoor leg hides affordance', (tester) async {
+      var badgeTapped = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: HopHkTheme.lightTheme(),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => SingleChildScrollView(
+                padding: const EdgeInsets.all(12),
+                child: ItineraryCard(
+                  totalMinutes: 20,
+                  arrivalClockLabel: '15:20',
+                  fareLabel: 'HK\$6.4',
+                  departureClockLabel: '15:00',
+                  segments: const [
+                    ItineraryBarSegment(
+                      durationSec: 240,
+                      color: Color(0xFF94A3B8),
+                      isWalk: true,
+                    ),
+                    ItineraryBarSegment(
+                      durationSec: 960,
+                      color: Color(0xFF53B7E8),
+                    ),
+                  ],
+                  statusTone: ServiceStatusTone.normal,
+                  countdownLabel: '4 分鐘後',
+                  boardingStopName: '沙田站',
+                  transferCount: 0,
+                  expanded: true,
+                  onToggleExpanded: () {},
+                  timelineLegs: [
+                    ItineraryTimelineLeg(
+                      startTimeLabel: '15:00',
+                      endTimeLabel: '15:04',
+                      color: const Color(0xFF94A3B8),
+                      isWalk: true,
+                      badgeLabel: '步行',
+                      fareLabel: '',
+                      directionLabel: '步行',
+                      durationLabel: '4 分鐘 · 280m',
+                      fromStopName: '沙田大會堂',
+                      toStopName: '沙田站',
+                      walkHint: '約 280 米 · 含過馬路',
+                      onTapWalk: () => showModalBottomSheet<void>(
+                        context: context,
+                        isScrollControlled: true,
+                        builder: (_) => const WalkLegMapSheet(
+                          fromLabel: '沙田大會堂',
+                          toLabel: '沙田站',
+                          start: LatLng(22.3812, 114.1870),
+                          end: LatLng(22.3827, 114.1880),
+                          durationMinutes: 4,
+                          distanceMeters: 280,
+                          hint: '約 280 米 · 含過馬路',
+                        ),
+                      ),
+                    ),
+                    ItineraryTimelineLeg(
+                      startTimeLabel: '15:04',
+                      endTimeLabel: '15:06',
+                      color: const Color(0xFF94A3B8),
+                      isWalk: true,
+                      badgeLabel: '步行',
+                      fareLabel: '站內轉乘',
+                      directionLabel: '港鐵轉乘',
+                      durationLabel: '2 分鐘',
+                      fromStopName: '沙田站',
+                      toStopName: '沙田站',
+                      // Indoor / same-stop -> null hides map affordance.
+                      onTapWalk: null,
+                    ),
+                    ItineraryTimelineLeg(
+                      startTimeLabel: '15:06',
+                      endTimeLabel: '15:20',
+                      color: const Color(0xFF53B7E8),
+                      isWalk: false,
+                      badgeLabel: 'EAL',
+                      fareLabel: 'HK\$6.4',
+                      directionLabel: '往 金鐘',
+                      durationLabel: '14 分鐘',
+                      fromStopName: '沙田',
+                      toStopName: '九龍塘',
+                      stopCount: 3,
+                      onTapStops: () => badgeTapped++,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Indoor leg hides map affordance.
+      expect(find.byKey(const Key('timeline_walk_leg_0')), findsOneWidget);
+      expect(find.byKey(const Key('timeline_walk_leg_1')), findsNothing);
+      expect(find.byIcon(Icons.map_outlined), findsOneWidget);
+
+      // Tapping route badge calls onTapStops.
+      await tester.tap(find.byKey(const Key('timeline_route_badge_2')));
+      await tester.pumpAndSettle();
+      expect(badgeTapped, 1);
+
+      // Tapping outdoor walk leg opens WalkLegMapSheet with 示意步行方向.
+      await tester.tap(find.byKey(const Key('timeline_walk_leg_0')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('walk_leg_map_title')), findsOneWidget);
+      expect(find.byKey(const Key('walk_leg_schematic_badge')), findsOneWidget);
+      expect(find.text('示意步行方向'), findsWidgets);
+      expect(find.text('步行 4 分鐘 · 約 280 米'), findsOneWidget);
+      expect(find.text('約 280 米 · 含過馬路'), findsWidgets);
     });
   });
 }

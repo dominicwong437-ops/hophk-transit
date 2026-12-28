@@ -35,6 +35,7 @@ class ItineraryTimelineLeg {
     this.walkHint,
     this.isTight = false,
     this.onTapStops,
+    this.onTapWalk,
   });
 
   final String startTimeLabel;
@@ -53,6 +54,7 @@ class ItineraryTimelineLeg {
   final String? walkHint;
   final bool isTight;
   final VoidCallback? onTapStops;
+  final VoidCallback? onTapWalk;
 }
 
 /// Reusable UI Stage 2 Itinerary Card (collapsed summary + expanded timeline).
@@ -329,7 +331,8 @@ class ItineraryCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 // Vertical timeline.
-                for (final leg in timelineLegs) _TimelineLegRow(leg: leg),
+                for (var i = 0; i < timelineLegs.length; i++)
+                  _TimelineLegRow(leg: timelineLegs[i], legIndex: i),
                 ...extraExpandedChildren,
               ],
             ],
@@ -386,14 +389,18 @@ class _ProportionalColorBar extends StatelessWidget {
 }
 
 class _TimelineLegRow extends StatelessWidget {
-  const _TimelineLegRow({required this.leg});
+  const _TimelineLegRow({
+    required this.leg,
+    required this.legIndex,
+  });
 
   final ItineraryTimelineLeg leg;
+  final int legIndex;
 
   @override
   Widget build(BuildContext context) {
     final lineColor = leg.isWalk ? const Color(0xFF94A3B8) : leg.color;
-    return Padding(
+    final rowContent = Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: IntrinsicHeight(
         child: Row(
@@ -467,28 +474,41 @@ class _TimelineLegRow extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      if (leg.isWalk)
+                      if (leg.isWalk) ...[
                         const Icon(
                           Icons.directions_walk,
                           size: 16,
                           color: HopHkTheme.textSecondary,
-                        )
-                      else
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
+                        ),
+                        if (leg.onTapWalk != null) ...[
+                          const SizedBox(width: 4),
+                          const Icon(
+                            Icons.map_outlined,
+                            size: 14,
+                            color: HopHkTheme.primaryInk,
                           ),
-                          decoration: BoxDecoration(
-                            color: leg.color,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            leg.badgeLabel,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
+                        ],
+                      ] else
+                        InkWell(
+                          key: Key('timeline_route_badge_$legIndex'),
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: leg.onTapStops,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: leg.color,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              leg.badgeLabel,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
                         ),
@@ -597,6 +617,15 @@ class _TimelineLegRow extends StatelessWidget {
         ),
       ),
     );
+    if (leg.isWalk && leg.onTapWalk != null) {
+      return InkWell(
+        key: Key('timeline_walk_leg_$legIndex'),
+        borderRadius: BorderRadius.circular(8),
+        onTap: leg.onTapWalk,
+        child: rowContent,
+      );
+    }
+    return rowContent;
   }
 }
 

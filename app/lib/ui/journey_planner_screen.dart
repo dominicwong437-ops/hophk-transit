@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:isolate';
 
+import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/app_preferences.dart';
@@ -12,6 +13,7 @@ import '../disruptions/disruption_models.dart';
 import '../disruptions/typhoon_warning_service.dart';
 import '../eta/eta_coordinator.dart';
 import '../map/location_provider.dart';
+import '../map/offline_map_manager.dart';
 import '../eta/eta_models.dart';
 import '../eta/eta_trust.dart';
 import '../eta/tram_ferry_mappings.dart';
@@ -31,6 +33,7 @@ import 'timeline_formatters.dart';
 import 'widgets/itinerary_card.dart';
 import 'widgets/operator_badge.dart';
 import 'widgets/unified_place_stop_picker.dart';
+import 'widgets/walk_leg_map_sheet.dart';
 
 export '../routing/ferry_variant_logic.dart' show PlannerRankMode;
 
@@ -89,11 +92,13 @@ class JourneyPlannerScreen extends StatefulWidget {
     this.reminderController,
     this.locationProvider = const GeolocatorLocationProvider(),
     this.initialFerryVariants,
+    this.offlineMapManager,
   });
 
   final DatabaseManager databaseManager;
   final TransitRepository repository;
   final EtaCoordinator etaCoordinator;
+  final OfflineMapManager? offlineMapManager;
 
   /// Optional preloaded graph (used in tests / pre-warmed sessions).
   final RoutingGraph? initialGraph;
@@ -1306,6 +1311,29 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     return HopHkTheme.operatorColor(leg.operatorCode);
   }
 
+  LatLng? _resolveWalkEndpoint(String nodeId, RoutingGraph? activeGraph) {
+    final g = activeGraph ?? _cachedGraph;
+    final stop = g?.stops[nodeId];
+    if (stop != null) {
+      return LatLng(stop.lat, stop.lon);
+    }
+    if (_origin != null && _origin!.stopUid == nodeId) {
+      return LatLng(_origin!.lat, _origin!.lon);
+    }
+    if (_destination != null && _destination!.stopUid == nodeId) {
+      return LatLng(_destination!.lat, _destination!.lon);
+    }
+    if (_originPlace != null &&
+        (nodeId == 'origin' || _originPlace!.id == nodeId)) {
+      return LatLng(_originPlace!.lat, _originPlace!.lon);
+    }
+    if (_destinationPlace != null &&
+        (nodeId == 'destination' || _destinationPlace!.id == nodeId)) {
+      return LatLng(_destinationPlace!.lat, _destinationPlace!.lon);
+    }
+    return null;
+  }
+
   Widget _buildLiveItineraryCard({
     required JourneyItinerary itinerary,
     required RoutingGraph? activeGraph,
@@ -1429,6 +1457,18 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         final isTightWalk = leg.isTransfer &&
             nextLeg is TransitLeg &&
             isTightTransferWait(nextLeg.waitSec);
+        final startCoord = _resolveWalkEndpoint(leg.fromId, activeGraph);
+        final endCoord = _resolveWalkEndpoint(leg.toId, activeGraph);
+        final showWalkMap = canShowWalkLegMap(
+          isMtrInterchange: leg.isMtrInterchange,
+          fromStopId: leg.fromId,
+          toStopId: leg.toId,
+          distanceMeters: leg.distanceMeters,
+          startLat: startCoord?.latitude,
+          startLon: startCoord?.longitude,
+          endLat: endCoord?.latitude,
+          endLon: endCoord?.longitude,
+        );
         timelineLegs.add(
           ItineraryTimelineLeg(
             startTimeLabel: _formatClockHhMm(startTime),
@@ -1445,6 +1485,22 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
             toStopName: leg.toLabel,
             walkHint: walkHint.isNotEmpty ? walkHint : null,
             isTight: isTightWalk,
+            onTapWalk: showWalkMap && startCoord != null && endCoord != null
+                ? () => showModalBottomSheet<void>(
+                      context: context,
+                      isScrollControlled: true,
+                      builder: (_) => WalkLegMapSheet(
+                        fromLabel: leg.fromLabel,
+                        toLabel: leg.toLabel,
+                        start: startCoord,
+                        end: endCoord,
+                        durationMinutes: walkMin,
+                        distanceMeters: distM,
+                        hint: walkHint.isNotEmpty ? walkHint : null,
+                        offlineMapManager: widget.offlineMapManager,
+                      ),
+                    )
+                : null,
           ),
         );
       } else {

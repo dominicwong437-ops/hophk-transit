@@ -148,18 +148,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final dropdownFinder = find.byKey(const Key('planner_walk_speed_dropdown'));
-      expect(dropdownFinder, findsOneWidget);
-      expect(tester.widget<DropdownButton<double>>(dropdownFinder).value, 0.8);
+      // Walk-speed dropdown moved out of Journey Planner main screen into Settings Hub.
+      expect(find.byKey(const Key('planner_walk_speed_dropdown')), findsNothing);
+      expect(find.textContaining('m/s'), findsNothing);
+      expect(prefs.walkSpeedMps, 0.8);
 
-      // Change dropdown to 1.6 m/s -> UI updates and persists to prefs.
-      await tester.ensureVisible(dropdownFinder);
-      await tester.tap(dropdownFinder);
+      // Updating via AppPreferencesController persists cleanly.
+      await tester.runAsync(() => prefs.setWalkSpeedMps(1.6));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('1.6 m/s').last);
-      await tester.pumpAndSettle();
-
-      expect(tester.widget<DropdownButton<double>>(dropdownFinder).value, 1.6);
       expect(prefs.walkSpeedMps, 1.6);
     } finally {
       tempDir.deleteSync(recursive: true);

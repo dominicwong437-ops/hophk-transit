@@ -669,7 +669,7 @@ void main() {
       expect(find.text('JoyYou HK\$3.6'), findsWidgets);
       expect(find.byKey(const Key('itinerary_wiki_bbi_chip')), findsOneWidget);
       expect(find.textContaining('-HK\$0.5'), findsWidgets);
-      expect(find.textContaining('adult HK\$10.6'), findsOneWidget);
+      expect(find.textContaining('成人 HK\$10.6'), findsOneWidget);
       // Tapping Wiki BBI ⓘ opens info dialog with full CC BY-SA attribution.
       await tester.scrollUntilVisible(
         find.byKey(const Key('itinerary_wiki_bbi_chip')),

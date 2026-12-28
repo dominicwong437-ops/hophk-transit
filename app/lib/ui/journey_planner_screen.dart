@@ -95,6 +95,7 @@ class JourneyPlannerScreen extends StatefulWidget {
     this.initialFerryVariants,
     this.offlineMapManager,
     this.offlinePedGraphManager,
+    this.isPublicHoliday = false,
   });
 
   final DatabaseManager databaseManager;
@@ -102,6 +103,7 @@ class JourneyPlannerScreen extends StatefulWidget {
   final EtaCoordinator etaCoordinator;
   final OfflineMapManager? offlineMapManager;
   final OfflinePedGraphManager? offlinePedGraphManager;
+  final bool isPublicHoliday;
 
   /// Optional preloaded graph (used in tests / pre-warmed sessions).
   final RoutingGraph? initialGraph;
@@ -163,9 +165,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   PlaceResult? _destinationPlace;
   late DateTime _departureTime;
   bool _useCustomDeparture = false;
-  bool _isPublicHoliday = false;
   double _walkSpeedMps = AppPreferencesController.defaultWalkSpeedMps;
-  bool _userOverrodeWalkSpeed = false;
   bool _badWeather = false;
   PlannerRankMode _rankMode = PlannerRankMode.fastest;
   final Set<String> _expandedSignatures = <String>{};
@@ -281,7 +281,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final prefs = AppPreferencesScope.maybeOf(context);
-    if (prefs != null && !_userOverrodeWalkSpeed && _walkSpeedMps != prefs.walkSpeedMps) {
+    if (prefs != null && _walkSpeedMps != prefs.walkSpeedMps) {
       _walkSpeedMps = prefs.walkSpeedMps;
     }
     final largeOn = prefs?.largeTextMode ?? false;
@@ -469,7 +469,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       context,
       repository: widget.repository,
       placeSearchService: _placeSearchService,
-      title: isOrigin ? 'Select Origin Stop or Place' : 'Select Destination Stop or Place',
+      title: isOrigin ? '選擇起點或地點' : '選擇目的地或地點',
     );
     if (picked == null || !mounted) return;
     setState(() {
@@ -539,7 +539,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     final origAnchor = _resolveEndpointAnchor(isOrigin: true);
     final destAnchor = _resolveEndpointAnchor(isOrigin: false);
     if (origAnchor == null || destAnchor == null) {
-      setState(() => _error = 'Please pick both an origin and destination stop or place.');
+      setState(() => _error = '請先選擇起點及目的地。');
       return;
     }
 
@@ -564,7 +564,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         origin: origAnchor,
         destination: destAnchor,
         departureTime: _departureTime,
-        isPublicHoliday: _isPublicHoliday,
+        isPublicHoliday: widget.isPublicHoliday,
         fareProfile: _fareProfile,
         disruptionOverlay: _effectiveOverlay(snap),
         config: RoutingConfig(
@@ -600,7 +600,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       if (!mounted || gen != _planGen) return;
       setState(() {
         _planning = false;
-        _error = 'Unable to calculate routes right now. Please try again.';
+        _error = '暫時無法計算路線，請稍後再試。';
       });
     }
   }
@@ -722,7 +722,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     final hkt = toHktWallClock(_departureTime.toUtc());
     final date = DateTime.utc(hkt.year, hkt.month, hkt.day);
     final List<String> priorityTags;
-    if (_isPublicHoliday || date.weekday == DateTime.sunday) {
+    if (widget.isPublicHoliday || date.weekday == DateTime.sunday) {
       priorityTags = const ['PH', 'SUN_PH', 'SUNDAY', 'SUN', 'WK_SUN', 'HOL', 'ALL'];
     } else if (date.weekday == DateTime.saturday) {
       priorityTags = const ['SAT', 'SATURDAY', 'WK_SAT', 'ALL'];
@@ -773,7 +773,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       final matched = _cachedGraph?.stops[fav.stopUid];
       if (matched == null && (fav.lat == null || fav.lon == null)) {
         setState(() {
-          _error = 'Saved stop "${fav.displayName}" is missing coordinates. Re-open it from Search/ETA to update.';
+          _error = '已收藏的車站「${fav.displayName}」缺少座標，請重新開啟以更新。';
         });
         return;
       }
@@ -815,7 +815,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
             ActionChip(
               key: const Key('planner_home_chip'),
               avatar: const Icon(Icons.home, size: 16),
-              label: Text('Home · ${home.displayName}'),
+              label: Text('屋企 · ${home.displayName}'),
               onPressed: () => applyAsDestination(home),
             ),
           for (final fav in favStops.take(4))
@@ -912,39 +912,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     final departNow = _isDepartNow;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Journey Planner'),
+        title: const Text('路線規劃'),
         actions: [
-          if (prefs != null)
-            IconButton(
-              key: const Key('planner_toggle_large_text_button'),
-              tooltip: prefs.largeTextMode
-                  ? 'Disable Large Text Mode'
-                  : 'Enable Large Text Mode (JoyYou default)',
-              onPressed: () async {
-                final next = !prefs.largeTextMode;
-                await prefs.setLargeTextMode(next);
-                if (!mounted) return;
-                if (next && !_userOverrodeFareProfile) {
-                  setState(() => _fareProfile = FareProfile.joyYou);
-                  if (_resolveEndpointAnchor(isOrigin: true) != null &&
-                      _resolveEndpointAnchor(isOrigin: false) != null) {
-                    _planJourney();
-                  }
-                }
-              },
-              icon: Icon(
-                prefs.largeTextMode ? Icons.format_size : Icons.text_fields,
-                color: prefs.largeTextMode
-                    ? const Color(0xFFFDE68A)
-                    : Colors.white,
-              ),
-            ),
-          IconButton(
-            key: const Key('planner_info_button'),
-            tooltip: 'Fare, BBI & ETA notes',
-            onPressed: _showInfoDialog,
-            icon: const Icon(Icons.info_outline),
-          ),
           if (_enrichingEta)
             const Padding(
               padding: EdgeInsets.only(right: 16),
@@ -998,7 +967,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                   TextButton(
                     key: const Key('planner_error_retry_button'),
                     onPressed: _planning ? null : _planJourney,
-                    child: const Text('Retry'),
+                    child: const Text('重試'),
                   ),
                 ],
               ),
@@ -1011,14 +980,29 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
           else if (result == null)
             Card(
               child: Padding(
-                padding: const EdgeInsets.all(18),
-                child: Text(
-                  'Pick an origin and destination stop to compute offline Tier-A routes. Live ETAs enrich top options automatically when online.',
-                  style: TextStyle(
-                    color: Theme.of(context).brightness == Brightness.dark
-                        ? HopHkDarkTokens.textSecondary
-                        : const Color(0xFF475569),
-                  ),
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.route_rounded,
+                      size: 20,
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? HopHkDarkTokens.accentTeal
+                          : HopHkTheme.accentTeal,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        '輸入起點及目的地即可規劃路線',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: Theme.of(context).brightness == Brightness.dark
+                              ? HopHkDarkTokens.textSecondary
+                              : const Color(0xFF475569),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             )
@@ -1028,7 +1012,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 child: Padding(
                   padding: const EdgeInsets.all(18),
                   child: Text(
-                    'No primary route found for the selected stops and time.',
+                    '暫時找不到合適的路線，請嘗試調整起點、目的地或出發時間。',
                     style: TextStyle(
                       color: Theme.of(context).brightness == Brightness.dark
                           ? HopHkDarkTokens.textSecondary
@@ -1044,9 +1028,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    'Top Options (${result.itineraries.length})'
-                    '${result.itineraries.any((i) => i.fareProfile == FareProfile.joyYou) ? ' · JoyYou (\$2/20%)' : ''}'
-                    ' · ${(result.stats.elapsedMicros / 1000).toStringAsFixed(1)} ms',
+                    '建議路線（${result.itineraries.length}）'
+                    '${result.itineraries.any((i) => i.fareProfile == FareProfile.joyYou) ? ' · 長者優惠 (\$2/20%)' : ''}',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
@@ -1142,7 +1125,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                                   Text(
                                     remSt.bannerMessage ??
                                         remSt.statusLabel ??
-                                        'Reminder active',
+                                        '提醒已開啟',
                                     key: const Key('active_reminder_banner_text'),
                                     style: TextStyle(
                                       fontSize: 12,
@@ -1180,7 +1163,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                                 key: const Key('reminder_cancel_button'),
                                 onPressed: () => _reminderController.cancel(),
                                 icon: const Icon(Icons.close, size: 16),
-                                label: const Text('Cancel'),
+                                label: const Text('取消'),
                               ),
                             ],
                           ),
@@ -1319,11 +1302,11 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 key: const Key('planner_fallbacks_tile'),
                 child: ExpansionTile(
                   title: Text(
-                    'Fallback / Demoted Options (${result.fallbackItineraries.length})',
+                    '其他備選路線（${result.fallbackItineraries.length}）',
                     style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
                   ),
                   subtitle: Text(
-                    'Higher-fare, suspended, or short-walk-dominated options kept separate from primary results.',
+                    '車費較高、受服務調整影響或步行距離較長之路線',
                     style: TextStyle(
                       fontSize: 11,
                       color: Theme.of(context).brightness == Brightness.dark
@@ -1352,7 +1335,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                   key: const Key('planner_bbi_info_link'),
                   onPressed: _showInfoDialog,
                   icon: const Icon(Icons.info_outline, size: 16),
-                  label: const Text('BBI, CC BY-SA & ETA notes'),
+                  label: const Text('車費、轉乘優惠及班次說明'),
                 ),
               ),
             ),
@@ -1762,19 +1745,19 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
               if (typhoonAdvisory.isShelteredFallback)
                 const Chip(
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  label: Text('Sheltered fallback', style: TextStyle(fontSize: 11)),
+                  label: Text('替代路線（避開渡輪）', style: TextStyle(fontSize: 11)),
                 ),
               if (typhoonAdvisory.isDemoted)
                 const Chip(
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  label: Text('Demoted: ferry risk', style: TextStyle(fontSize: 11)),
+                  label: Text('渡輪受天氣影響', style: TextStyle(fontSize: 11)),
                 ),
               if (typhoonAdvisory.lastSailingTime != null &&
                   !typhoonAdvisory.warnings.any((w) => w.contains('Last sailing:')))
                 Chip(
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   label: Text(
-                    'Last sailing: ${typhoonAdvisory.lastSailingTime} HKT',
+                    '尾班船：${typhoonAdvisory.lastSailingTime} HKT',
                     style: const TextStyle(fontSize: 11),
                   ),
                 ),
@@ -1835,7 +1818,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                         final tLeg = itinerary.transitLegs[i];
                         final legPrice = tLeg.fareKnown && tLeg.fareCents != null
                             ? 'HK\$${(tLeg.fareCents! / 100).toStringAsFixed(1)}'
-                            : 'Unknown fare';
+                            : '車費未明';
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 2),
                           child: Column(
@@ -1868,9 +1851,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                                 Text(
                                   [
                                     if (tLeg.bbiAppliedCents > 0)
-                                      'BBI -HK\$${(tLeg.bbiAppliedCents / 100).toStringAsFixed(1)}',
+                                      '轉乘優惠 -HK\$${(tLeg.bbiAppliedCents / 100).toStringAsFixed(1)}',
                                     if (isJoyYou && tLeg.adultFareCents != null)
-                                      'adult HK\$${(tLeg.adultFareCents! / 100).toStringAsFixed(1)}',
+                                      '成人 HK\$${(tLeg.adultFareCents! / 100).toStringAsFixed(1)}',
                                   ].join(' · '),
                                   style: TextStyle(
                                     fontSize: 11,
@@ -1879,7 +1862,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                                 ),
                               if (tLeg.concessionExcluded)
                                 Text(
-                                  'Full fare (excluded)',
+                                  '全費（不適用優惠）',
                                   style: TextStyle(
                                     fontSize: 11,
                                     color: amberText,
@@ -1892,7 +1875,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                     ),
                   if (totalBbiCents > 0)
                     Text(
-                      'incl. BBI saving HK\$${(totalBbiCents / 100).toStringAsFixed(1)}',
+                      '已扣轉乘優惠 HK\$${(totalBbiCents / 100).toStringAsFixed(1)}',
                       key: const Key('fare_breakdown_bbi'),
                       style: TextStyle(
                         fontSize: 11,
@@ -1901,7 +1884,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                     ),
                   if (excludedLegs.isNotEmpty)
                     Text(
-                      'JoyYou excluded: ${excludedLegs.map((l) => l.deluxeConcessionExcluded ? '${l.routeCode} deluxe class' : (l.cautionBadges.isNotEmpty ? l.cautionBadges.first : '${l.routeCode} (excluded route)')).join(', ')}',
+                      '長者優惠不適用：${excludedLegs.map((l) => l.deluxeConcessionExcluded ? '${l.routeCode} 豪華位' : (l.cautionBadges.isNotEmpty ? l.cautionBadges.first : '${l.routeCode}（除外路線）')).join('、')}',
                       key: const Key('fare_breakdown_joyyou_excluded'),
                       style: TextStyle(
                         fontSize: 11,
@@ -2022,9 +2005,54 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     });
   }
 
+  Widget _buildPillChip({
+    required Key key,
+    required bool isDark,
+    required String label,
+    required bool selected,
+    required ValueChanged<bool> onSelected,
+    IconData? icon,
+  }) {
+    final bg = selected
+        ? (isDark ? const Color(0xFF134E4A) : const Color(0xFFCCFBF1))
+        : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9));
+    final border = selected
+        ? (isDark ? HopHkDarkTokens.accentTeal : HopHkTheme.accentTeal)
+        : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0));
+    final fg = selected
+        ? (isDark ? const Color(0xFFCCFBF1) : HopHkTheme.primaryInk)
+        : (isDark ? HopHkDarkTokens.textSecondary : HopHkTheme.textSecondary);
+
+    return ChoiceChip(
+      key: key,
+      showCheckmark: false,
+      avatar: icon != null ? Icon(icon, size: 15, color: fg) : null,
+      label: Text(
+        label,
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          color: fg,
+        ),
+      ),
+      selected: selected,
+      onSelected: onSelected,
+      backgroundColor: bg,
+      selectedColor: bg,
+      side: BorderSide(color: border, width: 1),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+  }
+
   Widget _buildInputCard() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final borderColor = isDark ? HopHkDarkTokens.cardBorder : HopHkTheme.cardBorder;
+    final cardBorder = isDark ? HopHkDarkTokens.cardBorder : HopHkTheme.cardBorder;
+    final iconBtnFg = isDark ? HopHkDarkTokens.textSecondary : HopHkTheme.textSecondary;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -2046,11 +2074,11 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                                   ? HopHkDarkTokens.accentTeal
                                   : HopHkTheme.accentTeal,
                               label: _originPlace != null
-                                  ? 'Origin · Place (${_originPlace!.sourceLabel})'
-                                  : 'Origin',
+                                  ? '起點 · ${_originPlace!.sourceLabel}'
+                                  : '起點',
                               value: _endpointDisplay(
                                 isOrigin: true,
-                                placeholder: 'Choose origin stop or place...',
+                                placeholder: '輸入起點或地點...',
                               ),
                               selected: _origin != null || _originPlace != null,
                               onTap: () => _pickStop(isOrigin: true),
@@ -2060,6 +2088,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                           IconButton.outlined(
                             key: const Key('planner_origin_locate_button'),
                             tooltip: '使用目前位置',
+                            style: IconButton.styleFrom(
+                              side: BorderSide(color: cardBorder),
+                              foregroundColor: iconBtnFg,
+                            ),
                             onPressed: _locateOriginFromGps,
                             icon: const Icon(Icons.my_location, size: 18),
                           ),
@@ -2073,11 +2105,11 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                             ? const Color(0xFFF87171)
                             : const Color(0xFFC62828),
                         label: _destinationPlace != null
-                            ? 'Destination · Place (${_destinationPlace!.sourceLabel})'
-                            : 'Destination',
+                            ? '目的地 · ${_destinationPlace!.sourceLabel}'
+                            : '目的地',
                         value: _endpointDisplay(
                           isOrigin: false,
-                          placeholder: 'Choose destination stop or place...',
+                          placeholder: '輸入目的地或地點...',
                         ),
                         selected: _destination != null || _destinationPlace != null,
                         onTap: () => _pickStop(isOrigin: false),
@@ -2088,7 +2120,11 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 const SizedBox(width: 6),
                 IconButton.outlined(
                   key: const Key('planner_swap_button'),
-                  tooltip: 'Swap origin and destination',
+                  tooltip: '對調起點與目的地',
+                  style: IconButton.styleFrom(
+                    side: BorderSide(color: cardBorder),
+                    foregroundColor: iconBtnFg,
+                  ),
                   onPressed: _swapEndpoints,
                   icon: const Icon(Icons.swap_vert),
                 ),
@@ -2102,9 +2138,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
               runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                ChoiceChip(
+                _buildPillChip(
                   key: const Key('planner_fare_adult_chip'),
-                  label: const Text('成人'),
+                  isDark: isDark,
+                  label: '成人',
                   selected: _fareProfile == FareProfile.adult,
                   onSelected: (selected) {
                     if (!selected || _fareProfile == FareProfile.adult) return;
@@ -2118,9 +2155,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                     }
                   },
                 ),
-                ChoiceChip(
+                _buildPillChip(
                   key: const Key('planner_fare_joyyou_chip'),
-                  label: const Text('長者'),
+                  isDark: isDark,
+                  label: '長者',
                   selected: _fareProfile == FareProfile.joyYou,
                   onSelected: (selected) {
                     if (!selected || _fareProfile == FareProfile.joyYou) return;
@@ -2134,76 +2172,24 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                     }
                   },
                 ),
-                ChoiceChip(
+                _buildPillChip(
                   key: const Key('planner_depart_now_chip'),
-                  label: const Text('即時出發'),
+                  isDark: isDark,
+                  label: '即時出發',
                   selected: !_useCustomDeparture,
                   onSelected: (selected) {
                     if (selected) _selectDepartNow();
                   },
                 ),
-                ChoiceChip(
+                _buildPillChip(
                   key: const Key('planner_depart_custom_chip'),
-                  avatar: const Icon(Icons.schedule, size: 16),
-                  label: Text(
-                    _useCustomDeparture
-                        ? '自訂時間 ${_fmtTime(_departureTime)}'
-                        : '自訂時間',
-                  ),
+                  isDark: isDark,
+                  icon: Icons.schedule_rounded,
+                  label: _useCustomDeparture
+                      ? '自訂時間 ${_fmtTime(_departureTime)}'
+                      : '自訂時間',
                   selected: _useCustomDeparture,
                   onSelected: (_) => _pickDateTime(),
-                ),
-                FilterChip(
-                  key: const Key('planner_holiday_chip'),
-                  label: const Text('Public Holiday'),
-                  selected: _isPublicHoliday,
-                  onSelected: (v) => setState(() => _isPublicHoliday = v),
-                ),
-                DropdownButtonHideUnderline(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    decoration: BoxDecoration(
-                      border: Border.all(color: borderColor),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: DropdownButton<double>(
-                      key: const Key('planner_walk_speed_dropdown'),
-                      value: const [0.6, 0.8, 1.0, 1.2, 1.5, 1.6, 1.8, 2.0]
-                              .contains(_walkSpeedMps)
-                          ? _walkSpeedMps
-                          : AppPreferencesController.defaultWalkSpeedMps,
-                      isDense: true,
-                      dropdownColor: isDark
-                          ? HopHkDarkTokens.cardSurface
-                          : HopHkTheme.cardSurface,
-                      items: const [
-                        DropdownMenuItem(value: 0.6, child: Text('0.6 m/s')),
-                        DropdownMenuItem(value: 0.8, child: Text('0.8 m/s')),
-                        DropdownMenuItem(value: 1.0, child: Text('1.0 m/s')),
-                        DropdownMenuItem(value: 1.2, child: Text('1.2 m/s')),
-                        DropdownMenuItem(value: 1.5, child: Text('1.5 m/s')),
-                        DropdownMenuItem(value: 1.6, child: Text('1.6 m/s')),
-                        DropdownMenuItem(value: 1.8, child: Text('1.8 m/s')),
-                        DropdownMenuItem(value: 2.0, child: Text('2.0 m/s')),
-                      ],
-                      onChanged: (v) {
-                        if (v == null) return;
-                        setState(() {
-                          _walkSpeedMps = v;
-                          _userOverrodeWalkSpeed = true;
-                        });
-                        final prefs = AppPreferencesScope.maybeOf(context);
-                        if (prefs != null) {
-                          unawaited(prefs.setWalkSpeedMps(v));
-                        }
-                        if (_result != null &&
-                            (_origin != null || _originPlace != null) &&
-                            (_destination != null || _destinationPlace != null)) {
-                          unawaited(_planJourney());
-                        }
-                      },
-                    ),
-                  ),
                 ),
               ],
             ),
@@ -2212,14 +2198,21 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
               key: const Key('planner_go_button'),
               style: FilledButton.styleFrom(
                 backgroundColor: isDark
-                    ? HopHkDarkTokens.primaryInk
-                    : HopHkTheme.primaryInk,
-                foregroundColor: isDark ? const Color(0xFF071B2E) : Colors.white,
+                    ? HopHkDarkTokens.accentTeal
+                    : HopHkTheme.accentTeal,
+                foregroundColor: isDark ? const Color(0xFF042F2E) : Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
                 padding: const EdgeInsets.symmetric(vertical: 12),
+                textStyle: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               onPressed: _planning ? null : _planJourney,
-              icon: const Icon(Icons.directions),
-              label: const Text('Plan Journey'),
+              icon: const Icon(Icons.directions_rounded, size: 18),
+              label: const Text('規劃路線'),
             ),
             const SizedBox(height: 10),
             Wrap(
@@ -2227,25 +2220,31 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
               spacing: 8,
               runSpacing: 6,
               children: [
-                ChoiceChip(
+                _buildPillChip(
                   key: const Key('planner_rank_fastest'),
-                  label: const Text('最快'),
+                  isDark: isDark,
+                  icon: Icons.bolt_rounded,
+                  label: '最快',
                   selected: _rankMode == PlannerRankMode.fastest,
                   onSelected: (s) {
                     if (s) setState(() => _rankMode = PlannerRankMode.fastest);
                   },
                 ),
-                ChoiceChip(
+                _buildPillChip(
                   key: const Key('planner_rank_cheapest'),
-                  label: const Text('最平'),
+                  isDark: isDark,
+                  icon: Icons.savings_outlined,
+                  label: '最平',
                   selected: _rankMode == PlannerRankMode.cheapest,
                   onSelected: (s) {
                     if (s) setState(() => _rankMode = PlannerRankMode.cheapest);
                   },
                 ),
-                ChoiceChip(
+                _buildPillChip(
                   key: const Key('planner_rank_transfers'),
-                  label: const Text('少轉車'),
+                  isDark: isDark,
+                  icon: Icons.swap_horiz_rounded,
+                  label: '少轉車',
                   selected: _rankMode == PlannerRankMode.fewestTransfers,
                   onSelected: (s) {
                     if (s) {
@@ -2255,9 +2254,11 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                     }
                   },
                 ),
-                ChoiceChip(
+                _buildPillChip(
                   key: const Key('planner_rank_walk'),
-                  label: const Text('少步行'),
+                  isDark: isDark,
+                  icon: Icons.directions_walk_rounded,
+                  label: '少步行',
                   selected: _rankMode == PlannerRankMode.leastWalking,
                   onSelected: (s) {
                     if (s) {

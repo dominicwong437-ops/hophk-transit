@@ -511,8 +511,13 @@ void main() {
         'JoyYou HK\$2.0',
       ]);
 
-      // T21: ⓘ dialog shows CC BY-SA & gap list.
-      await tester.tap(find.byKey(const Key('planner_info_button')));
+      // T21: BBI & ETA notes dialog accessible from footer link (AppBar (i) removed in S24-Fix-1b).
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('planner_bbi_info_link')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.byKey(const Key('planner_bbi_info_link')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('planner_info_dialog')), findsOneWidget);
       expect(find.textContaining('CC BY-SA'), findsOneWidget);

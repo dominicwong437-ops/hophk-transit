@@ -385,7 +385,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.textContaining('Origin · Place (DPO ALS)'), findsOneWidget);
+      expect(find.textContaining('起點 · DPO ALS'), findsOneWidget);
     });
 
     testWidgets('Unified picker shows offline notice while local transit stops remain selectable', (tester) async {

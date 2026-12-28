@@ -322,9 +322,9 @@ void main() {
     // Fare breakdown assertions
     expect(find.byKey(const Key('itinerary_fare_breakdown')), findsOneWidget);
     expect(find.byKey(const Key('fare_breakdown_bbi')), findsOneWidget);
-    expect(find.text('incl. BBI saving HK\$2.0'), findsOneWidget);
+    expect(find.text('已扣轉乘優惠 HK\$2.0'), findsOneWidget);
     expect(find.byKey(const Key('fare_breakdown_joyyou_excluded')), findsOneWidget);
-    expect(find.textContaining('7005 deluxe class'), findsOneWidget);
+    expect(find.textContaining('7005 豪華位'), findsOneWidget);
     expect(find.byKey(const Key('fare_breakdown_total')), findsOneWidget);
     expect(find.text('Unknown fare'), findsWidgets);
 
@@ -505,7 +505,7 @@ void main() {
     final aBbiText = tester.widget<Text>(find.byKey(const Key('fare_breakdown_bbi'))).data!;
     final aTotal = parseHk(tester.widget<Text>(find.byKey(const Key('fare_breakdown_total'))).data!);
     expect(aLeg1 + aLeg2, closeTo(aTotal, 1e-6));
-    expect(aBbiText, 'incl. BBI saving HK\$2.0');
+    expect(aBbiText, '已扣轉乘優惠 HK\$2.0');
 
     // Verify JoyYou beforeConcession math: 33.0 + 2.0 == 35.0; effective saving = 0.1 (NOT 0.5).
     await tester.pumpWidget(
@@ -529,9 +529,9 @@ void main() {
     expect(jLeg1, closeTo(33.0, 1e-6));
     expect(jLeg2, closeTo(2.0, 1e-6));
     expect(jLeg1 + jLeg2, closeTo(jTotal, 1e-6));
-    expect(jBbiText, 'incl. BBI saving HK\$0.1');
+    expect(jBbiText, '已扣轉乘優惠 HK\$0.1');
     expect(find.byKey(const Key('fare_breakdown_joyyou_excluded')), findsOneWidget);
-    expect(find.textContaining('A21 (excluded route)'), findsOneWidget);
+    expect(find.textContaining('A21（除外路線）'), findsOneWidget);
 
     await tester.runAsync(() => dm.close());
     tempDir.deleteSync(recursive: true);

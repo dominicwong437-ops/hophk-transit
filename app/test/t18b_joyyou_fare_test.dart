@@ -314,7 +314,12 @@ void main() {
       // Default Adult shows HK$11.0; BBI gap notes live inside the ⓘ info dialog per T21.
       expect(find.text('HK\$11.0'), findsWidgets);
       expect(find.textContaining('JoyYou HK\$'), findsNothing);
-      await tester.tap(find.byKey(const Key('planner_info_button')));
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('planner_bbi_info_link')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.byKey(const Key('planner_bbi_info_link')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('planner_info_dialog')), findsOneWidget);
       expect(
@@ -325,23 +330,21 @@ void main() {
       await tester.pumpAndSettle();
 
       // Scroll back up to toggle JoyYou ($2/20%) -> auto re-plans.
+      final joyChip = find.byKey(const Key('planner_fare_joyyou_chip'));
       await tester.scrollUntilVisible(
-        find.byKey(const Key('planner_fare_joyyou_chip')),
+        joyChip,
         -200,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.byKey(const Key('planner_fare_joyyou_chip')));
+      await tester.ensureVisible(joyChip);
+      await tester.pumpAndSettle();
+      await tester.tap(joyChip);
       await tester.pumpAndSettle();
 
-      await tester.scrollUntilVisible(
-        find.text('JoyYou HK\$2.2').first,
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
       expect(find.text('JoyYou HK\$2.2'), findsWidgets);
-      expect(find.textContaining('JoyYou (\$2/20%)'), findsWidgets);
+      expect(find.textContaining('長者優惠 (\$2/20%)'), findsWidgets);
 
-      // Expand Fallback tile to verify AEL shows Full fare (excluded) and full HK$65.0.
+      // Expand Fallback tile to verify AEL shows 全費（不適用優惠） and full HK$65.0.
       final fbTile = find.byKey(const Key('planner_fallbacks_tile'));
       await tester.scrollUntilVisible(
         fbTile,
@@ -362,7 +365,7 @@ void main() {
         await tester.tap(aelHeader.first);
         await tester.pumpAndSettle();
       }
-      expect(find.text('Full fare (excluded)'), findsWidgets);
+      expect(find.text('全費（不適用優惠）'), findsWidgets);
     });
   });
 }

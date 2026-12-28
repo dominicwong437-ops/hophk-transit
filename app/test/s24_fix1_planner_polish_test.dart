@@ -354,5 +354,67 @@ void main() {
       expect(find.text('荃灣綫'), findsWidgets);
       expect(find.textContaining('港鐵'), findsNothing);
     });
+
+    testWidgets('S24-Fix-1b empty state & top controls are 100% Traditional Chinese with zero dev clutter', (tester) async {
+      late Directory tempDir;
+      late DatabaseManager dbMgr;
+      await tester.runAsync(() async {
+        tempDir = Directory.systemTemp.createTempSync('hophk_s24fix1b_');
+        final seedBytes = File('assets/seed/hophk_seed.db').readAsBytesSync();
+        dbMgr = DatabaseManager(
+          dbFactory: databaseFactoryFfi,
+          rootDirectory: tempDir,
+          seedBytesLoader: () async => seedBytes,
+        );
+        await dbMgr.initialize();
+      });
+      addTearDown(() async {
+        await dbMgr.close();
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+
+      final repo = TransitRepository(dbMgr);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: HopHkTheme.darkTheme(),
+          home: JourneyPlannerScreen(
+            databaseManager: dbMgr,
+            repository: repo,
+            etaCoordinator: EtaCoordinator(),
+            enableEtaEnrichment: false,
+            autoRefreshInterval: Duration.zero,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Traditional Chinese UI present.
+      expect(find.text('路線規劃'), findsOneWidget);
+      expect(find.text('起點'), findsOneWidget);
+      expect(find.text('輸入起點或地點...'), findsOneWidget);
+      expect(find.text('目的地'), findsOneWidget);
+      expect(find.text('輸入目的地或地點...'), findsOneWidget);
+      expect(find.text('規劃路線'), findsOneWidget);
+      expect(find.text('輸入起點及目的地即可規劃路線'), findsOneWidget);
+      expect(find.text('成人'), findsOneWidget);
+      expect(find.text('長者'), findsOneWidget);
+      expect(find.text('即時出發'), findsOneWidget);
+      expect(find.text('自訂時間'), findsOneWidget);
+      expect(find.text('最快'), findsOneWidget);
+      expect(find.text('最平'), findsOneWidget);
+      expect(find.text('少轉車'), findsOneWidget);
+      expect(find.text('少步行'), findsOneWidget);
+
+      // Zero English dev clutter & removed AppBar buttons.
+      expect(find.text('Journey Planner'), findsNothing);
+      expect(find.text('Plan Journey'), findsNothing);
+      expect(find.text('Public Holiday'), findsNothing);
+      expect(find.text('1.2 m/s'), findsNothing);
+      expect(find.textContaining('Tier-A'), findsNothing);
+      expect(find.byKey(const Key('planner_toggle_large_text_button')), findsNothing);
+      expect(find.byKey(const Key('planner_info_button')), findsNothing);
+      expect(find.byKey(const Key('planner_holiday_chip')), findsNothing);
+      expect(find.byKey(const Key('planner_walk_speed_dropdown')), findsNothing);
+    });
   });
 }

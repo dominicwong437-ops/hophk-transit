@@ -221,7 +221,9 @@ void main() {
     );
     await tester.ensureVisible(find.byKey(const Key('planner_swap_button')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('planner_holiday_chip')));
+    // Public Holiday chip & walk speed dropdown are no longer on main planner screen.
+    expect(find.byKey(const Key('planner_holiday_chip')), findsNothing);
+    expect(find.byKey(const Key('planner_walk_speed_dropdown')), findsNothing);
     await tester.tap(find.byKey(const Key('planner_swap_button')));
     await tester.pump();
     // After swap, origin field should now show Tsim Sha Tsui.

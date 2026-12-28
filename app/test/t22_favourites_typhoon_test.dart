@@ -416,7 +416,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byKey(const Key('planner_home_chip')), findsOneWidget);
       expect(find.byKey(const Key('planner_typhoon_banner')), findsOneWidget);
-      expect(find.text('Sheltered fallback'), findsOneWidget);
+      expect(find.text('替代路線（避開渡輪）'), findsOneWidget);
 
       await expectLater(
         find.byType(Scaffold),
@@ -425,7 +425,7 @@ void main() {
 
       await tester.drag(find.byType(ListView).first, const Offset(0, -650));
       await tester.pumpAndSettle();
-      expect(find.text('Demoted: ferry risk'), findsOneWidget);
+      expect(find.text('渡輪受天氣影響'), findsOneWidget);
       expect(find.textContaining('Last sailing: 19:30 HKT'), findsOneWidget);
       expect(find.textContaining('live ferry status unavailable'), findsOneWidget);
     });
@@ -504,7 +504,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('planner_home_chip')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('missing coordinates'), findsOneWidget);
+      expect(find.textContaining('缺少座標'), findsOneWidget);
 
       await tester.runAsync(() async {
         await prefs.setHomeStop(

@@ -148,6 +148,18 @@ int? pickHeadwayMinutes(
 }
 
 /// Computes the Route Detail second-line status indicator and dynamic copy.
+///
+/// Scenario 3 (Last-Bus Warning) contract:
+/// When [entrySource] is [RouteDetailEntrySource.planRoute] and there is no
+/// higher-severity (`red`/`amber`) [disruptionTone], this resolves to
+/// [ServiceStatusTone.amber] with `isLastBus: true` if and only if:
+/// - `etaMatchesRoute` holds (exact [routeUid] and [routeDirection]),
+/// - [boardingStopEtaCount] `== 1`, AND
+/// - [precedingStopsMaxEtaCount] is non-null and `<= 1` (every preceding stop
+///   `seq < boardingSeq` has at most 1 remaining live ETA).
+///
+/// Entering from [RouteDetailEntrySource.searchRoute] (browse/search) never
+/// triggers Scenario 3 (`isLastBus: false`).
 RouteServiceStatusResult computeRouteServiceStatus({
   required String routeUid,
   required RouteDetailEntrySource entrySource,

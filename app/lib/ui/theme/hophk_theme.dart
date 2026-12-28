@@ -18,7 +18,26 @@ enum ServiceStatusTone {
   grey,
 }
 
-/// Compact 4-state status dot/icon with zero redundant prose.
+/// Accessible / tooltip Traditional Chinese label for a [ServiceStatusTone].
+///
+/// Used ONLY for screen-reader [Semantics] and tap [Tooltip] — never rendered
+/// inline next to the dot/icon.
+String serviceStatusLabelZh(ServiceStatusTone tone) {
+  switch (tone) {
+    case ServiceStatusTone.normal:
+      return '正常服務';
+    case ServiceStatusTone.amber:
+      return '延誤或部分受阻';
+    case ServiceStatusTone.red:
+      return '暫停服務或嚴重受阻';
+    case ServiceStatusTone.grey:
+      return '非服務時間';
+  }
+}
+
+/// Compact 4-state status dot/icon with zero visible status prose.
+///
+/// Exposes exact accessible label via [Semantics] and on-tap [Tooltip].
 class ServiceStatusIndicator extends StatelessWidget {
   const ServiceStatusIndicator({
     super.key,
@@ -35,10 +54,19 @@ class ServiceStatusIndicator extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDot =
         tone == ServiceStatusTone.normal || tone == ServiceStatusTone.grey;
-    return Icon(
-      HopHkTheme.serviceStatusIcon(tone),
-      size: isDot ? dotSize : iconSize,
-      color: HopHkTheme.serviceStatusColor(tone),
+    final label = serviceStatusLabelZh(tone);
+    return Semantics(
+      label: label,
+      child: Tooltip(
+        message: label,
+        triggerMode: TooltipTriggerMode.tap,
+        excludeFromSemantics: true,
+        child: Icon(
+          HopHkTheme.serviceStatusIcon(tone),
+          size: isDot ? dotSize : iconSize,
+          color: HopHkTheme.serviceStatusColor(tone),
+        ),
+      ),
     );
   }
 }
@@ -55,6 +83,160 @@ class EtaChipColors {
   const EtaChipColors({required this.background, required this.foreground});
   final Color background;
   final Color foreground;
+}
+
+/// Shared UI-0 semantic color tokens registered on both light and dark themes.
+///
+/// Every foreground/background pair is verified WCAG 2.1 AA (`>= 4.5:1`).
+class HopHkColors extends ThemeExtension<HopHkColors> {
+  const HopHkColors({
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.textMuted,
+    required this.surfaceBg,
+    required this.cardSurface,
+    required this.cardBorder,
+    required this.accentTeal,
+    required this.selectedFg,
+    required this.selectedBg,
+    required this.etaLiveFg,
+    required this.etaLiveBg,
+    required this.etaSchedFg,
+    required this.etaSchedBg,
+    required this.etaStaleFg,
+    required this.etaStaleBg,
+    required this.dangerFg,
+    required this.dangerBg,
+  });
+
+  final Color textPrimary;
+  final Color textSecondary;
+  final Color textMuted;
+  final Color surfaceBg;
+  final Color cardSurface;
+  final Color cardBorder;
+  final Color accentTeal;
+  final Color selectedFg;
+  final Color selectedBg;
+  final Color etaLiveFg;
+  final Color etaLiveBg;
+  final Color etaSchedFg;
+  final Color etaSchedBg;
+  final Color etaStaleFg;
+  final Color etaStaleBg;
+  final Color dangerFg;
+  final Color dangerBg;
+
+  static const HopHkColors light = HopHkColors(
+    textPrimary: Color(0xFF0F172A),
+    textSecondary: Color(0xFF475569),
+    textMuted: Color(0xFF64748B),
+    surfaceBg: Color(0xFFF5F7FA),
+    cardSurface: Color(0xFFFFFFFF),
+    cardBorder: Color(0xFFE2E8F0),
+    accentTeal: Color(0xFF00796B),
+    selectedFg: Color(0xFFFFFFFF),
+    selectedBg: Color(0xFF00796B),
+    etaLiveFg: Color(0xFF047857),
+    etaLiveBg: Color(0xFFECFDF5),
+    etaSchedFg: Color(0xFF92400E),
+    etaSchedBg: Color(0xFFFFFBEB),
+    etaStaleFg: Color(0xFF475569),
+    etaStaleBg: Color(0xFFF1F5F9),
+    dangerFg: Color(0xFF991B1B),
+    dangerBg: Color(0xFFFEF2F2),
+  );
+
+  static const HopHkColors dark = HopHkColors(
+    textPrimary: Color(0xFFF1F5F9),
+    textSecondary: Color(0xFFCBD5E1),
+    textMuted: Color(0xFF94A3B8),
+    surfaceBg: Color(0xFF0B1220),
+    cardSurface: Color(0xFF162032),
+    cardBorder: Color(0xFF263449),
+    accentTeal: Color(0xFF2DD4BF),
+    selectedFg: Color(0xFF042F2E),
+    selectedBg: Color(0xFF2DD4BF),
+    etaLiveFg: Color(0xFF34D399),
+    etaLiveBg: Color(0xFF064E3B),
+    etaSchedFg: Color(0xFFFCD34D),
+    etaSchedBg: Color(0xFF451A03),
+    etaStaleFg: Color(0xFFCBD5E1),
+    etaStaleBg: Color(0xFF1E293B),
+    dangerFg: Color(0xFFFCA5A5),
+    dangerBg: Color(0xFF450A0A),
+  );
+
+  static HopHkColors of(BuildContext context) {
+    final ext = Theme.of(context).extension<HopHkColors>();
+    if (ext != null) return ext;
+    return Theme.of(context).brightness == Brightness.dark ? dark : light;
+  }
+
+  @override
+  HopHkColors copyWith({
+    Color? textPrimary,
+    Color? textSecondary,
+    Color? textMuted,
+    Color? surfaceBg,
+    Color? cardSurface,
+    Color? cardBorder,
+    Color? accentTeal,
+    Color? selectedFg,
+    Color? selectedBg,
+    Color? etaLiveFg,
+    Color? etaLiveBg,
+    Color? etaSchedFg,
+    Color? etaSchedBg,
+    Color? etaStaleFg,
+    Color? etaStaleBg,
+    Color? dangerFg,
+    Color? dangerBg,
+  }) {
+    return HopHkColors(
+      textPrimary: textPrimary ?? this.textPrimary,
+      textSecondary: textSecondary ?? this.textSecondary,
+      textMuted: textMuted ?? this.textMuted,
+      surfaceBg: surfaceBg ?? this.surfaceBg,
+      cardSurface: cardSurface ?? this.cardSurface,
+      cardBorder: cardBorder ?? this.cardBorder,
+      accentTeal: accentTeal ?? this.accentTeal,
+      selectedFg: selectedFg ?? this.selectedFg,
+      selectedBg: selectedBg ?? this.selectedBg,
+      etaLiveFg: etaLiveFg ?? this.etaLiveFg,
+      etaLiveBg: etaLiveBg ?? this.etaLiveBg,
+      etaSchedFg: etaSchedFg ?? this.etaSchedFg,
+      etaSchedBg: etaSchedBg ?? this.etaSchedBg,
+      etaStaleFg: etaStaleFg ?? this.etaStaleFg,
+      etaStaleBg: etaStaleBg ?? this.etaStaleBg,
+      dangerFg: dangerFg ?? this.dangerFg,
+      dangerBg: dangerBg ?? this.dangerBg,
+    );
+  }
+
+  @override
+  HopHkColors lerp(ThemeExtension<HopHkColors>? other, double t) {
+    if (other is! HopHkColors) return this;
+    return HopHkColors(
+      textPrimary: Color.lerp(textPrimary, other.textPrimary, t)!,
+      textSecondary: Color.lerp(textSecondary, other.textSecondary, t)!,
+      textMuted: Color.lerp(textMuted, other.textMuted, t)!,
+      surfaceBg: Color.lerp(surfaceBg, other.surfaceBg, t)!,
+      cardSurface: Color.lerp(cardSurface, other.cardSurface, t)!,
+      cardBorder: Color.lerp(cardBorder, other.cardBorder, t)!,
+      accentTeal: Color.lerp(accentTeal, other.accentTeal, t)!,
+      selectedFg: Color.lerp(selectedFg, other.selectedFg, t)!,
+      selectedBg: Color.lerp(selectedBg, other.selectedBg, t)!,
+      etaLiveFg: Color.lerp(etaLiveFg, other.etaLiveFg, t)!,
+      etaLiveBg: Color.lerp(etaLiveBg, other.etaLiveBg, t)!,
+      etaSchedFg: Color.lerp(etaSchedFg, other.etaSchedFg, t)!,
+      etaSchedBg: Color.lerp(etaSchedBg, other.etaSchedBg, t)!,
+      etaStaleFg: Color.lerp(etaStaleFg, other.etaStaleFg, t)!,
+      etaStaleBg: Color.lerp(etaStaleBg, other.etaStaleBg, t)!,
+      dangerFg: Color.lerp(dangerFg, other.dangerFg, t)!,
+      dangerBg: Color.lerp(dangerBg, other.dangerBg, t)!,
+    );
+  }
 }
 
 /// Dark mode token stubs reserved for a later UI pass (light + high-contrast ship first).
@@ -136,27 +318,54 @@ class HopHkTheme {
     }
   }
 
-  static EtaChipColors etaChipColors(EtaTrustStyle style) {
+  static EtaChipColors etaChipColors(
+    EtaTrustStyle style, {
+    Brightness brightness = Brightness.light,
+  }) {
+    final palette =
+        brightness == Brightness.dark ? HopHkColors.dark : HopHkColors.light;
     switch (style) {
       case EtaTrustStyle.live:
-        return const EtaChipColors(
-          background: Color(0xFFE6F4EA),
-          foreground: Color(0xFF137333),
+        return EtaChipColors(
+          background: palette.etaLiveBg,
+          foreground: palette.etaLiveFg,
         );
       case EtaTrustStyle.scheduled:
-        return const EtaChipColors(
-          background: Color(0xFFEFF6FF),
-          foreground: Color(0xFF1E40AF),
+        return EtaChipColors(
+          background: palette.etaSchedBg,
+          foreground: palette.etaSchedFg,
         );
       case EtaTrustStyle.stale:
-        return const EtaChipColors(
-          background: Color(0xFFF1F5F9),
-          foreground: Color(0xFF475569),
-        );
       case EtaTrustStyle.offline:
-        return const EtaChipColors(
-          background: Color(0xFFF8FAFC),
-          foreground: Color(0xFF64748B),
+        return EtaChipColors(
+          background: palette.etaStaleBg,
+          foreground: palette.etaStaleFg,
+        );
+    }
+  }
+
+  /// Context-aware ETA chip colors derived from [HopHkColors.of].
+  static EtaChipColors etaChipColorsOf(
+    BuildContext context,
+    EtaTrustStyle style,
+  ) {
+    final palette = HopHkColors.of(context);
+    switch (style) {
+      case EtaTrustStyle.live:
+        return EtaChipColors(
+          background: palette.etaLiveBg,
+          foreground: palette.etaLiveFg,
+        );
+      case EtaTrustStyle.scheduled:
+        return EtaChipColors(
+          background: palette.etaSchedBg,
+          foreground: palette.etaSchedFg,
+        );
+      case EtaTrustStyle.stale:
+      case EtaTrustStyle.offline:
+        return EtaChipColors(
+          background: palette.etaStaleBg,
+          foreground: palette.etaStaleFg,
         );
     }
   }
@@ -171,6 +380,7 @@ class HopHkTheme {
       useMaterial3: true,
       colorScheme: scheme,
       scaffoldBackgroundColor: surfaceBg,
+      extensions: const <ThemeExtension<dynamic>>[HopHkColors.light],
       appBarTheme: const AppBarTheme(
         backgroundColor: primaryInk,
         foregroundColor: Colors.white,
@@ -292,6 +502,7 @@ class HopHkTheme {
       useMaterial3: true,
       colorScheme: scheme,
       scaffoldBackgroundColor: HopHkDarkTokens.surfaceBg,
+      extensions: const <ThemeExtension<dynamic>>[HopHkColors.dark],
       appBarTheme: const AppBarTheme(
         backgroundColor: HopHkDarkTokens.cardSurface,
         foregroundColor: HopHkDarkTokens.textPrimary,

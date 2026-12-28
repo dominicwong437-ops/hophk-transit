@@ -348,6 +348,22 @@ class _HopHkAppState extends State<HopHkApp> {
                                   dbRevision: _dbRevision,
                                   permissionSource: widget.permissionSource ??
                                       const PlatformReminderNotifier(),
+                                  onSetPlannerOrigin: (s) {
+                                    _setPlannerOrigin(s);
+                                    Navigator.of(shellContext).pop();
+                                  },
+                                  onSetPlannerDestination: (s) {
+                                    _setPlannerDestination(s);
+                                    Navigator.of(shellContext).pop();
+                                  },
+                                  onSetPlannerOriginPlace: (p) {
+                                    _setPlannerOriginPlace(p);
+                                    Navigator.of(shellContext).pop();
+                                  },
+                                  onSetPlannerDestinationPlace: (p) {
+                                    _setPlannerDestinationPlace(p);
+                                    Navigator.of(shellContext).pop();
+                                  },
                                 ),
                               ),
                             ),

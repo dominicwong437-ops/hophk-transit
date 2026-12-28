@@ -23,6 +23,7 @@ class AppPreferencesController extends ChangeNotifier {
   static const double defaultWalkSpeedMps = 1.2;
   static const double minWalkSpeedMps = 0.6;
   static const double maxWalkSpeedMps = 2.0;
+  static const int maxRecentSearches = 8;
 
   static double clampWalkSpeed(double speedMps) =>
       speedMps.clamp(minWalkSpeedMps, maxWalkSpeedMps).toDouble();
@@ -52,6 +53,7 @@ class AppPreferencesController extends ChangeNotifier {
   String _plannerFareProfile = 'adult';
   String _plannerRankingFilter = 'fastest';
   int _plannerResetSeq = 0;
+  final List<String> _recentSearches = [];
   FavouriteStop? _homeStop;
   final List<FavouriteStop> _favouriteStops = [];
   final List<FavouriteRoute> _favouriteRoutes = [];
@@ -70,6 +72,7 @@ class AppPreferencesController extends ChangeNotifier {
   String get plannerFareProfile => _plannerFareProfile;
   String get plannerRankingFilter => _plannerRankingFilter;
   int get plannerResetSeq => _plannerResetSeq;
+  List<String> get recentSearches => List.unmodifiable(_recentSearches);
   bool get isLoaded => _loaded;
   FavouriteStop? get homeStop => _homeStop;
   List<FavouriteStop> get favouriteStops => List.unmodifiable(_favouriteStops);
@@ -133,6 +136,7 @@ class AppPreferencesController extends ChangeNotifier {
           'plannerDepartMode': _plannerDepartMode,
           'plannerFareProfile': _plannerFareProfile,
           'plannerRankingFilter': _plannerRankingFilter,
+          'recentSearches': _recentSearches,
           'homeStop': _homeStop?.toJson(),
           'favouriteStops': _favouriteStops.map((s) => s.toJson()).toList(),
           'favouriteRoutes': _favouriteRoutes.map((r) => r.toJson()).toList(),
@@ -191,6 +195,18 @@ class AppPreferencesController extends ChangeNotifier {
           }
           if (decoded['plannerRankingFilter'] is String) {
             _plannerRankingFilter = decoded['plannerRankingFilter'] as String;
+          }
+          final recents = decoded['recentSearches'];
+          if (recents is List) {
+            _recentSearches
+              ..clear()
+              ..addAll(
+                recents
+                    .whereType<String>()
+                    .map((s) => s.trim())
+                    .where((s) => s.isNotEmpty)
+                    .take(maxRecentSearches),
+              );
           }
           final home = decoded['homeStop'];
           if (home is Map<String, dynamic>) {
@@ -304,6 +320,28 @@ class AppPreferencesController extends ChangeNotifier {
     _plannerFareProfile = 'adult';
     _plannerRankingFilter = 'fastest';
     _plannerResetSeq++;
+    notifyListeners();
+    await _persist();
+  }
+
+  /// Adds [query] to the front of recent searches (deduped, case-insensitive, max 8).
+  Future<void> addRecentSearch(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return;
+    _recentSearches.removeWhere(
+      (s) => s.toLowerCase() == trimmed.toLowerCase(),
+    );
+    _recentSearches.insert(0, trimmed);
+    if (_recentSearches.length > maxRecentSearches) {
+      _recentSearches.removeRange(maxRecentSearches, _recentSearches.length);
+    }
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> clearRecentSearches() async {
+    if (_recentSearches.isEmpty) return;
+    _recentSearches.clear();
     notifyListeners();
     await _persist();
   }

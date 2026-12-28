@@ -8,6 +8,8 @@ import '../data/transit_repository.dart';
 import '../data/update_manager.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
+import '../places/place_models.dart';
+import '../places/smart_search_utils.dart';
 import '../reminders/journey_reminder_service.dart';
 import 'route_detail_screen.dart';
 import 'settings_screen.dart';
@@ -16,7 +18,8 @@ import 'widgets/eta_status_chip.dart';
 import 'widgets/operator_badge.dart';
 
 /// Main HopHK Transit screen: FTS5 + alias route search, operator filter chips,
-/// DB version status + atomic update trigger, and route list.
+/// DB version status + atomic update trigger, smart search recent history,
+/// distance hints (when GPS enabled), and one-tap Set Origin / Destination.
 class RouteSearchScreen extends StatefulWidget {
   const RouteSearchScreen({
     super.key,
@@ -28,6 +31,13 @@ class RouteSearchScreen extends StatefulWidget {
     this.initialOperatorFilter = 'ALL',
     this.dbRevision = 0,
     this.permissionSource = const PlatformReminderNotifier(),
+    this.userLat,
+    this.userLon,
+    this.suggestedStops = const [],
+    this.onSetPlannerOrigin,
+    this.onSetPlannerDestination,
+    this.onSetPlannerOriginPlace,
+    this.onSetPlannerDestinationPlace,
   });
 
   final DatabaseManager databaseManager;
@@ -38,6 +48,13 @@ class RouteSearchScreen extends StatefulWidget {
   final String initialOperatorFilter;
   final int dbRevision;
   final NotificationPermissionSource permissionSource;
+  final double? userLat;
+  final double? userLon;
+  final List<TransitStop> suggestedStops;
+  final ValueChanged<TransitStop>? onSetPlannerOrigin;
+  final ValueChanged<TransitStop>? onSetPlannerDestination;
+  final ValueChanged<PlaceResult>? onSetPlannerOriginPlace;
+  final ValueChanged<PlaceResult>? onSetPlannerDestinationPlace;
 
   @override
   State<RouteSearchScreen> createState() => _RouteSearchScreenState();
@@ -267,7 +284,10 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                   controller: _searchController,
                   textInputAction: TextInputAction.search,
                   onChanged: (_) => _runSearch(),
-                  onSubmitted: (_) => _runSearch(),
+                  onSubmitted: (q) {
+                    AppPreferencesScope.maybeOf(context)?.addRecentSearch(q);
+                    _runSearch();
+                  },
                   decoration: InputDecoration(
                     hintText: 'Search route or stop (e.g. 1A, Central, 尖沙咀, TWL)',
                     prefixIcon: const Icon(Icons.search),
@@ -283,6 +303,132 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                         : null,
                   ),
                 ),
+                if (AppPreferencesScope.maybeOf(context) case final prefs?
+                    when _searchController.text.trim().isEmpty &&
+                        prefs.recentSearches.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    key: const Key('search_recent_bar'),
+                    spacing: 6,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Icon(Icons.history, size: 15, color: Color(0xFF64748B)),
+                      for (final q in prefs.recentSearches)
+                        ActionChip(
+                          key: Key('search_recent_chip_$q'),
+                          label: Text(q, style: const TextStyle(fontSize: 12)),
+                          onPressed: () {
+                            _searchController.text = q;
+                            _runSearch();
+                          },
+                        ),
+                      TextButton(
+                        key: const Key('search_recent_clear_button'),
+                        onPressed: prefs.clearRecentSearches,
+                        child: const Text('清除', style: TextStyle(fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                ],
+                if (widget.suggestedStops.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Builder(
+                    builder: (context) {
+                      final prefs = AppPreferencesScope.maybeOf(context);
+                      final showDistance = (prefs?.gpsEnabled ?? true) &&
+                          widget.userLat != null &&
+                          widget.userLon != null;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final s in widget.suggestedStops)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Card(
+                                key: Key('search_stop_card_${s.stopUid}'),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          const Icon(Icons.place_outlined, size: 16),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              simplifyTransitDisplayName(
+                                                s.nameZh.isNotEmpty
+                                                    ? s.nameZh
+                                                    : s.nameEn,
+                                              ),
+                                              style: const TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                          if (showDistance)
+                                            Text(
+                                              formatDistanceHint(
+                                                haversineDistanceMeters(
+                                                  widget.userLat!,
+                                                  widget.userLon!,
+                                                  s.lat,
+                                                  s.lon,
+                                                ),
+                                              ),
+                                              key: Key('search_stop_dist_${s.stopUid}'),
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                color: Color(0xFF475569),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                      if (widget.onSetPlannerOrigin != null ||
+                                          widget.onSetPlannerDestination != null) ...[
+                                        const SizedBox(height: 4),
+                                        Wrap(
+                                          spacing: 6,
+                                          children: [
+                                            if (widget.onSetPlannerOrigin != null)
+                                              ActionChip(
+                                                key: Key('search_set_origin_${s.stopUid}'),
+                                                label: const Text(
+                                                  '設為起點',
+                                                  style: TextStyle(fontSize: 11),
+                                                ),
+                                                onPressed: () =>
+                                                    widget.onSetPlannerOrigin!(s),
+                                              ),
+                                            if (widget.onSetPlannerDestination != null)
+                                              ActionChip(
+                                                key: Key('search_set_dest_${s.stopUid}'),
+                                                label: const Text(
+                                                  '設為目的地',
+                                                  style: TextStyle(fontSize: 11),
+                                                ),
+                                                onPressed: () =>
+                                                    widget.onSetPlannerDestination!(s),
+                                              ),
+                                          ],
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
                 const SizedBox(height: 10),
                 SizedBox(
                   height: HopHkTheme.isLargeText(context) ? 52 : 36,
@@ -375,7 +521,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                 ? const Center(child: CircularProgressIndicator())
                 : _routes.isEmpty
                 ? Center(
-                    child: Padding(
+                    child: SingleChildScrollView(
                       padding: const EdgeInsets.all(24),
                       child: Column(
                         key: const Key('empty_search_state'),

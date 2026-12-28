@@ -19,6 +19,7 @@ import 'package:http/http.dart' as http;
 
 import 'hk1980_converter.dart';
 import 'place_models.dart';
+import 'smart_search_utils.dart';
 
 class PlaceSearchService {
   PlaceSearchService({
@@ -133,7 +134,14 @@ class PlaceSearchService {
       );
     }
 
-    final deduped = _deduplicate(combined).take(maxResults).toList(growable: false);
+    final filtered = combined
+        .where(
+          (p) => !isNoiseSearchResult(
+            '${p.nameEn} ${p.nameZh} ${p.addressEn} ${p.addressZh}',
+          ),
+        )
+        .toList(growable: false);
+    final deduped = _deduplicate(filtered).take(maxResults).toList(growable: false);
     final response = PlaceSearchResponse(
       status: deduped.isEmpty ? PlaceSearchStatus.empty : PlaceSearchStatus.ok,
       results: deduped,

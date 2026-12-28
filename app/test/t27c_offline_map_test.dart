@@ -10,6 +10,7 @@ import 'package:hophk_transit/data/database_manager.dart';
 import 'package:hophk_transit/data/transit_repository.dart';
 import 'package:hophk_transit/eta/eta_coordinator.dart';
 import 'package:hophk_transit/map/offline_map_manager.dart';
+import 'package:hophk_transit/map/offline_pmtiles_theme.dart';
 import 'package:hophk_transit/ui/nearby_map_screen.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -444,5 +445,87 @@ void main() {
 
     badMgr.dispose();
     mgr.dispose();
+  });
+
+  test('UI-S4g: buildDeclutteredProtomapsTheme removes pois/shop layers while keeping roads/water/places', () {
+    final theme = buildDeclutteredProtomapsTheme();
+    final ids = theme.layers.map((l) => l.id.toLowerCase()).toList();
+    expect(ids.any(isExcludedPoiLayerId), isFalse);
+    expect(ids.contains('pois'), isFalse);
+    expect(ids.contains('water'), isTrue);
+    expect(ids.contains('roads_major'), isTrue);
+    expect(ids.contains('places_locality'), isTrue);
+    expect(isExcludedPoiLayerId('pois'), isTrue);
+    expect(isExcludedPoiLayerId('poi_labels'), isTrue);
+    expect(isExcludedPoiLayerId('shop_icons'), isTrue);
+    expect(isExcludedPoiLayerId('roads_major'), isFalse);
+  });
+
+  test('UI-S4g: checkAndUpdateIfNeeded updates on new sha256 and preserves LKG silently when offline', () async {
+    final mapsDir = Directory(p.join(tempDir.path, 'maps_auto'));
+    final v1 = _fakePmTilesV3(extraBytes: 64);
+    final v2 = _fakePmTilesV3(extraBytes: 96);
+    final m1 = _manifestFor(v1);
+    final m2 = _manifestFor(v2);
+
+    var failFetch = false;
+    var activeManifest = m1;
+    var activePayload = v1;
+
+    final client = MockClient.streaming((req, _) async {
+      if (failFetch) {
+        throw const SocketException('offline');
+      }
+      if (req.url.toString().endsWith('offline_map_manifest.json')) {
+        return http.StreamedResponse(
+          Stream.value(utf8.encode(jsonEncode(activeManifest.toJson()))),
+          200,
+        );
+      }
+      return http.StreamedResponse(Stream.value(activePayload), 200);
+    });
+
+    final mgr = OfflineMapManager(
+      mapsDirProvider: () async => mapsDir,
+      client: client,
+    );
+
+    expect(await mgr.downloadPack(m1), isTrue);
+    expect(mgr.state.manifest?.sha256, m1.sha256);
+
+    // Same sha256 -> no update.
+    expect(await mgr.checkAndUpdateIfNeeded(), isFalse);
+    expect(mgr.state.status, OfflineMapStatus.ready);
+
+    // Offline error -> returns false silently, LKG pack preserved.
+    failFetch = true;
+    expect(await mgr.checkAndUpdateIfNeeded(), isFalse);
+    expect(mgr.state.status, OfflineMapStatus.ready);
+    expect(mgr.state.manifest?.sha256, m1.sha256);
+
+    // New sha256 -> updates atomically.
+    failFetch = false;
+    activeManifest = m2;
+    activePayload = v2;
+    expect(await mgr.checkAndUpdateIfNeeded(), isTrue);
+    expect(mgr.state.status, OfflineMapStatus.ready);
+    expect(mgr.state.manifest?.sha256, m2.sha256);
+    mgr.dispose();
+  });
+
+  test('UI-S4g: zero online HTTP TileLayer in HomeMapFirstScreen, RouteShapeMapCard, and WalkLegMapSheet', () {
+    for (final rel in [
+      'lib/ui/home_map_first_screen.dart',
+      'lib/ui/widgets/route_shape_map_card.dart',
+      'lib/ui/widgets/walk_leg_map_sheet.dart',
+    ]) {
+      final src = File(rel).readAsStringSync();
+      expect(
+        RegExp(r'\bTileLayer\s*\(').hasMatch(src),
+        isFalse,
+        reason: 'Unexpected online TileLayer found in $rel',
+      );
+      expect(src, contains('buildDeclutteredProtomapsTheme'));
+    }
   });
 }

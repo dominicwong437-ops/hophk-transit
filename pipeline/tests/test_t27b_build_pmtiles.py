@@ -133,3 +133,18 @@ def test_lonlat_to_tile_and_header_validation(tmp_path: Path):
     assert parsed["max_zoom"] == 14
     assert parsed["addressed_tiles_count"] == 5
     assert parsed["bbox"] == [113.82, 22.14, 114.45, 22.58]
+
+
+def test_publish_pmtiles_workflow_schedule_and_hygiene():
+    repo_root = Path(__file__).resolve().parents[2]
+    wf_text = (repo_root / ".github" / "workflows" / "publish_pmtiles.yml").read_text(
+        encoding="utf-8"
+    )
+    assert 'cron: "0 20 1 * *"' in wf_text
+    assert "cancel-in-progress: false" in wf_text
+    assert ".[2:]" in wf_text
+    assert "gh release delete" in wf_text
+    assert "git push" not in wf_text
+    assert "git commit" not in wf_text
+    assert not list(repo_root.rglob("*.pmtiles"))
+

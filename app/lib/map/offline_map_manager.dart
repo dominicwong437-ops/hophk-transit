@@ -551,6 +551,29 @@ class OfflineMapManager extends ChangeNotifier {
     }
   }
 
+  /// Non-blocking update check for an already-installed offline map pack.
+  ///
+  /// Fetches `offline_map_manifest.json` and downloads atomically only when
+  /// the remote `sha256` differs from the installed manifest. Fails silently
+  /// when offline or on any error, preserving the existing LKG pack.
+  Future<bool> checkAndUpdateIfNeeded() async {
+    final prevState = _state;
+    if (!prevState.isReady || prevState.packPath == null) return false;
+    try {
+      final remote = await fetchManifest();
+      if (remote.sha256 == prevState.manifest?.sha256) {
+        return false;
+      }
+      return await downloadPack(remote);
+    } catch (_) {
+      // Preserve existing ready LKG pack silently when offline or unreachable.
+      if (prevState.isReady && !_state.isReady) {
+        _emit(prevState);
+      }
+      return false;
+    }
+  }
+
   /// One-tap delete returning immediately to Option E grid.
   Future<void> deletePack() async {
     final dir = await _mapsDirProvider();

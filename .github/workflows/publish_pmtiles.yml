@@ -1,6 +1,9 @@
 name: Build & Publish Offline Map PMTiles (Item 8 / T27b)
 
 on:
+  schedule:
+    # Monthly refresh: 1st of month at 20:00 UTC (04:00 HKT next morning).
+    - cron: "0 20 1 * *"
   workflow_dispatch:
     inputs:
       release_tag:
@@ -29,11 +32,16 @@ jobs:
         id: meta
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
           INPUT_TAG: ${{ inputs.release_tag }}
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${INPUT_TAG}"
+          if [ "${EVENT_NAME}" = "schedule" ]; then
+            TAG="map-$(date -u +%Y%m)"
+          else
+            TAG="${INPUT_TAG}"
+          fi
           if ! [[ "${TAG}" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
             echo "ERROR: Invalid release_tag format: ${TAG}" >&2
             exit 1
@@ -170,3 +178,18 @@ jobs:
               raise SystemExit(f"ERROR: Live SHA-256 mismatch: {sha} != {mf['sha256']}")
           print(f"VERIFIED LIVE: bytes={len(pm)} sha256={sha}")
           PY
+
+      - name: Prune old map-* releases (retain at most 2)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          OLD_TAGS=$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 50 --json tagName,publishedAt \
+            --jq 'map(select(.tagName | startswith("map-"))) | sort_by(.publishedAt) | reverse | .[2:] | .[].tagName')
+          for tag in ${OLD_TAGS}; do
+            echo "Pruning old map release: ${tag}"
+            gh release delete "${tag}" --repo "${GITHUB_REPOSITORY}" --yes --cleanup-tag
+          done
+

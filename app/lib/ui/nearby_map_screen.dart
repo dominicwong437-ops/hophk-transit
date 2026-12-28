@@ -23,6 +23,7 @@ import '../config/app_config.dart';
 import '../data/app_preferences.dart';
 import '../data/models.dart';
 import '../data/transit_repository.dart';
+import '../map/offline_pmtiles_theme.dart';
 import '../eta/eta_coordinator.dart';
 import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
@@ -868,7 +869,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                   children: [
                     if (usePmTiles)
                       VectorTileLayer(
-                        theme: ProtomapsThemes.lightV4(),
+                        theme: buildDeclutteredProtomapsTheme(),
                         tileProviders: TileProviders({
                           'protomaps': _pmTilesProvider!,
                         }),

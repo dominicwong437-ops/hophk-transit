@@ -194,10 +194,13 @@
 - **操作：** 每張卡片提供 `取消` 按鈕；右上角／開發測試區提供 `發送測試通知` 按鈕確認通知權限與震動正常。
 - **權限提示橫幅：** 若未授與通知權限或精準鬧鐘受限，顯示單行提示與 `前往設定` 按鈕。
 
-### Page 9 — 離線地圖及資料管理（Offline Map & Data Manager）
-- **離線地圖包（`map-v1` HK Protomaps v4 `.pmtiles`）：**
+### Page 9 — 離線地圖及資料管理（Offline Map & Data Manager — Stage 4g）
+- **離線地圖包（`map-v1` HK Protomaps v4 `.pmtiles` — 100% 離線渲染）：**
+  - 全站地圖元件（首頁地圖、路線形狀預覽 `RouteShapeMapCard`、步行示意地圖 `WalkLegMapSheet`、`NearbyMapScreen`）統一載入本地 PMTiles；未下載時即時退回離線網格（**零線上 HTTP `TileLayer`**）。
+  - **精簡去雜訊樣式（`buildDeclutteredProtomapsTheme`）：** 移除所有商店／商業 POI 標籤（`pois` 圖層），保留陸地、水域、公園、道路、街道／地區名稱與交通覆蓋。
   - 狀態卡：版本、縮放範圍（`z10–z15`）、大小（`37.1 MB` / 上限 `40 MB`）、目前狀態（`未下載` / `下載中 %` / `已就緒` / `損毀需重試`）。
   - 按鈕：`下載離線地圖`、`刪除離線地圖`（釋放空間後自動退回 Option E 離線網格，零中斷）。
+  - **定期自動更新（無 Repo 膨脹）：** GitHub Actions `.github/workflows/publish_pmtiles.yml` 每月 1 日 `04:00 HKT`（`0 20 1 * *` UTC）自動重建並最多保留 **2 個** `map-*` Release（零 `.pmtiles` 提交入 git）；App 在 `autoUpdateData == true` 且已安裝離線包時非阻塞檢查 `sha256` 更新，離線時靜默保留現有可用地圖包。
   - 註記：`© OpenStreetMap contributors · Basemap © Protomaps (ODbL 1.0)`
 - **交通資料庫（Transit DB）：**
   - 顯示目前 `data_version`、`schema_version`、上次更新時間及來源標籤（正式／範例資料）。

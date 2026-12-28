@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vector_map_tiles/vector_map_tiles.dart';
+import 'package:vector_map_tiles_pmtiles/vector_map_tiles_pmtiles.dart';
 
 import '../data/app_preferences.dart';
 import '../data/models.dart';
@@ -10,6 +13,7 @@ import '../data/transit_repository.dart';
 import '../eta/eta_coordinator.dart';
 import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
+import '../map/offline_pmtiles_theme.dart';
 import 'route_detail_screen.dart';
 import 'stop_eta_screen.dart';
 import 'theme/hophk_theme.dart';
@@ -89,11 +93,15 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
   List<TransitStop> _nearbyStops = const [];
   List<NearbyDepartureRow> _departures = const [];
   bool _loading = true;
+  PmTilesVectorTileProvider? _pmTilesProvider;
+  String? _loadedPmTilesPath;
 
   @override
   void initState() {
     super.initState();
     _center = HomeMapFirstScreen.lastViewedCenter ?? kDefaultCentralFallback;
+    widget.offlineMapManager?.addListener(_syncPmTiles);
+    _syncPmTiles();
     if (widget.initialDepartures != null) {
       _departures = widget.initialDepartures!;
       _nearbyStops = widget.initialDepartures!.map((e) => e.stop).toList();
@@ -106,10 +114,48 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
   @override
   void didUpdateWidget(covariant HomeMapFirstScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.offlineMapManager != widget.offlineMapManager) {
+      oldWidget.offlineMapManager?.removeListener(_syncPmTiles);
+      widget.offlineMapManager?.addListener(_syncPmTiles);
+      _syncPmTiles();
+    }
     if (oldWidget.dbRevision != widget.dbRevision &&
         widget.initialDepartures == null) {
       _loadNearby();
     }
+  }
+
+  @override
+  void dispose() {
+    widget.offlineMapManager?.removeListener(_syncPmTiles);
+    super.dispose();
+  }
+
+  void _syncPmTiles() {
+    final mgr = widget.offlineMapManager;
+    if (mgr == null) return;
+    final st = mgr.state;
+    if (!st.isReady || st.packPath == null) {
+      if (_pmTilesProvider != null && mounted) {
+        setState(() {
+          _pmTilesProvider = null;
+          _loadedPmTilesPath = null;
+        });
+      }
+      return;
+    }
+    if (_loadedPmTilesPath == st.packPath && _pmTilesProvider != null) return;
+    final path = st.packPath!;
+    _loadedPmTilesPath = path;
+    unawaited(
+      PmTilesVectorTileProvider.fromSource(path).then((provider) {
+        if (!mounted || _loadedPmTilesPath != path) return;
+        setState(() => _pmTilesProvider = provider);
+      }).catchError((_) {
+        if (!mounted || _loadedPmTilesPath != path) return;
+        setState(() => _pmTilesProvider = null);
+      }),
+    );
   }
 
   double _approxDistanceM(LatLng a, LatLng b) {
@@ -222,8 +268,18 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
               backgroundColor: const Color(0xFFEBF1F6),
             ),
             children: [
-              // Clean minimal offline grid (zero network tile spam on default launch).
-              const _OfflineNeutralGridLayer(),
+              // 100% offline: local PMTiles when ready, neutral grid fallback otherwise.
+              if (_pmTilesProvider != null)
+                VectorTileLayer(
+                  key: const Key('home_map_first_pmtiles_layer'),
+                  theme: buildDeclutteredProtomapsTheme(),
+                  tileProviders: TileProviders({
+                    'protomaps': _pmTilesProvider!,
+                  }),
+                  maximumZoom: 18,
+                )
+              else
+                const _OfflineNeutralGridLayer(),
               MarkerLayer(
                 markers: _nearbyStops
                     .take(20)

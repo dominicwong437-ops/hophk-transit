@@ -1,7 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vector_map_tiles/vector_map_tiles.dart';
+import 'package:vector_map_tiles_pmtiles/vector_map_tiles_pmtiles.dart';
 
+import '../../map/offline_map_manager.dart';
+import '../../map/offline_pmtiles_theme.dart';
 import '../../map/route_shape.dart';
 
 /// Compact route-shape preview map card for a single route/leg.
@@ -9,31 +15,92 @@ import '../../map/route_shape.dart';
 /// - `source_type == 'csdi'`: solid polyline, no schematic badge.
 /// - `source_type == 'schematic'` (or absent-table stop-to-stop fallback):
 ///   distinct dashed polyline + concise `示意路線 · Schematic` badge.
-/// - Zero network tile calls (offline neutral background grid + CSDI attribution).
-class RouteShapeMapCard extends StatelessWidget {
+/// - 100% offline: uses local PMTiles with decluttered theme (no POI/shop labels)
+///   when downloaded; otherwise neutral background grid (ZERO HTTP TileLayer calls).
+class RouteShapeMapCard extends StatefulWidget {
   const RouteShapeMapCard({
     super.key,
     required this.shape,
     this.lineColor = const Color(0xFF0369A1),
     this.height = 170,
+    this.offlineMapManager,
   });
 
   final RouteShape shape;
   final Color lineColor;
   final double height;
+  final OfflineMapManager? offlineMapManager;
+
+  @override
+  State<RouteShapeMapCard> createState() => _RouteShapeMapCardState();
+}
+
+class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
+  PmTilesVectorTileProvider? _pmTilesProvider;
+  String? _loadedPath;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.offlineMapManager?.addListener(_syncPmTiles);
+    _syncPmTiles();
+  }
+
+  @override
+  void didUpdateWidget(covariant RouteShapeMapCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.offlineMapManager != widget.offlineMapManager) {
+      oldWidget.offlineMapManager?.removeListener(_syncPmTiles);
+      widget.offlineMapManager?.addListener(_syncPmTiles);
+      _syncPmTiles();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.offlineMapManager?.removeListener(_syncPmTiles);
+    super.dispose();
+  }
+
+  void _syncPmTiles() {
+    final mgr = widget.offlineMapManager;
+    if (mgr == null) return;
+    final st = mgr.state;
+    if (!st.isReady || st.packPath == null) {
+      if (_pmTilesProvider != null && mounted) {
+        setState(() {
+          _pmTilesProvider = null;
+          _loadedPath = null;
+        });
+      }
+      return;
+    }
+    if (_loadedPath == st.packPath && _pmTilesProvider != null) return;
+    final path = st.packPath!;
+    _loadedPath = path;
+    unawaited(
+      PmTilesVectorTileProvider.fromSource(path).then((provider) {
+        if (!mounted || _loadedPath != path) return;
+        setState(() => _pmTilesProvider = provider);
+      }).catchError((_) {
+        if (!mounted || _loadedPath != path) return;
+        setState(() => _pmTilesProvider = null);
+      }),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final pts = shape.points;
+    final pts = widget.shape.points;
     if (pts.length < 2) {
       return const SizedBox.shrink();
     }
 
-    final isSchematic = shape.isSchematic;
+    final isSchematic = widget.shape.isSchematic;
     final bounds = LatLngBounds.fromPoints(pts);
     final polyline = Polyline(
       points: pts,
-      color: isSchematic ? const Color(0xFF64748B) : lineColor,
+      color: isSchematic ? const Color(0xFF64748B) : widget.lineColor,
       strokeWidth: isSchematic ? 3.5 : 4.5,
       pattern: isSchematic
           ? StrokePattern.dashed(segments: const [10, 6])
@@ -53,7 +120,7 @@ class RouteShapeMapCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SizedBox(
-            height: height,
+            height: widget.height,
             child: Stack(
               children: [
                 FlutterMap(
@@ -69,6 +136,15 @@ class RouteShapeMapCard extends StatelessWidget {
                     backgroundColor: const Color(0xFFF1F5F9),
                   ),
                   children: [
+                    if (_pmTilesProvider != null)
+                      VectorTileLayer(
+                        key: const Key('route_shape_pmtiles_layer'),
+                        theme: buildDeclutteredProtomapsTheme(),
+                        tileProviders: TileProviders({
+                          'protomaps': _pmTilesProvider!,
+                        }),
+                        maximumZoom: 18,
+                      ),
                     PolylineLayer(
                       key: const Key('route_shape_polyline_layer'),
                       polylines: [polyline],

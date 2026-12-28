@@ -8,6 +8,7 @@ import 'package:vector_map_tiles_pmtiles/vector_map_tiles_pmtiles.dart';
 
 import '../../config/app_config.dart';
 import '../../map/offline_map_manager.dart';
+import '../../map/offline_pmtiles_theme.dart';
 import '../theme/hophk_theme.dart';
 
 /// Label displayed on every schematic walk-leg preview map so users never
@@ -173,7 +174,7 @@ class _WalkLegMapSheetState extends State<WalkLegMapSheet> {
                     children: [
                       if (usePmTiles)
                         VectorTileLayer(
-                          theme: ProtomapsThemes.lightV4(),
+                          theme: buildDeclutteredProtomapsTheme(),
                           tileProviders: TileProviders({
                             'protomaps': _pmTilesProvider!,
                           }),

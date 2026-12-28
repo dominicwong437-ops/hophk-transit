@@ -11,6 +11,7 @@ import 'data/update_manager.dart';
 import 'disruptions/disruption_coordinator.dart';
 import 'disruptions/typhoon_warning_service.dart';
 import 'eta/eta_coordinator.dart';
+import 'map/offline_map_manager.dart';
 import 'places/place_models.dart';
 import 'places/place_search_service.dart';
 import 'reminders/journey_reminder_service.dart';
@@ -42,6 +43,7 @@ class HopHkApp extends StatefulWidget {
     this.typhoonWarningService,
     this.preferencesController,
     this.permissionSource,
+    this.offlineMapManager,
   });
 
   final DatabaseManager? databaseManager;
@@ -52,6 +54,7 @@ class HopHkApp extends StatefulWidget {
   final TyphoonWarningService? typhoonWarningService;
   final AppPreferencesController? preferencesController;
   final NotificationPermissionSource? permissionSource;
+  final OfflineMapManager? offlineMapManager;
 
   @override
   State<HopHkApp> createState() => _HopHkAppState();
@@ -65,6 +68,7 @@ class _HopHkAppState extends State<HopHkApp> {
   late final DisruptionCoordinator _disruptionCoordinator;
   late final TyphoonWarningService _typhoonWarningService;
   late final AppPreferencesController _preferences;
+  late final OfflineMapManager _offlineMapManager;
   late final TransitRepository _repository;
 
   bool _ready = false;
@@ -92,6 +96,7 @@ class _HopHkAppState extends State<HopHkApp> {
     _typhoonWarningService =
         widget.typhoonWarningService ?? TyphoonWarningService();
     _preferences = widget.preferencesController ?? AppPreferencesController();
+    _offlineMapManager = widget.offlineMapManager ?? OfflineMapManager();
     _repository = TransitRepository(_dbManager);
     _bootstrap();
   }
@@ -101,6 +106,21 @@ class _HopHkAppState extends State<HopHkApp> {
       await _preferences.load();
       if (!_dbManager.isInitialized) {
         await _dbManager.initialize();
+      }
+      if (widget.offlineMapManager == null) {
+        unawaited(
+          _offlineMapManager.initialize().then((_) {
+            if (_preferences.autoUpdateData &&
+                _offlineMapManager.state.isReady &&
+                mounted) {
+              unawaited(_offlineMapManager.checkAndUpdateIfNeeded());
+            }
+          }),
+        );
+      } else if (_preferences.autoUpdateData &&
+          _offlineMapManager.state.isReady &&
+          mounted) {
+        unawaited(_offlineMapManager.checkAndUpdateIfNeeded());
       }
       if (!mounted) return;
       setState(() => _ready = true);
@@ -197,6 +217,7 @@ class _HopHkAppState extends State<HopHkApp> {
     if (widget.disruptionCoordinator == null) _disruptionCoordinator.dispose();
     if (widget.placeSearchService == null) _placeSearchService.dispose();
     if (widget.updateManager == null) _updateManager.dispose();
+    if (widget.offlineMapManager == null) _offlineMapManager.dispose();
     if (widget.etaCoordinator == null) _etaCoordinator.dispose();
     if (widget.databaseManager == null) _dbManager.close();
     super.dispose();
@@ -337,6 +358,7 @@ class _HopHkAppState extends State<HopHkApp> {
                             repository: _repository,
                             etaCoordinator: _etaCoordinator,
                             dbRevision: _dbRevision,
+                            offlineMapManager: _offlineMapManager,
                             onOpenSearch: () =>
                                 Navigator.of(shellContext).push(
                               MaterialPageRoute<void>(
@@ -375,6 +397,7 @@ class _HopHkAppState extends State<HopHkApp> {
                                       const PlatformReminderNotifier(),
                                   databaseManager: _dbManager,
                                   updateManager: _updateManager,
+                                  offlineMapManager: _offlineMapManager,
                                   onDataUpdated: () async {
                                     if (mounted) {
                                       setState(() => _dbRevision++);
@@ -391,6 +414,7 @@ class _HopHkAppState extends State<HopHkApp> {
                                       const PlatformReminderNotifier(),
                                   databaseManager: _dbManager,
                                   updateManager: _updateManager,
+                                  offlineMapManager: _offlineMapManager,
                                   onDataUpdated: () async {
                                     if (mounted) {
                                       setState(() => _dbRevision++);
@@ -413,6 +437,7 @@ class _HopHkAppState extends State<HopHkApp> {
                             externalDestinationPlace:
                                 _plannerExternalDestinationPlace,
                             externalEndpointSeq: _plannerExternalSeq,
+                            offlineMapManager: _offlineMapManager,
                           ),
                           TrafficNewsScreen(
                             disruptionCoordinator: _disruptionCoordinator,

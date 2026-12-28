@@ -162,6 +162,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   PlaceResult? _originPlace;
   PlaceResult? _destinationPlace;
   late DateTime _departureTime;
+  bool _useCustomDeparture = false;
   bool _isPublicHoliday = false;
   double _walkSpeedMps = AppPreferencesController.defaultWalkSpeedMps;
   bool _userOverrodeWalkSpeed = false;
@@ -218,6 +219,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     _destinationPlace =
         widget.externalDestination == null ? widget.externalDestinationPlace : null;
     _departureTime = widget.initialDepartureTime ?? DateTime.now();
+    _useCustomDeparture = widget.initialDepartureTime != null &&
+        widget.initialDepartureTime!.difference(_now()).inMinutes.abs() >= 5;
     _cachedGraph = widget.initialGraph;
     _result = widget.initialResult;
     if (widget.disruptionCoordinator != null) {
@@ -288,13 +291,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     _lastLargeTextMode = largeOn;
   }
 
-  bool get _isDepartNow {
-    if (widget.initialDepartureTime != null) {
-      final diff = DateTime.now().difference(_departureTime).abs();
-      return diff <= const Duration(minutes: 10);
-    }
-    return DateTime.now().difference(_departureTime).abs() <= const Duration(minutes: 10);
-  }
+  bool get _isDepartNow => !_useCustomDeparture;
 
   Future<void> _showInfoDialog() async {
     await showDialog<void>(
@@ -512,6 +509,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     );
     if (!mounted) return;
     setState(() {
+      _useCustomDeparture = true;
       _departureTime = DateTime(
         pickedDate.year,
         pickedDate.month,
@@ -520,6 +518,21 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         pickedTime?.minute ?? _departureTime.minute,
       );
     });
+    if (_resolveEndpointAnchor(isOrigin: true) != null &&
+        _resolveEndpointAnchor(isOrigin: false) != null) {
+      unawaited(_planJourney());
+    }
+  }
+
+  void _selectDepartNow() {
+    setState(() {
+      _useCustomDeparture = false;
+      _departureTime = _now();
+    });
+    if (_resolveEndpointAnchor(isOrigin: true) != null &&
+        _resolveEndpointAnchor(isOrigin: false) != null) {
+      unawaited(_planJourney());
+    }
   }
 
   Future<void> _planJourney() async {
@@ -820,32 +833,48 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
 
   Widget _buildTyphoonBanner() {
     final w = _typhoonWarning;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     if (w.isUnavailable) {
       return Container(
         key: const Key('planner_typhoon_unavailable_note'),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: const Color(0xFFF1F5F9),
+          color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: const Color(0xFFCBD5E1)),
+          border: Border.all(
+            color: isDark ? HopHkDarkTokens.cardBorder : const Color(0xFFCBD5E1),
+          ),
         ),
-        child: const Text(
+        child: Text(
           'HKO warning status unavailable (offline or timeout). Verify ferry/weather conditions before travel.',
-          style: TextStyle(fontSize: 11, color: Color(0xFF475569)),
+          style: TextStyle(
+            fontSize: 11,
+            color: isDark ? HopHkDarkTokens.textSecondary : const Color(0xFF475569),
+          ),
         ),
       );
     }
     if (!w.hasAnyAdvisory) return const SizedBox.shrink();
     final isSevere = w.isT8OrAbove;
+    final bg = isSevere
+        ? (isDark ? const Color(0xFF450A0A) : const Color(0xFFFEF2F2))
+        : (isDark ? const Color(0xFF451A03) : const Color(0xFFFFFBEB));
+    final border = isSevere
+        ? (isDark ? const Color(0xFF991B1B) : const Color(0xFFFCA5A5))
+        : (isDark ? const Color(0xFFB45309) : const Color(0xFFFCD34D));
+    final iconColor = isSevere
+        ? (isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C))
+        : (isDark ? const Color(0xFFFCD34D) : const Color(0xFFB45309));
+    final textColor = isSevere
+        ? (isDark ? const Color(0xFFFECACA) : const Color(0xFF991B1B))
+        : (isDark ? const Color(0xFFFDE68A) : const Color(0xFF92400E));
     return Container(
       key: const Key('planner_typhoon_banner'),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: isSevere ? const Color(0xFFFEF2F2) : const Color(0xFFFFFBEB),
+        color: bg,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: isSevere ? const Color(0xFFFCA5A5) : const Color(0xFFFCD34D),
-        ),
+        border: Border.all(color: border),
       ),
       child: Wrap(
         spacing: 6,
@@ -855,7 +884,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
           Icon(
             Icons.warning_amber_rounded,
             size: 18,
-            color: isSevere ? const Color(0xFFB91C1C) : const Color(0xFFB45309),
+            color: iconColor,
           ),
           Text(
             isSevere
@@ -864,7 +893,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w700,
-              color: isSevere ? const Color(0xFF991B1B) : const Color(0xFF92400E),
+              color: textColor,
             ),
           ),
         ],
@@ -958,8 +987,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                   Expanded(
                     child: Text(
                       _error!,
-                      style: const TextStyle(
-                        color: Color(0xFF991B1B),
+                      style: TextStyle(
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFFFCA5A5)
+                            : const Color(0xFF991B1B),
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -978,23 +1009,31 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
               child: Center(child: CircularProgressIndicator()),
             )
           else if (result == null)
-            const Card(
+            Card(
               child: Padding(
-                padding: EdgeInsets.all(18),
+                padding: const EdgeInsets.all(18),
                 child: Text(
                   'Pick an origin and destination stop to compute offline Tier-A routes. Live ETAs enrich top options automatically when online.',
-                  style: TextStyle(color: Color(0xFF475569)),
+                  style: TextStyle(
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? HopHkDarkTokens.textSecondary
+                        : const Color(0xFF475569),
+                  ),
                 ),
               ),
             )
           else ...[
             if (result.itineraries.isEmpty)
-              const Card(
+              Card(
                 child: Padding(
-                  padding: EdgeInsets.all(18),
+                  padding: const EdgeInsets.all(18),
                   child: Text(
                     'No primary route found for the selected stops and time.',
-                    style: TextStyle(color: Color(0xFF475569)),
+                    style: TextStyle(
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? HopHkDarkTokens.textSecondary
+                          : const Color(0xFF475569),
+                    ),
                   ),
                 ),
               )
@@ -1008,10 +1047,12 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                     'Top Options (${result.itineraries.length})'
                     '${result.itineraries.any((i) => i.fareProfile == FareProfile.joyYou) ? ' · JoyYou (\$2/20%)' : ''}'
                     ' · ${(result.stats.elapsedMicros / 1000).toStringAsFixed(1)} ms',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: Color(0xFF475569),
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? HopHkDarkTokens.textSecondary
+                          : const Color(0xFF475569),
                     ),
                   ),
                 ],
@@ -1068,71 +1109,83 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 final remSt = _reminderController.state;
                 return [
                   if (remSt.isActive || remSt.status == ReminderStatus.triggered)
-                    Container(
-                      key: const Key('active_reminder_banner'),
-                      width: double.infinity,
-                      margin: const EdgeInsets.only(bottom: 10),
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: remSt.status == ReminderStatus.triggered
-                            ? const Color(0xFFDCFCE7)
-                            : const Color(0xFFEFF6FF),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: remSt.status == ReminderStatus.triggered
-                              ? const Color(0xFF86EFAC)
-                              : const Color(0xFF93C5FD),
-                        ),
-                      ),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        alignment: WrapAlignment.spaceBetween,
-                        children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
+                    Builder(
+                      builder: (ctx) {
+                        final dark = Theme.of(ctx).brightness == Brightness.dark;
+                        final triggered = remSt.status == ReminderStatus.triggered;
+                        return Container(
+                          key: const Key('active_reminder_banner'),
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: triggered
+                                ? (dark ? const Color(0xFF14532D) : const Color(0xFFDCFCE7))
+                                : (dark ? const Color(0xFF1E3A8A) : const Color(0xFFEFF6FF)),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: triggered
+                                  ? (dark ? const Color(0xFF22C55E) : const Color(0xFF86EFAC))
+                                  : (dark ? const Color(0xFF3B82F6) : const Color(0xFF93C5FD)),
+                            ),
+                          ),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            alignment: WrapAlignment.spaceBetween,
                             children: [
-                              Text(
-                                remSt.bannerMessage ??
-                                    remSt.statusLabel ??
-                                    'Reminder active',
-                                key: const Key('active_reminder_banner_text'),
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: HopHkTheme.primaryInk,
-                                ),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    remSt.bannerMessage ??
+                                        remSt.statusLabel ??
+                                        'Reminder active',
+                                    key: const Key('active_reminder_banner_text'),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: dark
+                                          ? HopHkDarkTokens.textPrimary
+                                          : HopHkTheme.primaryInk,
+                                    ),
+                                  ),
+                                  if (remSt.transferCountdown != null)
+                                    Text(
+                                      remSt.transferCountdown!,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: dark
+                                            ? HopHkDarkTokens.textSecondary
+                                            : const Color(0xFF334155),
+                                      ),
+                                    ),
+                                  if (remSt.leaveByPlan != null)
+                                    Text(
+                                      '${remSt.leaveByPlan!.formattedCountdown(_now())}'
+                                      ' (${remSt.leaveByPlan!.sourceLabel})',
+                                      key: const Key('active_leave_by_text'),
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: dark
+                                            ? HopHkDarkTokens.textSecondary
+                                            : const Color(0xFF334155),
+                                      ),
+                                    ),
+                                ],
                               ),
-                              if (remSt.transferCountdown != null)
-                                Text(
-                                  remSt.transferCountdown!,
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    color: Color(0xFF334155),
-                                  ),
-                                ),
-                              if (remSt.leaveByPlan != null)
-                                Text(
-                                  '${remSt.leaveByPlan!.formattedCountdown(_now())}'
-                                  ' (${remSt.leaveByPlan!.sourceLabel})',
-                                  key: const Key('active_leave_by_text'),
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    color: Color(0xFF334155),
-                                  ),
-                                ),
+                              TextButton.icon(
+                                key: const Key('reminder_cancel_button'),
+                                onPressed: () => _reminderController.cancel(),
+                                icon: const Icon(Icons.close, size: 16),
+                                label: const Text('Cancel'),
+                              ),
                             ],
                           ),
-                          TextButton.icon(
-                            key: const Key('reminder_cancel_button'),
-                            onPressed: () => _reminderController.cancel(),
-                            icon: const Icon(Icons.close, size: 16),
-                            label: const Text('Cancel'),
-                          ),
-                        ],
-                      ),
+                        );
+                      },
                     ),
                   ...() {
                     final resolved = entries.map((e) {
@@ -1269,9 +1322,14 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                     'Fallback / Demoted Options (${result.fallbackItineraries.length})',
                     style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
                   ),
-                  subtitle: const Text(
+                  subtitle: Text(
                     'Higher-fare, suspended, or short-walk-dominated options kept separate from primary results.',
-                    style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? HopHkDarkTokens.textSecondary
+                          : const Color(0xFF64748B),
+                    ),
                   ),
                   childrenPadding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
                   children: [
@@ -1308,10 +1366,19 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
 
   Color _legColor(TransitLeg leg) {
-    if (leg.operatorCode.toUpperCase() == 'MTR') {
+    final op = leg.operatorCode.toUpperCase();
+    if (op == 'MTR' || op == 'AEL') {
       return HopHkTheme.mtrLineColor(leg.routeCode);
     }
     return HopHkTheme.operatorColor(leg.operatorCode);
+  }
+
+  Color _legForeground(TransitLeg leg) {
+    final op = leg.operatorCode.toUpperCase();
+    if (op == 'MTR' || op == 'AEL') {
+      return HopHkTheme.mtrLineForeground(leg.routeCode);
+    }
+    return HopHkTheme.operatorForeground(leg.operatorCode);
   }
 
   LatLng? _resolveWalkEndpoint(String nodeId, RoutingGraph? activeGraph) {
@@ -1394,7 +1461,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       if (leg is WalkLeg) {
         return ItineraryBarSegment(
           durationSec: leg.durationSec,
-          color: const Color(0xFF94A3B8),
+          color: Colors.transparent,
           isWalk: true,
         );
       }
@@ -1402,6 +1469,16 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       return ItineraryBarSegment(
         durationSec: tLeg.durationSec,
         color: _legColor(tLeg),
+        foregroundColor: _legForeground(tLeg),
+        label: formatTransitBadgeLabel(
+          operatorCode: tLeg.operatorCode,
+          routeCode: tLeg.routeCode,
+          mode: tLeg.mode,
+        ),
+        icon: transitModeIcon(
+          operatorCode: tLeg.operatorCode,
+          mode: tLeg.mode,
+        ),
       );
     }).toList(growable: false);
 
@@ -1434,7 +1511,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     }
 
     var cursor = _departureTime;
-    final isCustomDeparture = _departureTime.difference(now).inMinutes.abs() >= 5;
+    final isCustomDeparture =
+        _useCustomDeparture || _departureTime.difference(now).inMinutes.abs() >= 5;
     final timelineLegs = <ItineraryTimelineLeg>[];
     for (var i = 0; i < itinerary.legs.length; i++) {
       final leg = itinerary.legs[i];
@@ -1452,7 +1530,14 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 toStopId: leg.toId,
               )
             : '';
-        final walkHint = formatWalkLegHint(
+        final penaltyTags = walkPenaltyHintTags(hardSlope: leg.hardSlope);
+        final walkLine2 = formatWalkStepLine2(
+          durationMinutes: walkMin,
+          distanceMeters: distM,
+          transferLabel: transferLabel,
+          extraHints: penaltyTags,
+        );
+        final walkHintForMap = formatWalkLegHint(
           distanceMeters: leg.distanceMeters,
           hardSlope: leg.hardSlope,
         );
@@ -1479,14 +1564,13 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
             color: const Color(0xFF94A3B8),
             isWalk: true,
             badgeLabel: '步行',
-            fareLabel: transferLabel,
-            directionLabel: leg.isMtrInterchange
-                ? '港鐵轉乘'
-                : (leg.isTransfer ? transferLabel : '步行'),
-            durationLabel: '$walkMin 分鐘 · ${distM}m',
+            fareLabel: '',
+            transferLabel: transferLabel.isNotEmpty ? transferLabel : null,
+            directionLabel: '',
+            durationLabel: walkLine2,
             fromStopName: leg.fromLabel,
             toStopName: leg.toLabel,
-            walkHint: walkHint.isNotEmpty ? walkHint : null,
+            walkHint: null,
             isTight: isTightWalk,
             onTapWalk: showWalkMap && startCoord != null && endCoord != null
                 ? () => Navigator.of(context).push(
@@ -1498,7 +1582,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                           end: endCoord,
                           durationMinutes: walkMin,
                           distanceMeters: distM,
-                          hint: walkHint.isNotEmpty ? walkHint : null,
+                          hint: walkHintForMap.isNotEmpty ? walkHintForMap : null,
                           offlineMapManager: widget.offlineMapManager,
                           offlinePedGraphManager:
                               widget.offlinePedGraphManager,
@@ -1510,6 +1594,43 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         );
       } else {
         final tLeg = leg as TransitLeg;
+        // Guarantee a dedicated consistent walk/transfer step between any two consecutive transit legs.
+        if (i > 0 && itinerary.legs[i - 1] is TransitLeg) {
+          final prevLeg = itinerary.legs[i - 1] as TransitLeg;
+          final sameId = prevLeg.toStopUid.isNotEmpty &&
+              prevLeg.toStopUid == tLeg.fromStopUid;
+          final isMtrTransfer = prevLeg.operatorCode.toUpperCase() == 'MTR' &&
+              tLeg.operatorCode.toUpperCase() == 'MTR';
+          final transferLabel = formatTransferLabel(
+            isMtrInterchange: isMtrTransfer,
+            isSameStopGroup: sameId,
+            fromStopId: prevLeg.toStopUid,
+            toStopId: tLeg.fromStopUid,
+          );
+          final waitMin = (tLeg.waitSec / 60).round().clamp(1, 60);
+          timelineLegs.add(
+            ItineraryTimelineLeg(
+              startTimeLabel: _formatClockHhMm(startTime),
+              endTimeLabel: _formatClockHhMm(startTime),
+              color: const Color(0xFF94A3B8),
+              isWalk: true,
+              badgeLabel: '步行',
+              fareLabel: '',
+              transferLabel: transferLabel,
+              directionLabel: '',
+              durationLabel: formatWalkStepLine2(
+                durationMinutes: isMtrTransfer ? waitMin : 1,
+                distanceMeters: 0,
+                transferLabel: transferLabel,
+              ),
+              fromStopName: prevLeg.toStopName,
+              toStopName: tLeg.fromStopName,
+              isTight: isTightTransferWait(tLeg.waitSec),
+              onTapWalk: null,
+            ),
+          );
+        }
+
         final estBoard = startTime.add(Duration(seconds: tLeg.waitSec));
         final stopCount = (tLeg.toSeq - tLeg.fromSeq).abs();
         final inVehMin = (tLeg.inVehicleSec / 60).round().clamp(1, 240);
@@ -1569,13 +1690,28 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
               )
             : null;
         final isTightLeg = i > 0 && isTightTransferWait(tLeg.waitSec);
+        final legStatusTone = tLeg.isSuspended
+            ? ServiceStatusTone.red
+            : (tLeg.disruptionWarnings.isNotEmpty || tLeg.disruptionDelaySec > 0
+                ? ServiceStatusTone.amber
+                : ServiceStatusTone.normal);
         timelineLegs.add(
           ItineraryTimelineLeg(
             startTimeLabel: _formatClockHhMm(estBoard),
             endTimeLabel: _formatClockHhMm(endTime),
             color: _legColor(tLeg),
+            badgeForegroundColor: _legForeground(tLeg),
+            modeIcon: transitModeIcon(
+              operatorCode: tLeg.operatorCode,
+              mode: tLeg.mode,
+            ),
+            statusTone: legStatusTone,
             isWalk: false,
-            badgeLabel: tLeg.routeCode,
+            badgeLabel: formatTransitBadgeLabel(
+              operatorCode: tLeg.operatorCode,
+              routeCode: tLeg.routeCode,
+              mode: tLeg.mode,
+            ),
             fareLabel: legFare,
             directionLabel: '往 ${tLeg.toStopName}',
             durationLabel: '$inVehMin 分鐘',
@@ -1643,7 +1779,15 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                   ),
                 ),
               for (final w in typhoonAdvisory.warnings)
-                Text(w, style: const TextStyle(fontSize: 11, color: Color(0xFF92400E))),
+                Text(
+                  w,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0xFFFCD34D)
+                        : const Color(0xFF92400E),
+                  ),
+                ),
             ],
           ),
         ),
@@ -1661,134 +1805,154 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
           ),
         ),
       if (itinerary.transitLegs.isNotEmpty)
-        Container(
-          key: const Key('itinerary_fare_breakdown'),
-          margin: const EdgeInsets.only(top: 4),
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF8FAFC),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: HopHkTheme.cardBorder),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (var i = 0; i < itinerary.transitLegs.length; i++)
-                Builder(
-                  builder: (_) {
-                    final tLeg = itinerary.transitLegs[i];
-                    final legPrice = tLeg.fareKnown && tLeg.fareCents != null
-                        ? 'HK\$${(tLeg.fareCents! / 100).toStringAsFixed(1)}'
-                        : 'Unknown fare';
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 2),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Builder(
+          builder: (ctx) {
+            final dark = Theme.of(ctx).brightness == Brightness.dark;
+            final secText = dark
+                ? HopHkDarkTokens.textSecondary
+                : const Color(0xFF475569);
+            final amberText =
+                dark ? const Color(0xFFFCD34D) : const Color(0xFFB45309);
+            final greenText =
+                dark ? const Color(0xFF4ADE80) : const Color(0xFF15803D);
+            return Container(
+              key: const Key('itinerary_fare_breakdown'),
+              margin: const EdgeInsets.only(top: 4),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: dark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: dark ? HopHkDarkTokens.cardBorder : HopHkTheme.cardBorder,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < itinerary.transitLegs.length; i++)
+                    Builder(
+                      builder: (_) {
+                        final tLeg = itinerary.transitLegs[i];
+                        final legPrice = tLeg.fareKnown && tLeg.fareCents != null
+                            ? 'HK\$${(tLeg.fareCents! / 100).toStringAsFixed(1)}'
+                            : 'Unknown fare';
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Flexible(
-                                child: Text(
-                                  '${tLeg.operatorCode} ${tLeg.routeCode}',
-                                  key: Key('leg_est_arrival_${tLeg.routeCode}'),
-                                  style: const TextStyle(fontSize: 12),
-                                ),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      '${tLeg.operatorCode} ${tLeg.routeCode}',
+                                      key: Key('leg_est_arrival_${tLeg.routeCode}'),
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                  ),
+                                  Text(
+                                    legPrice,
+                                    key: Key('fare_breakdown_leg_${tLeg.routeCode}'),
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              Text(
-                                legPrice,
-                                key: Key('fare_breakdown_leg_${tLeg.routeCode}'),
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
+                              if (tLeg.bbiAppliedCents > 0 ||
+                                  (isJoyYou &&
+                                      tLeg.adultFareCents != null &&
+                                      tLeg.adultFareCents != tLeg.fareCents))
+                                Text(
+                                  [
+                                    if (tLeg.bbiAppliedCents > 0)
+                                      'BBI -HK\$${(tLeg.bbiAppliedCents / 100).toStringAsFixed(1)}',
+                                    if (isJoyYou && tLeg.adultFareCents != null)
+                                      'adult HK\$${(tLeg.adultFareCents! / 100).toStringAsFixed(1)}',
+                                  ].join(' · '),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: secText,
+                                  ),
                                 ),
-                              ),
+                              if (tLeg.concessionExcluded)
+                                Text(
+                                  'Full fare (excluded)',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: amberText,
+                                  ),
+                                ),
                             ],
                           ),
-                          if (tLeg.bbiAppliedCents > 0 ||
-                              (isJoyYou &&
-                                  tLeg.adultFareCents != null &&
-                                  tLeg.adultFareCents != tLeg.fareCents))
-                            Text(
-                              [
-                                if (tLeg.bbiAppliedCents > 0)
-                                  'BBI -HK\$${(tLeg.bbiAppliedCents / 100).toStringAsFixed(1)}',
-                                if (isJoyYou && tLeg.adultFareCents != null)
-                                  'adult HK\$${(tLeg.adultFareCents! / 100).toStringAsFixed(1)}',
-                              ].join(' · '),
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: Color(0xFF475569),
-                              ),
-                            ),
-                          if (tLeg.concessionExcluded)
-                            const Text(
-                              'Full fare (excluded)',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: Color(0xFFB45309),
-                              ),
-                            ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              if (totalBbiCents > 0)
-                Text(
-                  'incl. BBI saving HK\$${(totalBbiCents / 100).toStringAsFixed(1)}',
-                  key: const Key('fare_breakdown_bbi'),
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: Color(0xFF15803D),
-                  ),
-                ),
-              if (excludedLegs.isNotEmpty)
-                Text(
-                  'JoyYou excluded: ${excludedLegs.map((l) => l.deluxeConcessionExcluded ? '${l.routeCode} deluxe class' : (l.cautionBadges.isNotEmpty ? l.cautionBadges.first : '${l.routeCode} (excluded route)')).join(', ')}',
-                  key: const Key('fare_breakdown_joyyou_excluded'),
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: Color(0xFFB45309),
-                  ),
-                ),
-              const Divider(height: 10),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Flexible(
-                    child: Text(
-                      '總車費',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                        );
+                      },
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      fareLabel,
-                      key: const Key('fare_breakdown_total'),
-                      textAlign: TextAlign.end,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
+                  if (totalBbiCents > 0)
+                    Text(
+                      'incl. BBI saving HK\$${(totalBbiCents / 100).toStringAsFixed(1)}',
+                      key: const Key('fare_breakdown_bbi'),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: greenText,
                       ),
                     ),
+                  if (excludedLegs.isNotEmpty)
+                    Text(
+                      'JoyYou excluded: ${excludedLegs.map((l) => l.deluxeConcessionExcluded ? '${l.routeCode} deluxe class' : (l.cautionBadges.isNotEmpty ? l.cautionBadges.first : '${l.routeCode} (excluded route)')).join(', ')}',
+                      key: const Key('fare_breakdown_joyyou_excluded'),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: amberText,
+                      ),
+                    ),
+                  const Divider(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Flexible(
+                        child: Text(
+                          '總車費',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          fareLabel,
+                          key: const Key('fare_breakdown_total'),
+                          textAlign: TextAlign.end,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ],
-          ),
+            );
+          },
         ),
     ];
+
+    final destLabel = _destination?.nameZh.isNotEmpty == true
+        ? _destination!.nameZh
+        : (_destination?.nameEn ?? _destinationPlace?.displayName);
 
     return ItineraryCard(
       totalMinutes: totalMinutes,
       arrivalClockLabel: _formatClockHhMm(arrTime),
       departureClockLabel: _formatClockHhMm(_departureTime),
+      destinationLabel: destLabel,
       fareLabel: fareLabel,
       isFastest: isFastest,
       isCheapest: isCheapest,
       hasSectionFare: hasSectionFare,
+      hasBbiDiscount: totalBbiCents > 0,
       segments: segments,
       statusTone: statusTone,
       countdownLabel: countdownLabel,
@@ -1859,6 +2023,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   }
 
   Widget _buildInputCard() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final borderColor = isDark ? HopHkDarkTokens.cardBorder : HopHkTheme.cardBorder;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -1876,7 +2042,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                             child: _StopField(
                               key: const Key('planner_origin_field'),
                               icon: Icons.trip_origin,
-                              iconColor: HopHkTheme.accentTeal,
+                              iconColor: isDark
+                                  ? HopHkDarkTokens.accentTeal
+                                  : HopHkTheme.accentTeal,
                               label: _originPlace != null
                                   ? 'Origin · Place (${_originPlace!.sourceLabel})'
                                   : 'Origin',
@@ -1901,7 +2069,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                       _StopField(
                         key: const Key('planner_dest_field'),
                         icon: Icons.place,
-                        iconColor: const Color(0xFFC62828),
+                        iconColor: isDark
+                            ? const Color(0xFFF87171)
+                            : const Color(0xFFC62828),
                         label: _destinationPlace != null
                             ? 'Destination · Place (${_destinationPlace!.sourceLabel})'
                             : 'Destination',
@@ -1925,15 +2095,63 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
               ],
             ),
             const SizedBox(height: 10),
+            // Compact control row: 成人 / 長者 + 即時出發 / 自訂時間
             Wrap(
+              key: const Key('planner_compact_controls'),
               spacing: 8,
               runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                ActionChip(
-                  key: const Key('planner_datetime_chip'),
+                ChoiceChip(
+                  key: const Key('planner_fare_adult_chip'),
+                  label: const Text('成人'),
+                  selected: _fareProfile == FareProfile.adult,
+                  onSelected: (selected) {
+                    if (!selected || _fareProfile == FareProfile.adult) return;
+                    setState(() {
+                      _fareProfile = FareProfile.adult;
+                      _userOverrodeFareProfile = true;
+                    });
+                    if (_resolveEndpointAnchor(isOrigin: true) != null &&
+                        _resolveEndpointAnchor(isOrigin: false) != null) {
+                      _planJourney();
+                    }
+                  },
+                ),
+                ChoiceChip(
+                  key: const Key('planner_fare_joyyou_chip'),
+                  label: const Text('長者'),
+                  selected: _fareProfile == FareProfile.joyYou,
+                  onSelected: (selected) {
+                    if (!selected || _fareProfile == FareProfile.joyYou) return;
+                    setState(() {
+                      _fareProfile = FareProfile.joyYou;
+                      _userOverrodeFareProfile = true;
+                    });
+                    if (_resolveEndpointAnchor(isOrigin: true) != null &&
+                        _resolveEndpointAnchor(isOrigin: false) != null) {
+                      _planJourney();
+                    }
+                  },
+                ),
+                ChoiceChip(
+                  key: const Key('planner_depart_now_chip'),
+                  label: const Text('即時出發'),
+                  selected: !_useCustomDeparture,
+                  onSelected: (selected) {
+                    if (selected) _selectDepartNow();
+                  },
+                ),
+                ChoiceChip(
+                  key: const Key('planner_depart_custom_chip'),
                   avatar: const Icon(Icons.schedule, size: 16),
-                  label: Text(_fmtTime(_departureTime)),
-                  onPressed: _pickDateTime,
+                  label: Text(
+                    _useCustomDeparture
+                        ? '自訂時間 ${_fmtTime(_departureTime)}'
+                        : '自訂時間',
+                  ),
+                  selected: _useCustomDeparture,
+                  onSelected: (_) => _pickDateTime(),
                 ),
                 FilterChip(
                   key: const Key('planner_holiday_chip'),
@@ -1945,7 +2163,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     decoration: BoxDecoration(
-                      border: Border.all(color: HopHkTheme.cardBorder),
+                      border: Border.all(color: borderColor),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: DropdownButton<double>(
@@ -1955,6 +2173,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                           ? _walkSpeedMps
                           : AppPreferencesController.defaultWalkSpeedMps,
                       isDense: true,
+                      dropdownColor: isDark
+                          ? HopHkDarkTokens.cardSurface
+                          : HopHkTheme.cardSurface,
                       items: const [
                         DropdownMenuItem(value: 0.6, child: Text('0.6 m/s')),
                         DropdownMenuItem(value: 0.8, child: Text('0.8 m/s')),
@@ -1984,49 +2205,16 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                     ),
                   ),
                 ),
-                ChoiceChip(
-                  key: const Key('planner_fare_adult_chip'),
-                  label: const Text('Adult'),
-                  selected: _fareProfile == FareProfile.adult,
-                  onSelected: (selected) {
-                    if (!selected || _fareProfile == FareProfile.adult) return;
-                    setState(() {
-                      _fareProfile = FareProfile.adult;
-                      _userOverrodeFareProfile = true;
-                    });
-                    if (_resolveEndpointAnchor(isOrigin: true) != null &&
-                        _resolveEndpointAnchor(isOrigin: false) != null) {
-                      _planJourney();
-                    }
-                  },
-                ),
-                ChoiceChip(
-                  key: const Key('planner_fare_joyyou_chip'),
-                  label: Text(
-                    HopHkTheme.isLargeText(context) ? 'JoyYou\n(\$2/20%)' : 'JoyYou (\$2/20%)',
-                    textAlign: TextAlign.center,
-                  ),
-                  selected: _fareProfile == FareProfile.joyYou,
-                  onSelected: (selected) {
-                    if (!selected || _fareProfile == FareProfile.joyYou) return;
-                    setState(() {
-                      _fareProfile = FareProfile.joyYou;
-                      _userOverrodeFareProfile = true;
-                    });
-                    if (_resolveEndpointAnchor(isOrigin: true) != null &&
-                        _resolveEndpointAnchor(isOrigin: false) != null) {
-                      _planJourney();
-                    }
-                  },
-                ),
               ],
             ),
             const SizedBox(height: 10),
             FilledButton.icon(
               key: const Key('planner_go_button'),
               style: FilledButton.styleFrom(
-                backgroundColor: HopHkTheme.primaryInk,
-                foregroundColor: Colors.white,
+                backgroundColor: isDark
+                    ? HopHkDarkTokens.primaryInk
+                    : HopHkTheme.primaryInk,
+                foregroundColor: isDark ? const Color(0xFF071B2E) : Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 12),
               ),
               onPressed: _planning ? null : _planJourney,
@@ -2107,6 +2295,9 @@ class _StopField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final large = HopHkTheme.isLargeText(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final primary = isDark ? HopHkDarkTokens.textPrimary : HopHkTheme.primaryInk;
     return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: onTap,
@@ -2116,9 +2307,11 @@ class _StopField extends StatelessWidget {
           vertical: large ? 12 : 9,
         ),
         decoration: BoxDecoration(
-          border: Border.all(color: HopHkTheme.cardBorder),
+          border: Border.all(
+            color: isDark ? HopHkDarkTokens.cardBorder : HopHkTheme.cardBorder,
+          ),
           borderRadius: BorderRadius.circular(10),
-          color: HopHkTheme.surfaceBg,
+          color: isDark ? HopHkDarkTokens.surfaceBg : HopHkTheme.surfaceBg,
         ),
         child: Row(
           children: [
@@ -2130,7 +2323,7 @@ class _StopField extends StatelessWidget {
                 children: [
                   Text(
                     label,
-                    style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+                    style: TextStyle(fontSize: 10, color: muted),
                   ),
                   Text(
                     value,
@@ -2139,7 +2332,7 @@ class _StopField extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                      color: selected ? HopHkTheme.primaryInk : const Color(0xFF64748B),
+                      color: selected ? primary : muted,
                     ),
                   ),
                 ],
@@ -2227,14 +2420,25 @@ class _DisruptionSummaryBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final hasSuspended = incidents.any(
       (i) => i.isMapped && i.severity == DisruptionSeverity.suspended,
     );
     final mappedCount = incidents.where((i) => i.isMapped).length;
     final infoCount = incidents.length - mappedCount;
-    final bg = hasSuspended ? const Color(0xFFFEF2F2) : const Color(0xFFFFF7ED);
-    final border = hasSuspended ? const Color(0xFFFCA5A5) : const Color(0xFFFDBA74);
-    final fg = hasSuspended ? const Color(0xFF991B1B) : const Color(0xFF9A3412);
+    final bg = hasSuspended
+        ? (isDark ? const Color(0xFF450A0A) : const Color(0xFFFEF2F2))
+        : (isDark ? const Color(0xFF451A03) : const Color(0xFFFFF7ED));
+    final border = hasSuspended
+        ? (isDark ? const Color(0xFF991B1B) : const Color(0xFFFCA5A5))
+        : (isDark ? const Color(0xFFB45309) : const Color(0xFFFDBA74));
+    final fg = hasSuspended
+        ? (isDark ? const Color(0xFFFECACA) : const Color(0xFF991B1B))
+        : (isDark ? const Color(0xFFFDE68A) : const Color(0xFF9A3412));
+    final primaryText = isDark ? HopHkDarkTokens.textPrimary : HopHkTheme.primaryInk;
+    final secondaryText =
+        isDark ? HopHkDarkTokens.textSecondary : const Color(0xFF475569);
+    final mutedText = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
     return Card(
       key: const Key('planner_disruption_banner'),
@@ -2282,10 +2486,20 @@ class _DisruptionSummaryBanner extends StatelessWidget {
                             label: inc.mappingLabel,
                             bg: inc.isMapped
                                 ? (inc.severity == DisruptionSeverity.suspended
-                                    ? const Color(0xFFFEE2E2)
-                                    : const Color(0xFFFFEDD5))
-                                : const Color(0xFFE2E8F0),
-                            fg: inc.isMapped ? fg : const Color(0xFF334155),
+                                    ? (isDark
+                                        ? const Color(0xFF7F1D1D)
+                                        : const Color(0xFFFEE2E2))
+                                    : (isDark
+                                        ? const Color(0xFF78350F)
+                                        : const Color(0xFFFFEDD5)))
+                                : (isDark
+                                    ? const Color(0xFF334155)
+                                    : const Color(0xFFE2E8F0)),
+                            fg: inc.isMapped
+                                ? fg
+                                : (isDark
+                                    ? HopHkDarkTokens.textPrimary
+                                    : const Color(0xFF334155)),
                           ),
                           if (inc.isMapped)
                             _MiniTag(
@@ -2293,8 +2507,12 @@ class _DisruptionSummaryBanner extends StatelessWidget {
                                   ? 'Suspended'
                                   : 'Delayed',
                               bg: inc.severity == DisruptionSeverity.suspended
-                                  ? const Color(0xFFFEE2E2)
-                                  : const Color(0xFFFFEDD5),
+                                  ? (isDark
+                                      ? const Color(0xFF7F1D1D)
+                                      : const Color(0xFFFEE2E2))
+                                  : (isDark
+                                      ? const Color(0xFF78350F)
+                                      : const Color(0xFFFFEDD5)),
                               fg: fg,
                             ),
                         ],
@@ -2302,10 +2520,10 @@ class _DisruptionSummaryBanner extends StatelessWidget {
                       const SizedBox(height: 3),
                       Text(
                         inc.displayTitle,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: HopHkTheme.primaryInk,
+                          color: primaryText,
                         ),
                       ),
                       if (inc.displaySummary.isNotEmpty &&
@@ -2314,9 +2532,9 @@ class _DisruptionSummaryBanner extends StatelessWidget {
                           padding: const EdgeInsets.only(top: 2),
                           child: Text(
                             inc.displaySummary,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11,
-                              color: Color(0xFF475569),
+                              color: secondaryText,
                             ),
                           ),
                         ),
@@ -2332,7 +2550,7 @@ class _DisruptionSummaryBanner extends StatelessWidget {
             child: Text(
               attributionText,
               key: const Key('planner_disruption_attribution'),
-              style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+              style: TextStyle(fontSize: 10, color: mutedText),
             ),
           ),
         ],

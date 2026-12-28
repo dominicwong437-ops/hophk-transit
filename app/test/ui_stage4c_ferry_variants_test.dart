@@ -330,7 +330,7 @@ void main() {
       expect(find.text('HK\$33.9'), findsWidgets);
       expect(find.textContaining('下班 10:10（高速）'), findsOneWidget);
       expect(find.text('10:10'), findsOneWidget);
-      expect(find.text('10:45 到'), findsOneWidget);
+      expect(find.text('45 分鐘 · 10:45 到達'), findsOneWidget);
 
       // Switch to 最平 rank mode -> only single cheapest class (普通位) allowed!
       await tester.scrollUntilVisible(

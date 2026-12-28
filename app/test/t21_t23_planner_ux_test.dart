@@ -502,7 +502,7 @@ void main() {
       expect(find.textContaining('centroid'), findsNothing);
       await tester.drag(find.byType(ListView).first, const Offset(0, -600));
       await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.directions_walk), findsWidgets);
+      expect(find.byIcon(Icons.directions_walk_rounded), findsWidgets);
       expect(find.byKey(const Key('leg_est_arrival_1A')), findsOneWidget);
       // Zero ellipsis truncation on long bilingual names & fare!
       _assertNoEllipsisOnTexts(tester, [

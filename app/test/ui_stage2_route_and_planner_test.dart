@@ -386,8 +386,7 @@ void main() {
         ),
       );
 
-      expect(find.text('29 分鐘'), findsOneWidget);
-      expect(find.text('22:17 到'), findsOneWidget);
+      expect(find.text('29 分鐘 · 22:17 到達'), findsOneWidget);
       expect(find.text('分段'), findsOneWidget);
       expect(find.byKey(const Key('itinerary_proportional_bar')), findsOneWidget);
       // Boarding line omits redundant route number/line name next to status dot.
@@ -397,11 +396,11 @@ void main() {
           matching: find.byType(Text),
         ).first,
       );
-      expect(boardingText.data, '即將到站 · 沙田站上車');
+      expect(boardingText.data, '即將到站 · 於 沙田站 上車');
       expect(boardingText.data!.contains('EAL'), isFalse);
 
       // Expand timeline.
-      await tester.tap(find.text('29 分鐘'));
+      await tester.tap(find.text('29 分鐘 · 22:17 到達'));
       await tester.pumpAndSettle();
       expect(find.text('21:48'), findsOneWidget);
       expect(find.text('22:04'), findsOneWidget);
@@ -558,7 +557,7 @@ void main() {
           matching: find.byType(Text),
         ).first,
       );
-      expect(boardingText.data, contains('沙田市中心上車'));
+      expect(boardingText.data, contains('於 沙田市中心 上車'));
       expect(boardingText.data!.contains('81'), isFalse);
 
       // Tap N 站 › link -> navigates to RouteDetailScreen with 上車 and 落車 badges.

@@ -2,6 +2,10 @@
 /// timeline (UI Stage 4f).
 library;
 
+import 'package:material_ui/material_ui.dart';
+
+import '../data/traffic_news_filter.dart';
+
 /// Formats a rich section-fare callout comparing the section fare against the
 /// route's full fare when known, or gracefully falls back to `'分段收費'`.
 String formatSectionFareNote({
@@ -150,3 +154,90 @@ String formatWalkLegHint({
   }
   return parts.join(' · ');
 }
+
+/// Returns only the CSDI/penalty tags from a walk leg (without `約 Y 米`).
+List<String> walkPenaltyHintTags({
+  int crossingPenaltySec = 0,
+  int verticalPenaltySec = 0,
+  bool hardSlope = false,
+}) {
+  final tags = <String>[];
+  if (crossingPenaltySec > 0) tags.add('含過馬路');
+  if (verticalPenaltySec > 0) tags.add('含天橋或隧道');
+  if (hardSlope) tags.add('斜路或梯級');
+  return tags;
+}
+
+/// Formats the consistent secondary line for ALL walk steps:
+/// `步行 X 分鐘（約 Y 米）` + optional transfer label + optional CSDI hints.
+String formatWalkStepLine2({
+  required int durationMinutes,
+  required int distanceMeters,
+  String? transferLabel,
+  List<String> extraHints = const [],
+}) {
+  final base = distanceMeters > 0
+      ? '步行 $durationMinutes 分鐘（約 $distanceMeters 米）'
+      : '步行 $durationMinutes 分鐘';
+  final parts = <String>[base];
+  final tl = transferLabel?.trim() ?? '';
+  if (tl.isNotEmpty) parts.add(tl);
+  for (final h in extraHints) {
+    final trimmed = h.trim();
+    if (trimmed.isNotEmpty) parts.add(trimmed);
+  }
+  return parts.join(' · ');
+}
+
+/// Maps an MTR Heavy Rail line code (e.g. `ISL`, `TWL`, `TML`) to its official
+/// Traditional Chinese line name (e.g. `港島綫`, `荃灣綫`, `屯馬綫`), never
+/// prefixing `港鐵`.
+String? formatMtrLineName(String routeCode) {
+  final upper = routeCode.trim().toUpperCase();
+  for (final line in kMtrHeavyRailLines) {
+    if (line.code == upper) return line.nameZh;
+  }
+  return null;
+}
+
+/// Formats the concise badge label used in BOTH the Colour Bar and expanded
+/// timeline:
+/// - MTR / AEL: official MTR line name (e.g. `港島綫`, `機場快綫`), NO `港鐵`.
+/// - Light Rail / Bus / GMB / Ferry / Tram: route code ONLY, NO operator name.
+String formatTransitBadgeLabel({
+  required String operatorCode,
+  required String routeCode,
+  String mode = '',
+}) {
+  final op = operatorCode.trim().toUpperCase();
+  final m = mode.trim().toLowerCase();
+  final code = routeCode.trim();
+  if (op == 'MTR' || op == 'AEL' || m == 'mtr' || m == 'ael') {
+    final lineName = formatMtrLineName(code);
+    if (lineName != null) return lineName;
+  }
+  return code;
+}
+
+/// Returns the matching Material icon for a Hong Kong transit mode/operator.
+IconData transitModeIcon({
+  required String operatorCode,
+  String mode = '',
+}) {
+  final op = operatorCode.trim().toUpperCase();
+  final m = mode.trim().toLowerCase();
+  if (op == 'MTR' || op == 'AEL' || m == 'mtr' || m == 'ael' || m == 'rail') {
+    return Icons.train_rounded;
+  }
+  if (op == 'LRT' || m == 'lrt' || op == 'TRAM' || m == 'tram') {
+    return Icons.tram_rounded;
+  }
+  if (op == 'FERRY' || m == 'ferry') {
+    return Icons.directions_boat_rounded;
+  }
+  if (op == 'GMB' || m == 'gmb' || m == 'minibus') {
+    return Icons.airport_shuttle_rounded;
+  }
+  return Icons.directions_bus_rounded;
+}
+

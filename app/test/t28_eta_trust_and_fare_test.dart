@@ -333,7 +333,13 @@ void main() {
     await tester.tap(find.byKey(const Key('planner_swap_button')));
     await tester.pumpAndSettle();
     expect(find.textContaining('09:30'), findsWidgets);
-    expect(find.textContaining('Origin Place'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('planner_dest_field')),
+        matching: find.textContaining('Origin Place'),
+      ),
+      findsOneWidget,
+    );
 
     await tester.runAsync(() => dm.close());
     tempDir.deleteSync(recursive: true);

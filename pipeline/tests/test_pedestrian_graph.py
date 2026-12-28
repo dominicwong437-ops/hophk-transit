@@ -164,3 +164,45 @@ def test_publish_ped_graph_workflow_hygiene() -> None:
     # Zero git commit / push back to repo
     assert "git commit" not in wf
     assert "git push" not in wf
+
+
+def test_fetch_csdi_ped_geojson_fails_closed_on_error_json(tmp_path: Path, monkeypatch) -> None:
+    import io
+    import urllib.request
+    from pipeline.map.build_pedestrian_graph import fetch_csdi_ped_geojson
+
+    seen_urls: list[str] = []
+
+    class _FakeResp:
+        def __init__(self, payload: dict) -> None:
+            self._buf = io.BytesIO(json.dumps(payload).encode("utf-8"))
+
+        def read(self) -> bytes:
+            return self._buf.read()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=60):
+        seen_urls.append(req.full_url)
+        return _FakeResp({"error": {"code": 400, "message": "Invalid URL"}})
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(RuntimeError, match="ArcGIS error"):
+        fetch_csdi_ped_geojson(CSDI_OUTDOOR_DATASET, tmp_path / "out.geojson")
+
+    assert seen_urls
+    assert "_rcd_0" not in seen_urls[0]
+    assert f"/{CSDI_OUTDOOR_DATASET}/FeatureServer/0/query" in seen_urls[0]
+    assert "orderByFields=OBJECTID" in seen_urls[0]
+
+    def fake_urlopen_missing(req, timeout=60):
+        return _FakeResp({"type": "FeatureCollection"})
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen_missing)
+    with pytest.raises(RuntimeError, match="missing 'features'"):
+        fetch_csdi_ped_geojson(CSDI_INDOOR_DATASET, tmp_path / "in.geojson")
+

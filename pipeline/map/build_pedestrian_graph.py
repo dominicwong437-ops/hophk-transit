@@ -125,11 +125,21 @@ def _feature_flags(props: dict[str, Any], *, is_indoor: bool) -> int:
     return flags
 
 
-def fetch_csdi_ped_geojson(dataset_id: str, out_path: Path, *, page_size: int = 2000) -> Path:
-    """Download a CSDI ArcGIS FeatureServer dataset as GeoJSON via pagination."""
+def fetch_csdi_ped_geojson(
+    dataset_id: str,
+    out_path: Path,
+    *,
+    page_size: int = 3000,
+    fields: str = "OBJECTID,FeatureType",
+) -> Path:
+    """Download a CSDI ArcGIS FeatureServer dataset as GeoJSON via pagination.
+
+    Fails closed immediately if an ArcGIS JSON response contains ``"error"`` or
+    lacks a ``"features"`` list.
+    """
     base_url = (
         f"https://portal.csdi.gov.hk/server/rest/services/common/"
-        f"{dataset_id}_rcd_0/FeatureServer/0/query"
+        f"{dataset_id}/FeatureServer/0/query"
     )
     features: list[dict[str, Any]] = []
     offset = 0
@@ -137,9 +147,10 @@ def fetch_csdi_ped_geojson(dataset_id: str, out_path: Path, *, page_size: int = 
         params = urllib.parse.urlencode(
             {
                 "where": "1=1",
-                "outFields": "*",
+                "outFields": fields,
                 "f": "geojson",
                 "outSR": "4326",
+                "orderByFields": "OBJECTID",
                 "resultRecordCount": str(page_size),
                 "resultOffset": str(offset),
             }
@@ -148,7 +159,13 @@ def fetch_csdi_ped_geojson(dataset_id: str, out_path: Path, *, page_size: int = 
         req = urllib.request.Request(url, headers={"User-Agent": "hophk-transit-pipeline/1.0"})
         with urllib.request.urlopen(req, timeout=60) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        batch = data.get("features") or []
+        if not isinstance(data, dict):
+            raise RuntimeError(f"CSDI {dataset_id} returned non-object JSON at offset={offset}")
+        if "error" in data and data["error"]:
+            raise RuntimeError(f"CSDI {dataset_id} ArcGIS error at offset={offset}: {data['error']}")
+        if "features" not in data or not isinstance(data["features"], list):
+            raise RuntimeError(f"CSDI {dataset_id} response missing 'features' list at offset={offset}")
+        batch = data["features"]
         if not batch:
             break
         features.extend(batch)
@@ -160,6 +177,7 @@ def fetch_csdi_ped_geojson(dataset_id: str, out_path: Path, *, page_size: int = 
         json.dumps({"type": "FeatureCollection", "features": features}, separators=(",", ":")),
         encoding="utf-8",
     )
+    print(f"[build_pedestrian_graph] Fetched {dataset_id}: {len(features)} features", flush=True)
     return out_path
 
 

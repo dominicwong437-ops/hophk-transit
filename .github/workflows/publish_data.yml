@@ -266,19 +266,84 @@ jobs:
           path: /tmp/t10_gmb_stops_cache
           key: hophk-t10-gmb-stops-v1-${{ hashFiles('pipeline/data/gmb_stops_seed.meta.json') }}-${{ github.run_id }}
 
-      - name: Build strict production SQLite DB (no --allow-quarantine)
-        env:
-          DATA_VERSION: ${{ steps.meta.outputs.data_version }}
+      - name: Refresh CSDI bus and GMB route shapes into /tmp (fallback to repo seed)
+        id: csdi_shapes
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m pipeline.build_db \
-            --prod \
-            --snapshot-dir /tmp/t10_raw/snapshots \
-            --out /tmp/t10_build/hophk.db \
-            --manifest /tmp/t10_build/manifest_unsigned.json \
-            --quarantine-report /tmp/t10_build/quarantine_report.json \
+          mkdir -p /tmp/t10_build
+          if python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          from pipeline.etl.route_shape import (
+              CSDI_FB_BUS_DATASET,
+              CSDI_GMB_DATASET,
+              fetch_csdi_geojson,
+          )
+          fb_out = Path("/tmp/t10_build/csdi_fb_bus.geojson")
+          gmb_out = Path("/tmp/t10_build/csdi_gmb.geojson")
+          try:
+              fb_meta = fetch_csdi_geojson(
+                  CSDI_FB_BUS_DATASET,
+                  fields="OBJECTID,ROUTE_ID,ROUTE_SEQ",
+                  out_path=fb_out,
+              )
+              gmb_meta = fetch_csdi_geojson(
+                  CSDI_GMB_DATASET,
+                  fields="OBJECTID,ROUTE_ID,ROUTE_SEQ",
+                  out_path=gmb_out,
+              )
+              print(
+                  f"INFO: Refreshed CSDI route shapes into /tmp/t10_build "
+                  f"(fb={fb_meta.get('raw_bytes', 0)}B, gmb={gmb_meta.get('raw_bytes', 0)}B)."
+              )
+          except Exception as exc:
+              fb_out.unlink(missing_ok=True)
+              gmb_out.unlink(missing_ok=True)
+              print(
+                  f"WARNING: CSDI route-shape refresh failed ({exc}); "
+                  f"falling back to repo seed pipeline/data/route_shape_seed.json.",
+                  file=sys.stderr,
+              )
+              raise SystemExit(1)
+          PY
+          then
+            echo "source=csdi_live_refresh" >> "$GITHUB_OUTPUT"
+            echo "INFO: Route-shape source selected: csdi_live_refresh (/tmp/t10_build)"
+          else
+            rm -f /tmp/t10_build/csdi_fb_bus.geojson /tmp/t10_build/csdi_gmb.geojson
+            echo "source=repo_seed" >> "$GITHUB_OUTPUT"
+            echo "WARNING: Route-shape source selected: repo_seed (pipeline/data/route_shape_seed.json)"
+          fi
+
+      - name: Build strict production SQLite DB (no --allow-quarantine)
+        env:
+          DATA_VERSION: ${{ steps.meta.outputs.data_version }}
+          ROUTE_SHAPE_SOURCE: ${{ steps.csdi_shapes.outputs.source }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_ARGS=(
+            --prod
+            --snapshot-dir /tmp/t10_raw/snapshots
+            --out /tmp/t10_build/hophk.db
+            --manifest /tmp/t10_build/manifest_unsigned.json
+            --quarantine-report /tmp/t10_build/quarantine_report.json
             --data-version "${DATA_VERSION}"
+          )
+          if [ "${ROUTE_SHAPE_SOURCE}" = "csdi_live_refresh" ] && \
+             [ -f /tmp/t10_build/csdi_fb_bus.geojson ] && \
+             [ -f /tmp/t10_build/csdi_gmb.geojson ]; then
+            echo "INFO: Passing refreshed CSDI route-shape GeoJSONs into pipeline.build_db."
+            BUILD_ARGS+=(
+              --csdi-fb-geojson /tmp/t10_build/csdi_fb_bus.geojson
+              --csdi-gmb-geojson /tmp/t10_build/csdi_gmb.geojson
+            )
+          else
+            echo "INFO: Passing fallback repo route_shape_seed.json into pipeline.build_db."
+            BUILD_ARGS+=(--route-shape-seed pipeline/data/route_shape_seed.json)
+          fi
+          python3 -m pipeline.build_db "${BUILD_ARGS[@]}"
 
       - name: Upload quarantine split report on build failure
         if: failure()

@@ -1597,6 +1597,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                           ? ServiceStatusTone.amber
                           : null),
                   offlineMapManager: widget.offlineMapManager,
+                  locationProvider: widget.locationProvider,
                 ),
               ),
             ),

@@ -65,6 +65,8 @@ class HomeMapFirstScreen extends StatefulWidget {
     this.onLocatePressed,
     this.initialDepartures,
     this.dbRevision = 0,
+    this.onSetPlannerOrigin,
+    this.onSetPlannerDestination,
   });
 
   final TransitRepository repository;
@@ -75,6 +77,8 @@ class HomeMapFirstScreen extends StatefulWidget {
   final OfflineMapManager? offlineMapManager;
   final LocationProvider locationProvider;
   final VoidCallback? onLocatePressed;
+  final ValueChanged<TransitStop>? onSetPlannerOrigin;
+  final ValueChanged<TransitStop>? onSetPlannerDestination;
 
   /// Optional injected rows for deterministic offline widget tests.
   final List<NearbyDepartureRow>? initialDepartures;
@@ -545,6 +549,10 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                                   repository: widget.repository,
                                   etaCoordinator: widget.etaCoordinator,
                                   offlineMapManager: widget.offlineMapManager,
+                                  locationProvider: widget.locationProvider,
+                                  onSetPlannerOrigin: widget.onSetPlannerOrigin,
+                                  onSetPlannerDestination:
+                                      widget.onSetPlannerDestination,
                                 ),
                               ),
                             ),

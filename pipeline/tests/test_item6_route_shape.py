@@ -222,3 +222,33 @@ def test_route_shape_seed_header_coverage_and_goldens():
     assert len(seed["golden_checks"]) == 5
     for g in seed["golden_checks"]:
         assert g["route_uid"] in by_uid
+
+
+def test_publish_data_workflow_refreshes_csdi_shapes_without_git_commit() -> None:
+    wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "publish_data.yml"
+    wf = wf_path.read_text(encoding="utf-8")
+
+    # Automated CSDI bus + GMB refresh into /tmp before DB build.
+    assert "CSDI_FB_BUS_DATASET" in wf
+    assert "CSDI_GMB_DATASET" in wf
+    assert "fetch_csdi_geojson" in wf
+    assert "/tmp/t10_build/csdi_fb_bus.geojson" in wf
+    assert "/tmp/t10_build/csdi_gmb.geojson" in wf
+    assert "--csdi-fb-geojson" in wf
+    assert "--csdi-gmb-geojson" in wf
+
+    # Clean fallback to repo seed with explicit logging.
+    assert "--route-shape-seed pipeline/data/route_shape_seed.json" in wf
+    assert "repo_seed" in wf
+    assert "csdi_live_refresh" in wf
+
+    # Refresh step appears strictly before pipeline.build_db in publish_live.
+    publish_section = wf.split("publish_live:", 1)[1]
+    assert publish_section.index("fetch_csdi_geojson") < publish_section.index(
+        "python3 -m pipeline.build_db"
+    )
+
+    # Zero git commit / git push anywhere in the workflow.
+    assert "git commit" not in wf
+    assert "git push" not in wf
+

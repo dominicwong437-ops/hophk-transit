@@ -1166,6 +1166,9 @@ def build_database(
     operator_stop_floors: dict[str, int] | None = None,
     raw_max_bytes: int = RAW_MAX_BYTES,
     gz_max_bytes: int = GZ_MAX_BYTES,
+    route_shape_seed_path: Path | None = None,
+    csdi_fb_geojson_path: Path | None = None,
+    csdi_gmb_geojson_path: Path | None = None,
 ) -> dict[str, Any]:
     """Build SQLite DB atomically, run gates, write gzip + manifest (dry-run by default; prod via prod=True)."""
     if prod and allow_quarantine:
@@ -1433,22 +1436,68 @@ def build_database(
                 )
         from pipeline.etl.route_shape import (
             DEFAULT_ROUTE_SHAPE_SEED,
+            DEFAULT_SIMPLIFY_TOLERANCE_M,
+            build_route_shapes,
             load_route_shape_to_sqlite,
         )
-        if DEFAULT_ROUTE_SHAPE_SEED.is_file():
+        fb_p = Path(csdi_fb_geojson_path) if csdi_fb_geojson_path is not None else None
+        gmb_p = Path(csdi_gmb_geojson_path) if csdi_gmb_geojson_path is not None else None
+        rs_seed_p = Path(route_shape_seed_path) if route_shape_seed_path is not None else None
+
+        rs_loaded = False
+        if fb_p is not None and gmb_p is not None and fb_p.is_file() and gmb_p.is_file():
             try:
-                rs_summary = load_route_shape_to_sqlite(conn, DEFAULT_ROUTE_SHAPE_SEED)
-                conn.execute(
+                fb_features = json.loads(fb_p.read_text(encoding="utf-8")).get("features") or []
+                gmb_features = json.loads(gmb_p.read_text(encoding="utf-8")).get("features") or []
+                db_routes = [
+                    {
+                        "route_uid": r[0],
+                        "operator": r[1],
+                        "route_code": r[2],
+                        "bound": r[3],
+                        "gtfs_id": r[4],
+                    }
+                    for r in conn.execute(
+                        "SELECT route_uid, operator, route_code, bound, gtfs_id "
+                        "FROM route ORDER BY route_uid"
+                    ).fetchall()
+                ]
+                stops_by_route: dict[str, list[tuple[float, float]]] = defaultdict(list)
+                for uid, lat, lon in conn.execute(
                     """
-                    INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
-                    VALUES (?, ?, ?, ?, 0)
-                    """,
-                    ("route_shape", dv, built_at, int(rs_summary.get("row_count", 0))),
+                    SELECT rs.route_uid, s.lat, s.lon
+                    FROM route_stop rs
+                    JOIN stop s ON s.stop_uid = rs.stop_uid
+                    ORDER BY rs.route_uid, rs.seq
+                    """
+                ).fetchall():
+                    if lat is not None and lon is not None:
+                        stops_by_route[uid].append((float(lat), float(lon)))
+                rows, stats = build_route_shapes(
+                    routes=db_routes,
+                    stops_by_route=stops_by_route,
+                    fb_features=fb_features,
+                    gmb_features=gmb_features,
+                    tolerance_m=DEFAULT_SIMPLIFY_TOLERANCE_M,
                 )
-            except Exception as exc:
-                err_msg = str(exc)[:200]
+                stats.pop("_row_offsets", None)
+                with tempfile.NamedTemporaryFile(
+                    mode="w",
+                    encoding="utf-8",
+                    suffix=".json",
+                    dir=out_path.parent,
+                    delete=False,
+                ) as tmp_rs:
+                    tmp_rs_path = Path(tmp_rs.name)
+                    json.dump({"schema_version": 3, "rows": rows}, tmp_rs, ensure_ascii=False)
+                try:
+                    rs_summary = load_route_shape_to_sqlite(conn, tmp_rs_path)
+                finally:
+                    tmp_rs_path.unlink(missing_ok=True)
+                rc = int(rs_summary.get("row_count", 0))
                 print(
-                    f"[build_db] WARNING: route_shape supplement degraded: {err_msg}",
+                    f"[build_db] route_shape source=csdi_live_refresh rows={rc} "
+                    f"csdi={stats.get('csdi', 0)} schematic={stats.get('schematic', 0)}",
                     file=sys.stderr,
                 )
                 conn.execute(
@@ -1456,8 +1505,51 @@ def build_database(
                     INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
                     VALUES (?, ?, ?, ?, 0)
                     """,
-                    ("route_shape_degraded", dv, built_at, 0),
+                    ("route_shape", dv, built_at, rc),
                 )
+                rs_loaded = True
+            except Exception as exc:
+                err_msg = str(exc)[:200]
+                print(
+                    f"[build_db] WARNING: csdi_live_refresh route_shape failed ({err_msg}); falling back to seed.",
+                    file=sys.stderr,
+                )
+
+        if not rs_loaded:
+            eff_rs_seed = rs_seed_p if (rs_seed_p is not None and rs_seed_p.is_file()) else DEFAULT_ROUTE_SHAPE_SEED
+            rs_source_label = (
+                "custom_seed"
+                if (rs_seed_p is not None and eff_rs_seed == rs_seed_p)
+                else "repo_seed"
+            )
+            if eff_rs_seed.is_file():
+                try:
+                    rs_summary = load_route_shape_to_sqlite(conn, eff_rs_seed)
+                    rc = int(rs_summary.get("row_count", 0))
+                    print(
+                        f"[build_db] route_shape source={rs_source_label} path={eff_rs_seed} rows={rc}",
+                        file=sys.stderr,
+                    )
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+                        VALUES (?, ?, ?, ?, 0)
+                        """,
+                        ("route_shape", dv, built_at, rc),
+                    )
+                except Exception as exc:
+                    err_msg = str(exc)[:200]
+                    print(
+                        f"[build_db] WARNING: route_shape supplement degraded: {err_msg}",
+                        file=sys.stderr,
+                    )
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+                        VALUES (?, ?, ?, ?, 0)
+                        """,
+                        ("route_shape_degraded", dv, built_at, 0),
+                    )
         rebuild_search_and_spatial_indexes(conn)
         conn.execute("PRAGMA journal_mode = DELETE;")
         conn.commit()
@@ -1614,6 +1706,24 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Dry-run only: override unexpected quarantine items (expected excluded_agency rows always pass strict).",
     )
+    parser.add_argument(
+        "--route-shape-seed",
+        type=Path,
+        default=None,
+        help="Optional route_shape seed JSON path (falls back to repo pipeline/data/route_shape_seed.json).",
+    )
+    parser.add_argument(
+        "--csdi-fb-geojson",
+        type=Path,
+        default=None,
+        help="Optional freshly fetched CSDI FB bus GeoJSON path (td_rcd_1638844988873_41214).",
+    )
+    parser.add_argument(
+        "--csdi-gmb-geojson",
+        type=Path,
+        default=None,
+        help="Optional freshly fetched CSDI GMB GeoJSON path (td_rcd_1697082463580_57453).",
+    )
     args = parser.parse_args(argv)
 
     if args.prod and args.allow_quarantine:
@@ -1635,6 +1745,9 @@ def main(argv: list[str] | None = None) -> int:
         allow_quarantine=args.allow_quarantine,
         prod=args.prod,
         quarantine_report_path=args.quarantine_report,
+        route_shape_seed_path=args.route_shape_seed,
+        csdi_fb_geojson_path=args.csdi_fb_geojson,
+        csdi_gmb_geojson_path=args.csdi_gmb_geojson,
     )
     summary = {
         "schema_version": manifest["schema_version"],

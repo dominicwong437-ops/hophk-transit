@@ -7,6 +7,7 @@ import '../data/transit_repository.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
 import '../eta/tram_ferry_mappings.dart';
+import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
 import '../map/route_shape.dart';
 import 'route_service_status.dart';
@@ -45,6 +46,9 @@ class RouteDetailScreen extends StatefulWidget {
     this.initialDetail,
     this.initialRouteShape,
     this.offlineMapManager,
+    this.locationProvider,
+    this.onSetPlannerOrigin,
+    this.onSetPlannerDestination,
   });
 
   final String initialRouteUid;
@@ -61,6 +65,9 @@ class RouteDetailScreen extends StatefulWidget {
   final RouteDetail? initialDetail;
   final RouteShape? initialRouteShape;
   final OfflineMapManager? offlineMapManager;
+  final LocationProvider? locationProvider;
+  final ValueChanged<TransitStop>? onSetPlannerOrigin;
+  final ValueChanged<TransitStop>? onSetPlannerDestination;
 
   @override
   State<RouteDetailScreen> createState() => _RouteDetailScreenState();
@@ -70,6 +77,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
   late String _currentRouteUid;
   RouteDetail? _detail;
   RouteShape? _routeShape;
+  int? _selectedStopSeq;
   bool _loading = true;
   String? _error;
 
@@ -134,6 +142,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
   void _switchDirection(String routeUid) {
     if (routeUid == _currentRouteUid) return;
     _currentRouteUid = routeUid;
+    _selectedStopSeq = null;
     _load();
   }
 
@@ -298,6 +307,11 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
             shape: _routeShape!,
             lineColor: accentColor,
             offlineMapManager: widget.offlineMapManager,
+            stops: detail.stops,
+            selectedStopSeq: _selectedStopSeq,
+            onStopSelected: (seq) => setState(() => _selectedStopSeq = seq),
+            locationProvider: widget.locationProvider,
+            gpsEnabled: AppPreferencesScope.maybeOf(context)?.gpsEnabled ?? true,
           ),
         // Slim 全程車費 bar directly under the map card.
         if (fullFareCents != null)
@@ -398,133 +412,272 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
         stop.stopUid == widget.boardingStopUid;
     final isAlighting = widget.alightingStopUid != null &&
         stop.stopUid == widget.alightingStopUid;
+    final isSelected = _selectedStopSeq == entry.seq;
+    final prefs = AppPreferencesScope.maybeOf(context);
+    final isFavStop = prefs?.isFavouriteStop(stop.stopUid) ?? false;
 
     final Color bgColor = isBoarding
         ? const Color(0xFFE6F4EA) // green tint for 上車
         : isAlighting
             ? const Color(0xFFF3E8FF) // purple tint for 落車
-            : HopHkTheme.cardSurface;
-    final Color borderColor = isBoarding
-        ? const Color(0xFF15803D)
-        : isAlighting
-            ? const Color(0xFF7E22CE)
-            : HopHkTheme.cardBorder;
+            : isSelected
+                ? const Color(0xFFF0FDFA) // subtle teal tint when selected
+                : HopHkTheme.cardSurface;
+    final Color borderColor = isSelected
+        ? HopHkTheme.accentTeal
+        : isBoarding
+            ? const Color(0xFF15803D)
+            : isAlighting
+                ? const Color(0xFF7E22CE)
+                : HopHkTheme.cardBorder;
     final Color badgeColor = isBoarding
         ? const Color(0xFF15803D)
         : isAlighting
             ? const Color(0xFF7E22CE)
-            : accentColor;
+            : isSelected
+                ? HopHkTheme.accentTeal
+                : accentColor;
 
     final title = stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn;
     final subtitle = stop.nameEn.isNotEmpty && stop.nameEn != stop.nameZh
         ? stop.nameEn
         : stop.stopCode;
 
+    void openStopEta() {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => StopEtaScreen(
+            route: detail.route,
+            stopEntry: entry,
+            etaCoordinator: widget.etaCoordinator,
+            firstLast: detail.firstLast,
+          ),
+        ),
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
+        key: Key('route_detail_stop_row_${entry.seq}'),
         color: bgColor,
         borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
         child: InkWell(
           borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => StopEtaScreen(
-                  route: detail.route,
-                  stopEntry: entry,
-                  etaCoordinator: widget.etaCoordinator,
-                  firstLast: detail.firstLast,
-                ),
-              ),
-            );
-          },
+          onTap: () => setState(() => _selectedStopSeq = entry.seq),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
               border: Border.all(
                 color: borderColor,
-                width: (isBoarding || isAlighting) ? 1.5 : 1.0,
+                width: isSelected
+                    ? 1.8
+                    : (isBoarding || isAlighting)
+                        ? 1.5
+                        : 1.0,
               ),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                CircleAvatar(
-                  radius: 14,
-                  backgroundColor: badgeColor,
-                  child: Text(
-                    '${entry.seq}',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
+                Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 14,
+                      backgroundColor: badgeColor,
+                      child: Text(
+                        '${entry.seq}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Flexible(
-                            child: Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 14,
-                                color: HopHkTheme.textPrimary,
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                    color: HopHkTheme.textPrimary,
+                                  ),
+                                ),
                               ),
+                              if (isBoarding) ...[
+                                const SizedBox(width: 6),
+                                _StopRoleBadge(
+                                  key: const Key('route_detail_boarding_badge'),
+                                  label: '上車',
+                                  color: const Color(0xFF15803D),
+                                ),
+                              ],
+                              if (isAlighting) ...[
+                                const SizedBox(width: 6),
+                                _StopRoleBadge(
+                                  key:
+                                      const Key('route_detail_alighting_badge'),
+                                  label: '落車',
+                                  color: const Color(0xFF7E22CE),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: HopHkTheme.textSecondary,
                             ),
                           ),
-                          if (isBoarding) ...[
-                            const SizedBox(width: 6),
-                            _StopRoleBadge(
-                              key: const Key('route_detail_boarding_badge'),
-                              label: '上車',
-                              color: const Color(0xFF15803D),
-                            ),
-                          ],
-                          if (isAlighting) ...[
-                            const SizedBox(width: 6),
-                            _StopRoleBadge(
-                              key: const Key('route_detail_alighting_badge'),
-                              label: '落車',
-                              color: const Color(0xFF7E22CE),
-                            ),
-                          ],
                         ],
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: HopHkTheme.textSecondary,
+                    ),
+                    const SizedBox(width: 6),
+                    InkWell(
+                      key: Key('route_detail_open_eta_${entry.seq}'),
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: openStopEta,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 2,
+                          vertical: 4,
                         ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            EtaStatusChip(
+                              status:
+                                  hasLiveEta ? EtaStatus.live : EtaStatus.staticOnly,
+                              labelOverride: hasLiveEta ? 'ETA' : '班次',
+                            ),
+                            const SizedBox(width: 2),
+                            const Icon(
+                              Icons.chevron_right_rounded,
+                              size: 18,
+                              color: HopHkTheme.textSecondary,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (isSelected) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    key: Key('route_detail_quick_actions_${entry.seq}'),
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      _StopQuickActionChip(
+                        key: Key('route_detail_set_origin_${entry.seq}'),
+                        icon: Icons.trip_origin_rounded,
+                        label: '設為起點',
+                        onPressed: () {
+                          widget.onSetPlannerOrigin?.call(stop);
+                        },
+                      ),
+                      _StopQuickActionChip(
+                        key: Key('route_detail_set_dest_${entry.seq}'),
+                        icon: Icons.place_outlined,
+                        label: '設為目的地',
+                        onPressed: () {
+                          widget.onSetPlannerDestination?.call(stop);
+                        },
+                      ),
+                      _StopQuickActionChip(
+                        key: Key('route_detail_fav_stop_${entry.seq}'),
+                        icon: isFavStop
+                            ? Icons.star_rounded
+                            : Icons.star_outline_rounded,
+                        label: '收藏車站',
+                        active: isFavStop,
+                        onPressed: () {
+                          prefs?.toggleFavouriteStop(
+                            FavouriteStop(
+                              stopUid: stop.stopUid,
+                              nameEn: stop.nameEn,
+                              nameZh: stop.nameZh,
+                              operatorCode: stop.operatorCode,
+                              mode: stop.mode,
+                              stopCode: stop.stopCode,
+                              lat: stop.lat,
+                              lon: stop.lon,
+                            ),
+                          );
+                        },
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(width: 6),
-                EtaStatusChip(
-                  status: hasLiveEta ? EtaStatus.live : EtaStatus.staticOnly,
-                  labelOverride: hasLiveEta ? 'ETA' : '班次',
-                ),
-                const SizedBox(width: 2),
-                const Icon(
-                  Icons.chevron_right_rounded,
-                  size: 18,
-                  color: HopHkTheme.textSecondary,
-                ),
+                ],
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StopQuickActionChip extends StatelessWidget {
+  const _StopQuickActionChip({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    this.active = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onPressed;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = active ? const Color(0xFFB45309) : HopHkTheme.accentTeal;
+    final bg = active ? const Color(0xFFFEF3C7) : Colors.white;
+    final border =
+        active ? const Color(0xFFF59E0B) : const Color(0xFF99F6E4);
+    return Material(
+      color: bg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: BorderSide(color: border),
+      ),
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: fg),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: fg,
+                ),
+              ),
+            ],
           ),
         ),
       ),

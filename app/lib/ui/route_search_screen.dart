@@ -338,6 +338,9 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                               repository: widget.repository,
                               etaCoordinator: widget.etaCoordinator,
                               offlineMapManager: widget.offlineMapManager,
+                              onSetPlannerOrigin: widget.onSetPlannerOrigin,
+                              onSetPlannerDestination:
+                                  widget.onSetPlannerDestination,
                             ),
                           ),
                         );
@@ -691,6 +694,8 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                 repository: widget.repository,
                 etaCoordinator: widget.etaCoordinator,
                 offlineMapManager: widget.offlineMapManager,
+                onSetPlannerOrigin: widget.onSetPlannerOrigin,
+                onSetPlannerDestination: widget.onSetPlannerDestination,
               ),
             ),
           );

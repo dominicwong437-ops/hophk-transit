@@ -1,5 +1,6 @@
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hophk_transit/data/models.dart';
 import 'package:hophk_transit/map/route_shape.dart';
 import 'package:hophk_transit/ui/widgets/route_shape_map_card.dart';
 import 'package:latlong2/latlong.dart';
@@ -116,10 +117,11 @@ void main() {
       LatLng(22.31000, 114.18000),
     ];
 
-    testWidgets('csdi renders solid polyline without schematic badge and shows attribution',
+    testWidgets(
+        'csdi renders dark casing + solid operator polyline without schematic badge and shows attribution',
         (tester) async {
       const shape = RouteShape(
-        routeUid: 'KMB:1:O:1',
+        routeUid: 'CTB:10:O:1',
         polyline: 'dummy',
         points: pts,
         sourceType: 'csdi',
@@ -128,7 +130,12 @@ void main() {
 
       await tester.pumpWidget(
         const MaterialApp(
-          home: Scaffold(body: RouteShapeMapCard(shape: shape)),
+          home: Scaffold(
+            body: RouteShapeMapCard(
+              shape: shape,
+              lineColor: Color(0xFFF59E0B),
+            ),
+          ),
         ),
       );
       await tester.pump();
@@ -136,8 +143,17 @@ void main() {
       final layer = tester.widget<PolylineLayer>(
         find.byKey(const Key('route_shape_polyline_layer')),
       );
-      expect(layer.polylines.length, 1);
-      expect(layer.polylines.first.pattern, const StrokePattern.solid());
+      expect(layer.polylines.length, 2);
+      // Casing underneath
+      expect(layer.polylines[0].color, const Color(0xFF1E293B));
+      expect(layer.polylines[0].strokeWidth, 7.0);
+      expect(layer.polylines[0].pattern, const StrokePattern.solid());
+      // Main operator-colored polyline on top
+      expect(layer.polylines[1].color, const Color(0xFFF59E0B));
+      expect(layer.polylines[1].strokeWidth, 4.5);
+      expect(layer.polylines[1].pattern, const StrokePattern.solid());
+
+      expect(find.byType(TileLayer), findsNothing);
       expect(find.byKey(const Key('route_shape_schematic_badge')), findsNothing);
       expect(find.textContaining('Schematic'), findsNothing);
       expect(find.text(kRouteShapeAttribution), findsOneWidget);
@@ -168,10 +184,90 @@ void main() {
         layer.polylines.first.pattern,
         isNot(equals(const StrokePattern.solid())),
       );
+      expect(find.byType(TileLayer), findsNothing);
       expect(find.byKey(const Key('route_shape_schematic_badge')), findsOneWidget);
       expect(find.textContaining(kRouteShapeSchematicBadgeZh), findsOneWidget);
       expect(find.textContaining(kRouteShapeSchematicBadgeEn), findsOneWidget);
       expect(find.text(kRouteShapeAttribution), findsOneWidget);
+    });
+
+    testWidgets(
+        'renders numbered stop markers, selection highlight, tap callback, and right-side map controls',
+        (tester) async {
+      const shape = RouteShape(
+        routeUid: 'KMB:1:O:1',
+        polyline: 'dummy',
+        points: pts,
+        sourceType: 'csdi',
+        pointCount: 3,
+      );
+      final stops = [
+        RouteStopEntry(
+          routeUid: 'KMB:1:O:1',
+          seq: 1,
+          hasEta: true,
+          stop: const TransitStop(
+            stopUid: 'KMB:S1',
+            operatorCode: 'KMB',
+            stopCode: 'S1',
+            nameEn: 'Central',
+            nameZh: '中環',
+            lat: 22.28191,
+            lon: 114.15813,
+            mode: 'BUS',
+          ),
+        ),
+        RouteStopEntry(
+          routeUid: 'KMB:1:O:1',
+          seq: 2,
+          hasEta: true,
+          stop: const TransitStop(
+            stopUid: 'KMB:S2',
+            operatorCode: 'KMB',
+            stopCode: 'S2',
+            nameEn: 'Tsim Sha Tsui',
+            nameZh: '尖沙咀',
+            lat: 22.29500,
+            lon: 114.17000,
+            mode: 'BUS',
+          ),
+        ),
+      ];
+      int? tappedSeq;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RouteShapeMapCard(
+              shape: shape,
+              stops: stops,
+              selectedStopSeq: 2,
+              onStopSelected: (seq) => tappedSeq = seq,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byKey(const Key('route_map_stop_marker_1')), findsOneWidget);
+      expect(find.byKey(const Key('route_map_stop_marker_2')), findsOneWidget);
+      expect(find.byKey(const Key('route_map_compass_btn')), findsOneWidget);
+      expect(find.byKey(const Key('route_map_locate_btn')), findsOneWidget);
+      expect(find.byKey(const Key('route_map_zoom_in_btn')), findsOneWidget);
+      expect(find.byKey(const Key('route_map_zoom_out_btn')), findsOneWidget);
+      expect(find.byKey(const Key('route_map_fit_bounds_btn')), findsOneWidget);
+      expect(find.byType(TileLayer), findsNothing);
+
+      // Selected marker (2) is larger than unselected (1)
+      final markerLayer = tester.widget<MarkerLayer>(
+        find.byKey(const Key('route_shape_marker_layer')),
+      );
+      expect(markerLayer.markers[0].width, 22.0);
+      expect(markerLayer.markers[1].width, 30.0);
+
+      await tester.tap(find.byKey(const Key('route_map_stop_marker_1')));
+      await tester.pump();
+      expect(tappedSeq, 1);
     });
   });
 }

@@ -359,6 +359,16 @@ class _HopHkAppState extends State<HopHkApp> {
                             etaCoordinator: _etaCoordinator,
                             dbRevision: _dbRevision,
                             offlineMapManager: _offlineMapManager,
+                            onSetPlannerOrigin: (s) {
+                              _setPlannerOrigin(s);
+                              Navigator.of(shellContext)
+                                  .popUntil((r) => r.isFirst);
+                            },
+                            onSetPlannerDestination: (s) {
+                              _setPlannerDestination(s);
+                              Navigator.of(shellContext)
+                                  .popUntil((r) => r.isFirst);
+                            },
                             onOpenSearch: () =>
                                 Navigator.of(shellContext).push(
                               MaterialPageRoute<void>(
@@ -373,19 +383,23 @@ class _HopHkAppState extends State<HopHkApp> {
                                       const PlatformReminderNotifier(),
                                   onSetPlannerOrigin: (s) {
                                     _setPlannerOrigin(s);
-                                    Navigator.of(shellContext).pop();
+                                    Navigator.of(shellContext)
+                                        .popUntil((r) => r.isFirst);
                                   },
                                   onSetPlannerDestination: (s) {
                                     _setPlannerDestination(s);
-                                    Navigator.of(shellContext).pop();
+                                    Navigator.of(shellContext)
+                                        .popUntil((r) => r.isFirst);
                                   },
                                   onSetPlannerOriginPlace: (p) {
                                     _setPlannerOriginPlace(p);
-                                    Navigator.of(shellContext).pop();
+                                    Navigator.of(shellContext)
+                                        .popUntil((r) => r.isFirst);
                                   },
                                   onSetPlannerDestinationPlace: (p) {
                                     _setPlannerDestinationPlace(p);
-                                    Navigator.of(shellContext).pop();
+                                    Navigator.of(shellContext)
+                                        .popUntil((r) => r.isFirst);
                                   },
                                 ),
                               ),

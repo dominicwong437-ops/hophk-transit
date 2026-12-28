@@ -2,7 +2,9 @@
 // and golden screenshot tests for JourneyPlannerScreen.
 
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -16,6 +18,29 @@ import 'package:hophk_transit/eta/eta_coordinator.dart';
 import 'package:hophk_transit/routing/routing.dart';
 import 'package:hophk_transit/ui/journey_planner_screen.dart';
 import 'package:hophk_transit/ui/theme.dart';
+
+/// Allows minor FreeType/anti-aliasing rasterization jitter (<= 0.5%) between
+/// local Linux and `ubuntu-latest` CI while still catching real layout diffs.
+class _TolerantGoldenFileComparator extends LocalFileComparator {
+  _TolerantGoldenFileComparator(super.testFile, {required this.maxDiffRatio});
+
+  final double maxDiffRatio;
+
+  @override
+  Future<bool> compare(Uint8List imageBytes, Uri golden) async {
+    final result = await GoldenFileComparator.compareLists(
+      imageBytes,
+      await getGoldenBytes(golden),
+    );
+    if (result.passed || result.diffPercent <= maxDiffRatio) {
+      result.dispose();
+      return true;
+    }
+    final error = await generateFailureOutput(result, golden, basedir);
+    result.dispose();
+    throw FlutterError(error);
+  }
+}
 
 Future<void> _settle(WidgetTester tester) async {
   for (var i = 0; i < 6; i++) {
@@ -164,10 +189,21 @@ void main() {
     expect(find.textContaining(' 到'), findsWidgets);
     expect(find.byKey(const Key('itinerary_proportional_bar')), findsWidgets);
 
-    await expectLater(
-      find.byType(JourneyPlannerScreen),
-      matchesGoldenFile('goldens/journey_planner_screen.png'),
-    );
+    final prevComparator = goldenFileComparator;
+    if (prevComparator is LocalFileComparator) {
+      goldenFileComparator = _TolerantGoldenFileComparator(
+        prevComparator.basedir.resolve('journey_planner_ui_test.dart'),
+        maxDiffRatio: 0.005,
+      );
+    }
+    try {
+      await expectLater(
+        find.byType(JourneyPlannerScreen),
+        matchesGoldenFile('goldens/journey_planner_screen.png'),
+      );
+    } finally {
+      goldenFileComparator = prevComparator;
+    }
 
     // Scroll down to verify collapsed fallback tile is rendered below primary cards.
     await tester.scrollUntilVisible(

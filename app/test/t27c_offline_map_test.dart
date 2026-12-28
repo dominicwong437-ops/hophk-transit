@@ -7,11 +7,16 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hophk_transit/config/app_config.dart';
 import 'package:hophk_transit/data/database_manager.dart';
+import 'package:hophk_transit/data/models.dart';
 import 'package:hophk_transit/data/transit_repository.dart';
 import 'package:hophk_transit/eta/eta_coordinator.dart';
 import 'package:hophk_transit/map/offline_map_manager.dart';
 import 'package:hophk_transit/map/offline_pmtiles_theme.dart';
+import 'package:hophk_transit/map/route_shape.dart';
 import 'package:hophk_transit/ui/nearby_map_screen.dart';
+import 'package:hophk_transit/ui/route_detail_screen.dart';
+import 'package:hophk_transit/ui/widgets/route_shape_map_card.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
@@ -372,14 +377,21 @@ void main() {
     mgr.dispose();
   });
 
-  test('Item 8: offlineMapManifestUrl points to hosted map-v1 GitHub Release and passes allowlist', () {
+  test('Item 8: offlineMapManifestUrl points to map-latest pointer with map-v1 fallback and passes allowlist', () {
     expect(
       AppConfig.offlineMapManifestUrl,
+      'https://github.com/dominicwong437-ops/hophk-transit/releases/download/map-latest/offline_map_manifest.json',
+    );
+    expect(
+      AppConfig.offlineMapFallbackManifestUrl,
       'https://github.com/dominicwong437-ops/hophk-transit/releases/download/map-v1/offline_map_manifest.json',
     );
     final uri = validateOfflineMapUrl(AppConfig.offlineMapManifestUrl);
     expect(uri.scheme, 'https');
     expect(uri.host, 'github.com');
+    final fbUri = validateOfflineMapUrl(AppConfig.offlineMapFallbackManifestUrl);
+    expect(fbUri.scheme, 'https');
+    expect(fbUri.host, 'github.com');
   });
 
   test('Item 8: end-to-end fetchManifest -> downloadPack -> initialize reload and hash mismatch fallback', () async {
@@ -527,5 +539,100 @@ void main() {
       );
       expect(src, contains('buildDeclutteredProtomapsTheme'));
     }
+  });
+
+  test('UI-S4g-fix1: fetchManifest retries once against map-v1 fallback on HTTP 404 from map-latest', () async {
+    final payload = _fakePmTilesV3(extraBytes: 64);
+    final manifest = _manifestFor(payload);
+    final requested = <String>[];
+
+    final client = MockClient((req) async {
+      requested.add(req.url.toString());
+      if (req.url.toString() == AppConfig.offlineMapManifestUrl) {
+        return http.Response('Not Found', 404);
+      }
+      if (req.url.toString() == AppConfig.offlineMapFallbackManifestUrl) {
+        return http.Response.bytes(
+          utf8.encode(jsonEncode(manifest.toJson())),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response('Unexpected', 500);
+    });
+
+    final mgr = OfflineMapManager(
+      mapsDirProvider: () async => Directory(p.join(tempDir.path, 'maps_fb')),
+      client: client,
+    );
+    final fetched = await mgr.fetchManifest();
+    expect(fetched.sha256, manifest.sha256);
+    expect(requested, [
+      AppConfig.offlineMapManifestUrl,
+      AppConfig.offlineMapFallbackManifestUrl,
+    ]);
+    expect(AppConfig.offlineMapManifestUrl, contains('/map-latest/'));
+    expect(AppConfig.offlineMapFallbackManifestUrl, contains('/map-v1/'));
+    mgr.dispose();
+  });
+
+  testWidgets('UI-S4g-fix1: RouteDetailScreen forwards offlineMapManager to RouteShapeMapCard', (tester) async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    final mgr = OfflineMapManager(
+      mapsDirProvider: () async => Directory(p.join(tempDir.path, 'maps_rd')),
+    );
+    final route = const TransitRoute(
+      routeUid: 'KMB:1A:O:1',
+      operatorCode: 'KMB',
+      mode: 'bus',
+      routeCode: '1A',
+      bound: 'O',
+      svcType: '1',
+      isJointOp: false,
+      origZh: '中秀茂坪',
+      origEn: 'Sau Mau Ping',
+      destZh: '尖沙咀碼頭',
+      destEn: 'Star Ferry',
+      active: true,
+      sourceId: 'test',
+    );
+    final detail = RouteDetail(
+      route: route,
+      stops: const [],
+      siblingDirections: [route],
+      minFareCents: 680,
+      maxFareCents: 680,
+    );
+    final shape = const RouteShape(
+      routeUid: 'KMB:1A:O:1',
+      polyline: '',
+      points: [LatLng(22.318, 114.231), LatLng(22.294, 114.169)],
+      sourceType: 'csdi',
+      pointCount: 2,
+    );
+    final dbMgr = DatabaseManager();
+    final repo = TransitRepository(dbMgr);
+    final eta = EtaCoordinator();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RouteDetailScreen(
+          initialRouteUid: route.routeUid,
+          repository: repo,
+          etaCoordinator: eta,
+          initialDetail: detail,
+          initialRouteShape: shape,
+          offlineMapManager: mgr,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final card = tester.widget<RouteShapeMapCard>(find.byType(RouteShapeMapCard));
+    expect(identical(card.offlineMapManager, mgr), isTrue);
+
+    eta.dispose();
+    mgr.dispose();
   });
 }

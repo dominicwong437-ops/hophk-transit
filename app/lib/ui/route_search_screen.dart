@@ -9,6 +9,7 @@ import '../data/transit_repository.dart';
 import '../data/update_manager.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
+import '../map/offline_map_manager.dart';
 import '../places/place_models.dart';
 import '../places/smart_search_utils.dart';
 import '../reminders/journey_reminder_service.dart';
@@ -32,6 +33,7 @@ class RouteSearchScreen extends StatefulWidget {
     this.initialOperatorFilter = 'ALL',
     this.dbRevision = 0,
     this.permissionSource = const PlatformReminderNotifier(),
+    this.offlineMapManager,
     this.userLat,
     this.userLon,
     this.suggestedStops = const [],
@@ -49,6 +51,7 @@ class RouteSearchScreen extends StatefulWidget {
   final String initialOperatorFilter;
   final int dbRevision;
   final NotificationPermissionSource permissionSource;
+  final OfflineMapManager? offlineMapManager;
   final double? userLat;
   final double? userLon;
   final List<TransitStop> suggestedStops;
@@ -334,6 +337,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                               initialRouteUid: r.routeUid,
                               repository: widget.repository,
                               etaCoordinator: widget.etaCoordinator,
+                              offlineMapManager: widget.offlineMapManager,
                             ),
                           ),
                         );
@@ -686,6 +690,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                 initialRouteUid: route.routeUid,
                 repository: widget.repository,
                 etaCoordinator: widget.etaCoordinator,
+                offlineMapManager: widget.offlineMapManager,
               ),
             ),
           );

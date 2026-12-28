@@ -1596,6 +1596,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                               tLeg.disruptionDelaySec > 0
                           ? ServiceStatusTone.amber
                           : null),
+                  offlineMapManager: widget.offlineMapManager,
                 ),
               ),
             ),

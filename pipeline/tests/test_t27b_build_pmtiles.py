@@ -142,6 +142,10 @@ def test_publish_pmtiles_workflow_schedule_and_hygiene():
     )
     assert 'cron: "0 20 1 * *"' in wf_text
     assert "cancel-in-progress: false" in wf_text
+    assert "map-latest" in wf_text
+    assert "gh release upload map-latest" in wf_text
+    assert "gh release create map-latest" in wf_text
+    assert '.tagName != "map-latest"' in wf_text
     assert ".[2:]" in wf_text
     assert "gh release delete" in wf_text
     assert "git push" not in wf_text

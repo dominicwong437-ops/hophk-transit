@@ -189,6 +189,7 @@ class OfflineMapManager extends ChangeNotifier {
     http.Client? client,
     Future<bool> Function(File file)? archiveValidator,
     this.manifestUrl = AppConfig.offlineMapManifestUrl,
+    this.fallbackManifestUrl = AppConfig.offlineMapFallbackManifestUrl,
     this.streamTimeout = AppConfig.updateHttpTimeout,
   })  : _mapsDirProvider = mapsDirProvider ?? _defaultMapsDir,
         _client = client,
@@ -202,6 +203,7 @@ class OfflineMapManager extends ChangeNotifier {
   final http.Client? _client;
   final Future<bool> Function(File file) _archiveValidator;
   final String manifestUrl;
+  final String? fallbackManifestUrl;
   final Duration streamTimeout;
 
   OfflineMapState _state = const OfflineMapState(status: OfflineMapStatus.absent);
@@ -352,7 +354,18 @@ class OfflineMapManager extends ChangeNotifier {
     final client = _client ?? http.Client();
     final ownsClient = _client == null;
     try {
-      final resp = await client.get(Uri.parse(manifestUrl)).timeout(AppConfig.updateHttpTimeout);
+      var resp = await client
+          .get(Uri.parse(manifestUrl))
+          .timeout(AppConfig.updateHttpTimeout);
+      final fb = fallbackManifestUrl;
+      if (resp.statusCode == 404 &&
+          fb != null &&
+          fb.isNotEmpty &&
+          fb != manifestUrl) {
+        resp = await client
+            .get(Uri.parse(fb))
+            .timeout(AppConfig.updateHttpTimeout);
+      }
       if (resp.statusCode != 200) {
         throw HttpException('Manifest HTTP ${resp.statusCode}');
       }

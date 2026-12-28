@@ -544,6 +544,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                                   initialRouteUid: item.route.routeUid,
                                   repository: widget.repository,
                                   etaCoordinator: widget.etaCoordinator,
+                                  offlineMapManager: widget.offlineMapManager,
                                 ),
                               ),
                             ),

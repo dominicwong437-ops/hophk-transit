@@ -368,6 +368,7 @@ class _HopHkAppState extends State<HopHkApp> {
                                   updateManager: _updateManager,
                                   etaCoordinator: _etaCoordinator,
                                   dbRevision: _dbRevision,
+                                  offlineMapManager: _offlineMapManager,
                                   permissionSource: widget.permissionSource ??
                                       const PlatformReminderNotifier(),
                                   onSetPlannerOrigin: (s) {

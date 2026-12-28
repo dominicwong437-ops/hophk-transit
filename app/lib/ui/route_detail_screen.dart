@@ -7,6 +7,7 @@ import '../data/transit_repository.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
 import '../eta/tram_ferry_mappings.dart';
+import '../map/offline_map_manager.dart';
 import '../map/route_shape.dart';
 import 'route_service_status.dart';
 import 'stop_eta_screen.dart';
@@ -43,6 +44,7 @@ class RouteDetailScreen extends StatefulWidget {
     this.nowFn,
     this.initialDetail,
     this.initialRouteShape,
+    this.offlineMapManager,
   });
 
   final String initialRouteUid;
@@ -58,6 +60,7 @@ class RouteDetailScreen extends StatefulWidget {
   final DateTime Function()? nowFn;
   final RouteDetail? initialDetail;
   final RouteShape? initialRouteShape;
+  final OfflineMapManager? offlineMapManager;
 
   @override
   State<RouteDetailScreen> createState() => _RouteDetailScreenState();
@@ -291,7 +294,11 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
         ),
         if (detail.siblingDirections.length > 1) _buildDirectionBar(detail),
         if (_routeShape != null)
-          RouteShapeMapCard(shape: _routeShape!, lineColor: accentColor),
+          RouteShapeMapCard(
+            shape: _routeShape!,
+            lineColor: accentColor,
+            offlineMapManager: widget.offlineMapManager,
+          ),
         // Slim 全程車費 bar directly under the map card.
         if (fullFareCents != null)
           Container(

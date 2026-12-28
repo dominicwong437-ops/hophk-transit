@@ -179,7 +179,29 @@ jobs:
           print(f"VERIFIED LIVE: bytes={len(pm)} sha256={sha}")
           PY
 
-      - name: Prune old map-* releases (retain at most 2)
+      - name: Update map-latest pointer release (manifest only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view map-latest --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload map-latest \
+              /tmp/hophk_map_build/offline_map_manifest.json \
+              --repo "${GITHUB_REPOSITORY}" \
+              --clobber
+          else
+            gh release create map-latest \
+              /tmp/hophk_map_build/offline_map_manifest.json \
+              --repo "${GITHUB_REPOSITORY}" \
+              --target "${GITHUB_SHA}" \
+              --title "HopHK Offline Map Latest Manifest Pointer" \
+              --notes "Lightweight pointer to immutable ${RELEASE_TAG} (offline_map_manifest.json only)."
+          fi
+
+      - name: Prune old map-* releases (retain 2 newest immutable + map-latest)
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -187,7 +209,7 @@ jobs:
         run: |
           set -euo pipefail
           OLD_TAGS=$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 50 --json tagName,publishedAt \
-            --jq 'map(select(.tagName | startswith("map-"))) | sort_by(.publishedAt) | reverse | .[2:] | .[].tagName')
+            --jq 'map(select((.tagName | startswith("map-")) and .tagName != "map-latest")) | sort_by(.publishedAt) | reverse | .[2:] | .[].tagName')
           for tag in ${OLD_TAGS}; do
             echo "Pruning old map release: ${tag}"
             gh release delete "${tag}" --repo "${GITHUB_REPOSITORY}" --yes --cleanup-tag

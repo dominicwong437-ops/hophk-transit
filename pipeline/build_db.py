@@ -149,6 +149,38 @@ EXPECTED_UPSTREAM_DEFECT_EXCLUSIONS: dict[tuple[str, str, str, str], dict[str, s
         ),
         "recheck_after": "2027-01-26",
     },
+    # Verified live KMB /route vs /route-stop drift (GHA run 52201336226, 2026-12-28):
+    # routes 270:O:2, 270:I:1, 273B:I:1 briefly mismatched between cached /route and /route-stop.
+    **{
+        ("kmb_lwb", "route_stop", item_id, "orphan_route"): {
+            "evidence": (
+                "Verified KMB /v1/transport/kmb/route/ vs /route-stop/ drift on "
+                "270:O:2 / 270:I:1 / 273B:I:1 in GHA run 52201336226 (2026-12-28)."
+            ),
+            "recheck_after": "2027-01-27",
+        }
+        for item_id in (
+            "270:O:2:DE9F24A5FF5A89E9",
+            "270:O:2:1A900DC34DE206FD",
+            "270:O:2:EE775A73D626A46E",
+            "270:O:2:D417A444017171C6",
+            "270:O:2:9CA76C3AEAB52DC2",
+            "270:I:1:E86A26B1A389C290",
+            "270:I:1:CF94083CB24CF4E5",
+            "270:I:1:4A76CDB32FA69BC6",
+            "270:I:1:583E102838FA4D0A",
+            "270:I:1:6F11F73C749338DB",
+            "270:I:1:57E8A522E2C638FD",
+            "270:I:1:F118B7D39DA9A9C3",
+            "270:I:1:945D74B7F76C0FAD",
+            "270:I:1:DF0C4F9561000773",
+            "270:I:1:11B894BF379B1BFC",
+            "270:I:1:DE9F24A5FF5A89E9",
+            "273B:I:1:9CA76C3AEAB52DC2",
+            "273B:I:1:F19EA5A24A38C94C",
+            "273B:I:1:583E102838FA4D0A",
+        )
+    },
 }
 
 
@@ -1497,7 +1529,7 @@ def build_database(
                 rc = int(rs_summary.get("row_count", 0))
                 print(
                     f"[build_db] route_shape source=csdi_live_refresh rows={rc} "
-                    f"csdi={stats.get('csdi', 0)} schematic={stats.get('schematic', 0)}",
+                    f"csdi={stats.get('csdi_count', 0)} schematic={stats.get('schematic_count', 0)}",
                     file=sys.stderr,
                 )
                 conn.execute(

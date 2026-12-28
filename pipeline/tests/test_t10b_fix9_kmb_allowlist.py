@@ -31,8 +31,12 @@ ALLOWLISTED_PAIR = [
 
 
 def test_kmb_76a_allowlist_metadata_and_expiry():
-    assert len(EXPECTED_UPSTREAM_DEFECT_EXCLUSIONS) == 2
-    for meta in EXPECTED_UPSTREAM_DEFECT_EXCLUSIONS.values():
+    kmb_76a = {
+        k: v for k, v in EXPECTED_UPSTREAM_DEFECT_EXCLUSIONS.items() if "76A" in k[2]
+    }
+    assert len(kmb_76a) == 2
+    assert len(EXPECTED_UPSTREAM_DEFECT_EXCLUSIONS) == 21
+    for meta in kmb_76a.values():
         assert meta.get("recheck_after") == "2027-01-26"
         assert "A5CCD492A487E458" in meta.get("evidence", "")
         assert "KMB:76A:O:1" in meta.get("evidence", "")
@@ -54,6 +58,30 @@ def test_kmb_76a_allowlist_metadata_and_expiry():
         "gap_seq": 1,
         "orphan_stop:A5CCD492A487E458": 1,
     }
+
+
+def test_kmb_270_273b_orphan_route_allowlist_expiry():
+    drift_entries = [
+        {"module": mod, "entity": ent, "id": iid, "reason": rsn}
+        for (mod, ent, iid, rsn) in EXPECTED_UPSTREAM_DEFECT_EXCLUSIONS
+        if rsn == "orphan_route"
+    ]
+    assert len(drift_entries) == 19
+    for item in drift_entries:
+        key = (item["module"], item["entity"], item["id"], item["reason"])
+        assert EXPECTED_UPSTREAM_DEFECT_EXCLUSIONS[key]["recheck_after"] == "2027-01-27"
+        assert is_expected_exclusion(item, as_of=date(2026, 12, 28)) is True
+        assert is_expected_exclusion(item, as_of=date(2027, 1, 27)) is True
+        assert is_expected_exclusion(item, as_of=date(2027, 1, 28)) is False
+
+    # Other orphan_route items stay strictly unexpected.
+    assert (
+        is_expected_exclusion(
+            {"module": "kmb_lwb", "entity": "route_stop", "id": "999:O:1:DEADBEEF", "reason": "orphan_route"},
+            as_of=date(2026, 12, 28),
+        )
+        is False
+    )
 
 
 def test_other_orphan_stop_and_gap_seq_stay_unexpected():

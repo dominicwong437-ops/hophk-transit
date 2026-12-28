@@ -14,6 +14,7 @@ import '../disruptions/typhoon_warning_service.dart';
 import '../eta/eta_coordinator.dart';
 import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
+import '../map/offline_ped_graph_manager.dart';
 import '../eta/eta_models.dart';
 import '../eta/eta_trust.dart';
 import '../eta/tram_ferry_mappings.dart';
@@ -93,12 +94,14 @@ class JourneyPlannerScreen extends StatefulWidget {
     this.locationProvider = const GeolocatorLocationProvider(),
     this.initialFerryVariants,
     this.offlineMapManager,
+    this.offlinePedGraphManager,
   });
 
   final DatabaseManager databaseManager;
   final TransitRepository repository;
   final EtaCoordinator etaCoordinator;
   final OfflineMapManager? offlineMapManager;
+  final OfflinePedGraphManager? offlinePedGraphManager;
 
   /// Optional preloaded graph (used in tests / pre-warmed sessions).
   final RoutingGraph? initialGraph;
@@ -1486,18 +1489,20 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
             walkHint: walkHint.isNotEmpty ? walkHint : null,
             isTight: isTightWalk,
             onTapWalk: showWalkMap && startCoord != null && endCoord != null
-                ? () => showModalBottomSheet<void>(
-                      context: context,
-                      isScrollControlled: true,
-                      builder: (_) => WalkLegMapSheet(
-                        fromLabel: leg.fromLabel,
-                        toLabel: leg.toLabel,
-                        start: startCoord,
-                        end: endCoord,
-                        durationMinutes: walkMin,
-                        distanceMeters: distM,
-                        hint: walkHint.isNotEmpty ? walkHint : null,
-                        offlineMapManager: widget.offlineMapManager,
+                ? () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => WalkLegMapScreen(
+                          fromLabel: leg.fromLabel,
+                          toLabel: leg.toLabel,
+                          start: startCoord,
+                          end: endCoord,
+                          durationMinutes: walkMin,
+                          distanceMeters: distM,
+                          hint: walkHint.isNotEmpty ? walkHint : null,
+                          offlineMapManager: widget.offlineMapManager,
+                          offlinePedGraphManager:
+                              widget.offlinePedGraphManager,
+                        ),
                       ),
                     )
                 : null,

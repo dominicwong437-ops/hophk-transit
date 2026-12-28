@@ -6,6 +6,7 @@ import '../data/database_manager.dart';
 import '../data/update_manager.dart';
 import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
+import '../map/offline_ped_graph_manager.dart';
 import '../map/route_shape.dart';
 import '../reminders/journey_reminder_service.dart';
 import '../routing/mtr_exit_recommender.dart';
@@ -29,6 +30,7 @@ class SettingsScreen extends StatefulWidget {
     this.databaseManager,
     this.updateManager,
     this.offlineMapManager,
+    this.offlinePedGraphManager,
     this.onDataUpdated,
     this.activeReminders = const [],
   });
@@ -38,6 +40,7 @@ class SettingsScreen extends StatefulWidget {
   final DatabaseManager? databaseManager;
   final UpdateManager? updateManager;
   final OfflineMapManager? offlineMapManager;
+  final OfflinePedGraphManager? offlinePedGraphManager;
   final Future<void> Function()? onDataUpdated;
   final List<String> activeReminders;
 
@@ -370,6 +373,8 @@ class _SettingsScreenState extends State<SettingsScreen>
                               databaseManager: widget.databaseManager,
                               updateManager: widget.updateManager,
                               offlineMapManager: widget.offlineMapManager,
+                              offlinePedGraphManager:
+                                  widget.offlinePedGraphManager,
                               onDataUpdated: widget.onDataUpdated,
                             ),
                           ),
@@ -793,12 +798,14 @@ class OfflineMapDataScreen extends StatefulWidget {
     this.databaseManager,
     this.updateManager,
     this.offlineMapManager,
+    this.offlinePedGraphManager,
     this.onDataUpdated,
   });
 
   final DatabaseManager? databaseManager;
   final UpdateManager? updateManager;
   final OfflineMapManager? offlineMapManager;
+  final OfflinePedGraphManager? offlinePedGraphManager;
   final Future<void> Function()? onDataUpdated;
 
   @override
@@ -834,6 +841,8 @@ class _OfflineMapDataScreenState extends State<OfflineMapDataScreen> {
         : null;
     final mapMgr = widget.offlineMapManager;
     final mapState = mapMgr?.state;
+    final pedMgr = widget.offlinePedGraphManager;
+    final pedState = pedMgr?.state;
 
     return Scaffold(
       appBar: AppBar(title: const Text('離線地圖及資料')),
@@ -901,6 +910,90 @@ class _OfflineMapDataScreenState extends State<OfflineMapDataScreen> {
                             },
                             icon: const Icon(Icons.download_outlined),
                             label: const Text('下載離線地圖'),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            key: const Key('offline_ped_graph_card'),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(
+                        Icons.directions_walk_rounded,
+                        color: HopHkTheme.accentTeal,
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '香港離線步行路網（CSDI）',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    pedState?.isReady == true
+                        ? '已下載 (${pedState?.manifest?.sizeLabel ?? ''}) · SHA-256 已驗證'
+                        : '尚未下載離線步行路網（預設顯示示意步行方向）',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: HopHkTheme.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    AppConfig.offlinePedGraphAttributionLabel,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: HopHkTheme.textSecondary,
+                    ),
+                  ),
+                  if (pedMgr != null) ...[
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        if (pedState?.isReady == true) ...[
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              await pedMgr.checkAndUpdateIfNeeded();
+                              if (mounted) setState(() {});
+                            },
+                            icon: const Icon(Icons.sync_rounded),
+                            label: const Text('檢查步行路網更新'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              await pedMgr.deletePack();
+                              if (mounted) setState(() {});
+                            },
+                            icon: const Icon(Icons.delete_outline),
+                            label: const Text('刪除步行路網'),
+                          ),
+                        ] else
+                          FilledButton.icon(
+                            onPressed: () async {
+                              final manifest = await pedMgr.fetchManifest();
+                              await pedMgr.downloadPack(manifest);
+                              if (mounted) setState(() {});
+                            },
+                            icon: const Icon(Icons.download_outlined),
+                            label: const Text('下載步行路網'),
                           ),
                       ],
                     ),

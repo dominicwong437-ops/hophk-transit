@@ -12,6 +12,7 @@ import 'disruptions/disruption_coordinator.dart';
 import 'disruptions/typhoon_warning_service.dart';
 import 'eta/eta_coordinator.dart';
 import 'map/offline_map_manager.dart';
+import 'map/offline_ped_graph_manager.dart';
 import 'places/place_models.dart';
 import 'places/place_search_service.dart';
 import 'reminders/journey_reminder_service.dart';
@@ -44,6 +45,7 @@ class HopHkApp extends StatefulWidget {
     this.preferencesController,
     this.permissionSource,
     this.offlineMapManager,
+    this.offlinePedGraphManager,
   });
 
   final DatabaseManager? databaseManager;
@@ -55,6 +57,7 @@ class HopHkApp extends StatefulWidget {
   final AppPreferencesController? preferencesController;
   final NotificationPermissionSource? permissionSource;
   final OfflineMapManager? offlineMapManager;
+  final OfflinePedGraphManager? offlinePedGraphManager;
 
   @override
   State<HopHkApp> createState() => _HopHkAppState();
@@ -69,6 +72,7 @@ class _HopHkAppState extends State<HopHkApp> {
   late final TyphoonWarningService _typhoonWarningService;
   late final AppPreferencesController _preferences;
   late final OfflineMapManager _offlineMapManager;
+  late final OfflinePedGraphManager _offlinePedGraphManager;
   late final TransitRepository _repository;
 
   bool _ready = false;
@@ -97,6 +101,8 @@ class _HopHkAppState extends State<HopHkApp> {
         widget.typhoonWarningService ?? TyphoonWarningService();
     _preferences = widget.preferencesController ?? AppPreferencesController();
     _offlineMapManager = widget.offlineMapManager ?? OfflineMapManager();
+    _offlinePedGraphManager =
+        widget.offlinePedGraphManager ?? OfflinePedGraphManager();
     _repository = TransitRepository(_dbManager);
     _bootstrap();
   }
@@ -121,6 +127,21 @@ class _HopHkAppState extends State<HopHkApp> {
           _offlineMapManager.state.isReady &&
           mounted) {
         unawaited(_offlineMapManager.checkAndUpdateIfNeeded());
+      }
+      if (widget.offlinePedGraphManager == null) {
+        unawaited(
+          _offlinePedGraphManager.initialize().then((_) {
+            if (_preferences.autoUpdateData &&
+                _offlinePedGraphManager.state.isReady &&
+                mounted) {
+              unawaited(_offlinePedGraphManager.checkAndUpdateIfNeeded());
+            }
+          }),
+        );
+      } else if (_preferences.autoUpdateData &&
+          _offlinePedGraphManager.state.isReady &&
+          mounted) {
+        unawaited(_offlinePedGraphManager.checkAndUpdateIfNeeded());
       }
       if (!mounted) return;
       setState(() => _ready = true);
@@ -218,6 +239,7 @@ class _HopHkAppState extends State<HopHkApp> {
     if (widget.placeSearchService == null) _placeSearchService.dispose();
     if (widget.updateManager == null) _updateManager.dispose();
     if (widget.offlineMapManager == null) _offlineMapManager.dispose();
+    if (widget.offlinePedGraphManager == null) _offlinePedGraphManager.dispose();
     if (widget.etaCoordinator == null) _etaCoordinator.dispose();
     if (widget.databaseManager == null) _dbManager.close();
     super.dispose();
@@ -413,6 +435,8 @@ class _HopHkAppState extends State<HopHkApp> {
                                   databaseManager: _dbManager,
                                   updateManager: _updateManager,
                                   offlineMapManager: _offlineMapManager,
+                                  offlinePedGraphManager:
+                                      _offlinePedGraphManager,
                                   onDataUpdated: () async {
                                     if (mounted) {
                                       setState(() => _dbRevision++);
@@ -430,6 +454,8 @@ class _HopHkAppState extends State<HopHkApp> {
                                   databaseManager: _dbManager,
                                   updateManager: _updateManager,
                                   offlineMapManager: _offlineMapManager,
+                                  offlinePedGraphManager:
+                                      _offlinePedGraphManager,
                                   onDataUpdated: () async {
                                     if (mounted) {
                                       setState(() => _dbRevision++);
@@ -453,6 +479,7 @@ class _HopHkAppState extends State<HopHkApp> {
                                 _plannerExternalDestinationPlace,
                             externalEndpointSeq: _plannerExternalSeq,
                             offlineMapManager: _offlineMapManager,
+                            offlinePedGraphManager: _offlinePedGraphManager,
                           ),
                           TrafficNewsScreen(
                             disruptionCoordinator: _disruptionCoordinator,

@@ -8,12 +8,16 @@ import 'package:vector_map_tiles_pmtiles/vector_map_tiles_pmtiles.dart';
 
 import '../../config/app_config.dart';
 import '../../map/offline_map_manager.dart';
+import '../../map/offline_ped_graph_manager.dart';
 import '../../map/offline_pmtiles_theme.dart';
+import '../../map/pedestrian_pathfinder.dart';
 import '../theme/hophk_theme.dart';
 
-/// Label displayed on every schematic walk-leg preview map so users never
-/// mistake a straight dashed connecting line for road-snapped turn-by-turn routing.
+/// Label displayed when no offline pedestrian footpath path could be resolved.
 const String kWalkLegSchematicLabel = '示意步行方向';
+
+/// Label displayed when the route polyline follows actual CSDI footpaths.
+const String kWalkLegActualFootpathLabel = '實際行人路路線';
 
 bool _isValidCoord(double? lat, double? lon) {
   if (lat == null || lon == null) return false;
@@ -47,15 +51,17 @@ bool canShowWalkLegMap({
   return true;
 }
 
-/// Honest offline walk-leg preview bottom sheet.
+/// Full-screen 100% offline walk route map (UI-S4i).
 ///
-/// - Uses the downloaded offline HK Protomaps `.pmtiles` basemap when available;
-///   otherwise renders a neutral offline background grid (ZERO network tile calls,
-///   ZERO external routing APIs).
-/// - Plots origin + destination markers with a dashed line explicitly labelled
-///   `示意步行方向`.
-class WalkLegMapSheet extends StatefulWidget {
-  const WalkLegMapSheet({
+/// - Uses downloaded HK Protomaps `.pmtiles` with [buildDeclutteredProtomapsTheme]
+///   (zero shop/POI labels) when available; otherwise neutral offline grid
+///   (ZERO online `TileLayer`, ZERO external routing APIs).
+/// - Uses local A* routing over the optional offline CSDI pedestrian graph
+///   ([OfflinePedGraphManager] or injected [pathfinder]) to draw actual
+///   footpath geometry labelled `實際行人路路線`. Falls back cleanly to a
+///   dashed straight line labelled `示意步行方向`.
+class WalkLegMapScreen extends StatefulWidget {
+  const WalkLegMapScreen({
     super.key,
     required this.fromLabel,
     required this.toLabel,
@@ -65,6 +71,8 @@ class WalkLegMapSheet extends StatefulWidget {
     required this.distanceMeters,
     this.hint,
     this.offlineMapManager,
+    this.offlinePedGraphManager,
+    this.pathfinder,
   });
 
   final String fromLabel;
@@ -75,19 +83,82 @@ class WalkLegMapSheet extends StatefulWidget {
   final int distanceMeters;
   final String? hint;
   final OfflineMapManager? offlineMapManager;
+  final OfflinePedGraphManager? offlinePedGraphManager;
+  final PedestrianPathfinder? pathfinder;
 
   @override
-  State<WalkLegMapSheet> createState() => _WalkLegMapSheetState();
+  State<WalkLegMapScreen> createState() => _WalkLegMapScreenState();
 }
 
-class _WalkLegMapSheetState extends State<WalkLegMapSheet> {
+/// Backward-compatible wrapper alias for callers/tests referencing `WalkLegMapSheet`.
+class WalkLegMapSheet extends StatelessWidget {
+  const WalkLegMapSheet({
+    super.key,
+    required this.fromLabel,
+    required this.toLabel,
+    required this.start,
+    required this.end,
+    required this.durationMinutes,
+    required this.distanceMeters,
+    this.hint,
+    this.offlineMapManager,
+    this.offlinePedGraphManager,
+    this.pathfinder,
+  });
+
+  final String fromLabel;
+  final String toLabel;
+  final LatLng start;
+  final LatLng end;
+  final int durationMinutes;
+  final int distanceMeters;
+  final String? hint;
+  final OfflineMapManager? offlineMapManager;
+  final OfflinePedGraphManager? offlinePedGraphManager;
+  final PedestrianPathfinder? pathfinder;
+
+  @override
+  Widget build(BuildContext context) {
+    return WalkLegMapScreen(
+      fromLabel: fromLabel,
+      toLabel: toLabel,
+      start: start,
+      end: end,
+      durationMinutes: durationMinutes,
+      distanceMeters: distanceMeters,
+      hint: hint,
+      offlineMapManager: offlineMapManager,
+      offlinePedGraphManager: offlinePedGraphManager,
+      pathfinder: pathfinder,
+    );
+  }
+}
+
+class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
+  final MapController _mapController = MapController();
   PmTilesVectorTileProvider? _pmTilesProvider;
-  String? _loadedPath;
+  String? _loadedPmTilesPath;
+  WalkPathResult? _resolvedPath;
 
   @override
   void initState() {
     super.initState();
     _syncPmTiles();
+    _resolveFootpath();
+  }
+
+  @override
+  void didUpdateWidget(covariant WalkLegMapScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.offlineMapManager != widget.offlineMapManager) {
+      _syncPmTiles();
+    }
+    if (oldWidget.pathfinder != widget.pathfinder ||
+        oldWidget.offlinePedGraphManager != widget.offlinePedGraphManager ||
+        oldWidget.start != widget.start ||
+        oldWidget.end != widget.end) {
+      _resolveFootpath();
+    }
   }
 
   void _syncPmTiles() {
@@ -95,196 +166,372 @@ class _WalkLegMapSheetState extends State<WalkLegMapSheet> {
     if (mgr == null) return;
     final st = mgr.state;
     if (!st.isReady || st.packPath == null) return;
-    if (_loadedPath == st.packPath && _pmTilesProvider != null) return;
+    if (_loadedPmTilesPath == st.packPath && _pmTilesProvider != null) return;
     final path = st.packPath!;
-    _loadedPath = path;
+    _loadedPmTilesPath = path;
     unawaited(
       PmTilesVectorTileProvider.fromSource(path).then((provider) {
-        if (!mounted || _loadedPath != path) return;
-        setState(() {
-          _pmTilesProvider = provider;
-        });
+        if (!mounted || _loadedPmTilesPath != path) return;
+        setState(() => _pmTilesProvider = provider);
       }).catchError((_) {
-        if (!mounted || _loadedPath != path) return;
-        setState(() {
-          _pmTilesProvider = null;
-        });
+        if (!mounted || _loadedPmTilesPath != path) return;
+        setState(() => _pmTilesProvider = null);
       }),
     );
   }
 
+  void _resolveFootpath() {
+    final directPf = widget.pathfinder;
+    if (directPf != null) {
+      _resolvedPath = directPf.findPath(widget.start, widget.end);
+      return;
+    }
+    _resolvedPath = WalkPathResult(
+      points: [widget.start, widget.end],
+      distanceMeters: widget.distanceMeters.toDouble(),
+      isActualFootpath: false,
+    );
+    final pedMgr = widget.offlinePedGraphManager;
+    if (pedMgr == null || !pedMgr.state.isReady) return;
+    unawaited(
+      pedMgr.loadPathfinder().then((pf) {
+        if (!mounted || pf == null) return;
+        final result = pf.findPath(widget.start, widget.end);
+        setState(() => _resolvedPath = result);
+      }),
+    );
+  }
+
+  void _resetCompass() {
+    try {
+      _mapController.rotate(0);
+    } catch (_) {
+      // Safe when MapController is not yet attached in headless tests.
+    }
+  }
+
+  void _zoomBy(double delta) {
+    try {
+      final cam = _mapController.camera;
+      final nextZoom = (cam.zoom + delta).clamp(10.0, 18.0).toDouble();
+      _mapController.move(cam.center, nextZoom);
+    } catch (_) {
+      // Safe when MapController is not yet attached in headless tests.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final bounds = LatLngBounds.fromPoints([widget.start, widget.end]);
+    final path = _resolvedPath ??
+        WalkPathResult(
+          points: [widget.start, widget.end],
+          distanceMeters: widget.distanceMeters.toDouble(),
+          isActualFootpath: false,
+        );
+    final isActual = path.isActualFootpath;
+    final routePoints = path.points.length >= 2
+        ? path.points
+        : <LatLng>[widget.start, widget.end];
+    final bounds = LatLngBounds.fromPoints(routePoints);
     final usePmTiles = _pmTilesProvider != null;
+    final displayDistM = isActual && path.distanceMeters > 0
+        ? path.distanceMeters.round()
+        : widget.distanceMeters;
+    final statusLabel =
+        isActual ? kWalkLegActualFootpathLabel : kWalkLegSchematicLabel;
 
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('步行路線', key: Key('walk_leg_map_title')),
+        backgroundColor: HopHkTheme.cardSurface,
+        foregroundColor: HopHkTheme.textPrimary,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+      ),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: FlutterMap(
+              key: const Key('walk_leg_flutter_map'),
+              mapController: _mapController,
+              options: MapOptions(
+                initialCameraFit: CameraFit.bounds(
+                  bounds: bounds,
+                  padding: const EdgeInsets.fromLTRB(56, 72, 56, 180),
+                ),
+                interactionOptions: const InteractionOptions(
+                  flags: InteractiveFlag.all,
+                ),
+                backgroundColor: const Color(0xFFF1F5F9),
+              ),
               children: [
-                const Icon(
-                  Icons.directions_walk,
-                  size: 18,
-                  color: HopHkTheme.primaryInk,
-                ),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    kWalkLegSchematicLabel,
-                    key: Key('walk_leg_map_title'),
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: HopHkTheme.textPrimary,
-                    ),
+                if (usePmTiles)
+                  VectorTileLayer(
+                    key: const Key('walk_leg_pmtiles_layer'),
+                    theme: buildDeclutteredProtomapsTheme(),
+                    tileProviders: TileProviders({
+                      'protomaps': _pmTilesProvider!,
+                    }),
+                    maximumZoom: 18,
                   ),
+                PolylineLayer(
+                  key: const Key('walk_leg_polyline_layer'),
+                  polylines: [
+                    Polyline(
+                      points: routePoints,
+                      color: HopHkTheme.accentTeal,
+                      strokeWidth: 4.5,
+                      pattern: StrokePattern.dashed(
+                        segments: const [10, 6],
+                      ),
+                    ),
+                  ],
                 ),
-                IconButton(
-                  tooltip: '關閉',
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.close),
+                MarkerLayer(
+                  key: const Key('walk_leg_marker_layer'),
+                  markers: [
+                    Marker(
+                      point: widget.start,
+                      width: 32,
+                      height: 32,
+                      child: Container(
+                        key: const Key('walk_map_start_marker'),
+                        decoration: BoxDecoration(
+                          color: HopHkTheme.accentTeal,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2.2),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x33000000),
+                              blurRadius: 4,
+                              offset: Offset(0, 1),
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.directions_walk_rounded,
+                          size: 18,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    Marker(
+                      point: widget.end,
+                      width: 32,
+                      height: 32,
+                      child: Container(
+                        key: const Key('walk_map_end_marker'),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF15803D),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2.2),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x33000000),
+                              blurRadius: 4,
+                              offset: Offset(0, 1),
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.place_rounded,
+                          size: 18,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            Container(
-              height: 240,
-              decoration: BoxDecoration(
-                color: const Color(0xFFF1F5F9),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFFCBD5E1)),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Stack(
-                children: [
-                  FlutterMap(
-                    key: const Key('walk_leg_flutter_map'),
-                    options: MapOptions(
-                      initialCameraFit: CameraFit.bounds(
-                        bounds: bounds,
-                        padding: const EdgeInsets.all(40),
-                      ),
-                      backgroundColor: const Color(0xFFF1F5F9),
+          ),
+          // Top-right North / compass reset button.
+          Positioned(
+            top: 12,
+            right: 12,
+            child: _WalkMapControlButton(
+              key: const Key('walk_map_compass_btn'),
+              tooltip: '重設北向',
+              icon: Icons.explore_outlined,
+              onPressed: _resetCompass,
+            ),
+          ),
+          // Bottom-right + / - zoom buttons above floating info card.
+          Positioned(
+            right: 12,
+            bottom: 148,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _WalkMapControlButton(
+                  key: const Key('walk_map_zoom_in_btn'),
+                  tooltip: '放大',
+                  icon: Icons.add_rounded,
+                  onPressed: () => _zoomBy(1.0),
+                ),
+                const SizedBox(height: 8),
+                _WalkMapControlButton(
+                  key: const Key('walk_map_zoom_out_btn'),
+                  tooltip: '縮小',
+                  icon: Icons.remove_rounded,
+                  onPressed: () => _zoomBy(-1.0),
+                ),
+              ],
+            ),
+          ),
+          // Bottom floating info card.
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 12,
+            child: SafeArea(
+              top: false,
+              child: Container(
+                key: const Key('walk_map_info_card'),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                decoration: BoxDecoration(
+                  color: const Color(0xF7FFFFFF),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFCBD5E1)),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x1F000000),
+                      blurRadius: 12,
+                      offset: Offset(0, 4),
                     ),
-                    children: [
-                      if (usePmTiles)
-                        VectorTileLayer(
-                          theme: buildDeclutteredProtomapsTheme(),
-                          tileProviders: TileProviders({
-                            'protomaps': _pmTilesProvider!,
-                          }),
-                          maximumZoom: 18,
-                        ),
-                      PolylineLayer(
-                        key: const Key('walk_leg_polyline_layer'),
-                        polylines: [
-                          Polyline(
-                            points: [widget.start, widget.end],
-                            color: const Color(0xFF334155),
-                            strokeWidth: 4.0,
-                            pattern: StrokePattern.dashed(
-                              segments: const [10, 6],
-                            ),
-                          ),
-                        ],
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${widget.fromLabel} → ${widget.toLabel}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: HopHkTheme.textPrimary,
                       ),
-                      MarkerLayer(
-                        markers: [
-                          Marker(
-                            point: widget.start,
-                            width: 14,
-                            height: 14,
-                            child: const DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: Color(0xFF16A34A),
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                          ),
-                          Marker(
-                            point: widget.end,
-                            width: 14,
-                            height: 14,
-                            child: const DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: Color(0xFFDC2626),
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                          ),
-                        ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '約 ${widget.durationMinutes} 分鐘 · 約 $displayDistM 米',
+                      key: const Key('walk_leg_map_summary'),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: HopHkTheme.textSecondary,
+                      ),
+                    ),
+                    if (widget.hint != null &&
+                        widget.hint!.trim().isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        widget.hint!,
+                        key: const Key('walk_leg_map_hint'),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: HopHkTheme.textSecondary,
+                        ),
                       ),
                     ],
-                  ),
-                  Positioned(
-                    top: 8,
-                    left: 8,
-                    child: Container(
-                      key: const Key('walk_leg_schematic_badge'),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xE6FFFFFF),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: const Color(0xFF94A3B8)),
-                      ),
-                      child: const Text(
-                        kWalkLegSchematicLabel,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF334155),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Container(
+                          key: const Key('walk_leg_schematic_badge'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isActual
+                                ? const Color(0xFFCCFBF1)
+                                : const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: isActual
+                                  ? HopHkTheme.accentTeal
+                                  : const Color(0xFF94A3B8),
+                            ),
+                          ),
+                          child: Text(
+                            statusLabel,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: isActual
+                                  ? HopHkTheme.accentTeal
+                                  : const Color(0xFF334155),
+                            ),
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            isActual
+                                ? AppConfig.offlinePedGraphAttributionLabel
+                                : (usePmTiles
+                                    ? AppConfig.offlineMapAttributionLabel
+                                    : '離線網格底圖'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 10,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              '${widget.fromLabel} → ${widget.toLabel}',
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                color: HopHkTheme.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              '步行 ${widget.durationMinutes} 分鐘 · 約 ${widget.distanceMeters} 米',
-              key: const Key('walk_leg_map_summary'),
-              style: const TextStyle(
-                fontSize: 13,
-                color: HopHkTheme.textSecondary,
-              ),
-            ),
-            if (widget.hint != null && widget.hint!.trim().isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(
-                widget.hint!,
-                key: const Key('walk_leg_map_hint'),
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: HopHkTheme.textSecondary,
+                  ],
                 ),
               ),
-            ],
-            const SizedBox(height: 6),
-            Text(
-              usePmTiles
-                  ? AppConfig.offlineMapAttributionLabel
-                  : '離線網格底圖 · 直線示意方向（非逐向步行導航）',
-              style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
             ),
-          ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WalkMapControlButton extends StatelessWidget {
+  const _WalkMapControlButton({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xEBFFFFFF),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: const BorderSide(color: Color(0xFFCBD5E1)),
+      ),
+      elevation: 2,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onPressed,
+        child: Tooltip(
+          message: tooltip,
+          child: SizedBox(
+            width: 40,
+            height: 40,
+            child: Icon(
+              icon,
+              size: 20,
+              color: const Color(0xFF1E293B),
+            ),
+          ),
         ),
       ),
     );

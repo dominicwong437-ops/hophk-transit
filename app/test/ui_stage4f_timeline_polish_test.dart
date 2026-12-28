@@ -529,7 +529,7 @@ void main() {
       expect(find.byKey(const Key('walk_leg_map_title')), findsOneWidget);
       expect(find.byKey(const Key('walk_leg_schematic_badge')), findsOneWidget);
       expect(find.text('示意步行方向'), findsWidgets);
-      expect(find.text('步行 4 分鐘 · 約 280 米'), findsOneWidget);
+      expect(find.text('約 4 分鐘 · 約 280 米'), findsOneWidget);
       expect(find.text('約 280 米 · 含過馬路'), findsWidgets);
     });
   });

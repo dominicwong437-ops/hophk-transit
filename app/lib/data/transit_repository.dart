@@ -3,9 +3,11 @@ import 'dart:math' as math;
 import 'package:sqflite/sqflite.dart';
 
 import '../map/route_shape.dart' as route_shape;
+import '../places/smart_search_utils.dart';
 import '../routing/walk_model.dart';
 import 'database_manager.dart';
 import 'models.dart';
+import 'route_search_utils.dart';
 
 /// Read-only query repository over the active HopHK SQLite DB (DDL v2).
 ///
@@ -118,7 +120,18 @@ class TransitRepository {
         ''',
         [?opFilter, limit],
       );
-      return rows.map(TransitRoute.fromRow).toList();
+      final routes = rows.map(TransitRoute.fromRow).toList()
+        ..sort((a, b) {
+          final codeCmp = compareRouteCodesNatural(a.routeCode, b.routeCode);
+          if (codeCmp != 0) return codeCmp;
+          final sa = a.svcType == '1' ? 0 : 1;
+          final sb = b.svcType == '1' ? 0 : 1;
+          if (sa != sb) return sa.compareTo(sb);
+          final opCmp = a.operatorCode.compareTo(b.operatorCode);
+          if (opCmp != 0) return opCmp;
+          return a.bound.compareTo(b.bound);
+        });
+      return routes;
     }
 
     final upper = trimmed.toUpperCase();
@@ -247,14 +260,59 @@ class TransitRepository {
       ..sort((a, b) {
         final cmp = a.score.compareTo(b.score);
         if (cmp != 0) return cmp;
-        final c2 = a.route.routeCode.compareTo(b.route.routeCode);
+        final c2 = compareRouteCodesNatural(a.route.routeCode, b.route.routeCode);
         if (c2 != 0) return c2;
+        final sa = a.route.svcType == '1' ? 0 : 1;
+        final sb = b.route.svcType == '1' ? 0 : 1;
+        if (sa != sb) return sa.compareTo(sb);
         final c3 = a.route.operatorCode.compareTo(b.route.operatorCode);
         if (c3 != 0) return c3;
         return a.route.bound.compareTo(b.route.bound);
       });
 
     return sorted.take(limit).map((e) => e.route).toList();
+  }
+
+  /// Batch-efficient lookup returning the minimum Haversine distance (meters)
+  /// from (`userLat`, `userLon`) to any stop on each route in [routeUids].
+  /// Executes a single SQL query (no N+1 storm).
+  Future<Map<String, double>> findNearestStopDistancesForRoutes(
+    List<String> routeUids,
+    double userLat,
+    double userLon,
+  ) async {
+    if (routeUids.isEmpty) return const {};
+    final unique = routeUids.toSet().toList(growable: false);
+    final result = <String, double>{};
+
+    // Chunk at 400 to stay comfortably under SQLite bind-parameter limits.
+    const chunkSize = 400;
+    for (var start = 0; start < unique.length; start += chunkSize) {
+      final end = math.min(start + chunkSize, unique.length);
+      final chunk = unique.sublist(start, end);
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final rows = await _db.rawQuery(
+        '''
+        SELECT rs.route_uid, s.lat, s.lon
+        FROM route_stop rs
+        JOIN stop s ON s.stop_uid = rs.stop_uid
+        WHERE rs.route_uid IN ($placeholders);
+        ''',
+        chunk,
+      );
+      for (final row in rows) {
+        final uid = row['route_uid'] as String?;
+        final lat = (row['lat'] as num?)?.toDouble();
+        final lon = (row['lon'] as num?)?.toDouble();
+        if (uid == null || lat == null || lon == null) continue;
+        final d = haversineDistanceMeters(userLat, userLon, lat, lon);
+        final prev = result[uid];
+        if (prev == null || d < prev) {
+          result[uid] = d;
+        }
+      }
+    }
+    return result;
   }
 
   /// Searches physical stops (exact poles) combining:

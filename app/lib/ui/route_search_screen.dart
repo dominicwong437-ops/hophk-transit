@@ -4,6 +4,7 @@ import '../config/app_config.dart';
 import '../data/app_preferences.dart';
 import '../data/database_manager.dart';
 import '../data/models.dart';
+import '../data/route_search_utils.dart';
 import '../data/transit_repository.dart';
 import '../data/update_manager.dart';
 import '../eta/eta_coordinator.dart';
@@ -78,7 +79,11 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
 
   late final TextEditingController _searchController;
   late String _selectedOperator;
-  List<TransitRoute> _routes = const [];
+  List<RouteSearchEntry> _entries = const [];
+  final Map<String, String> _preferredBoundByKey = {};
+  final Map<String, List<RouteSearchEntry>> _searchCache = {};
+  bool _gpsEnabled = true;
+  bool _didInitSearch = false;
   bool _loading = true;
   bool _updating = false;
   String? _statusBanner;
@@ -89,13 +94,30 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
     super.initState();
     _searchController = TextEditingController(text: widget.initialQuery);
     _selectedOperator = widget.initialOperatorFilter;
-    _runSearch();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextGps = AppPreferencesScope.maybeOf(context)?.gpsEnabled ?? true;
+    if (!_didInitSearch) {
+      _didInitSearch = true;
+      _gpsEnabled = nextGps;
+      _runSearch();
+    } else if (nextGps != _gpsEnabled) {
+      _gpsEnabled = nextGps;
+      _runSearch();
+    }
   }
 
   @override
   void didUpdateWidget(covariant RouteSearchScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.dbRevision != oldWidget.dbRevision) {
+      _searchCache.clear();
+      _runSearch();
+    } else if (widget.userLat != oldWidget.userLat ||
+        widget.userLon != oldWidget.userLon) {
       _runSearch();
     }
   }
@@ -106,16 +128,61 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
     super.dispose();
   }
 
+  String _cacheKey(String query, String operatorFilter, bool gpsEnabled) {
+    final normQ = query.trim().toUpperCase();
+    final bucket = gpsCacheBucket(
+      gpsEnabled: gpsEnabled,
+      userLat: widget.userLat,
+      userLon: widget.userLon,
+    );
+    return '$normQ|$operatorFilter|$bucket';
+  }
+
   Future<void> _runSearch() async {
+    final query = _searchController.text;
+    final op = _selectedOperator;
+    final gpsEnabled = _gpsEnabled;
+    final key = _cacheKey(query, op, gpsEnabled);
+    final cached = _searchCache[key];
+    if (cached != null) {
+      setState(() {
+        _entries = cached;
+        _loading = false;
+      });
+      return;
+    }
+
     setState(() => _loading = true);
     try {
       final results = await widget.repository.searchRoutes(
-        query: _searchController.text,
-        operatorFilter: _selectedOperator,
+        query: query,
+        operatorFilter: op,
       );
+      Map<String, double> distances = const {};
+      if (gpsEnabled &&
+          widget.userLat != null &&
+          widget.userLon != null &&
+          results.isNotEmpty) {
+        try {
+          distances = await widget.repository.findNearestStopDistancesForRoutes(
+            results.map((r) => r.routeUid).toList(growable: false),
+            widget.userLat!,
+            widget.userLon!,
+          );
+        } catch (_) {
+          distances = const {};
+        }
+      }
+      final built = buildRouteSearchEntries(
+        routes: results,
+        query: query,
+        gpsEnabled: gpsEnabled,
+        distancesByRouteUid: distances,
+      );
+      _searchCache[key] = built;
       if (!mounted) return;
       setState(() {
-        _routes = results;
+        _entries = built;
         _loading = false;
       });
     } catch (e) {
@@ -142,6 +209,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
       _statusIsError = !res.isSuccess;
     });
     if (res.status == UpdateStatus.updated) {
+      _searchCache.clear();
       await _runSearch();
     }
   }
@@ -154,6 +222,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
         _statusBanner = 'Rolled back to ${info.dataVersion}';
         _statusIsError = false;
       });
+      _searchCache.clear();
       await _runSearch();
     } catch (e) {
       if (!mounted) return;
@@ -478,7 +547,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                       ),
                     ),
                     Text(
-                      '${_routes.length} routes',
+                      '${_entries.length} routes',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
@@ -519,7 +588,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
-                : _routes.isEmpty
+                : _entries.isEmpty
                 ? Center(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.all(24),
@@ -575,10 +644,10 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                   )
                 : ListView.separated(
                     padding: const EdgeInsets.all(14),
-                    itemCount: _routes.length,
+                    itemCount: _entries.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 8),
                     itemBuilder: (context, index) =>
-                        _buildRouteCard(_routes[index]),
+                        _buildRouteCard(_entries[index]),
                   ),
           ),
         ],
@@ -586,8 +655,28 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
     );
   }
 
-  Widget _buildRouteCard(TransitRoute route) {
+  void _toggleEntryDirection(RouteSearchEntry entry) {
+    final opp = entry.opposite;
+    if (opp == null) return;
+    final current = entry.routeForPreferredBound(_preferredBoundByKey[entry.key]);
+    final next = identical(current, entry.primary) ? opp : entry.primary;
+    setState(() {
+      _preferredBoundByKey[entry.key] = next.bound.trim().toUpperCase();
+    });
+  }
+
+  Widget _buildRouteCard(RouteSearchEntry entry) {
+    final route = entry.routeForPreferredBound(_preferredBoundByKey[entry.key]);
+    final origEnDisp = simplifyTransitDisplayName(route.origEn);
+    final destEnDisp = simplifyTransitDisplayName(route.destEn);
+    final origZhDisp = simplifyTransitDisplayName(route.origZh);
+    final destZhDisp = simplifyTransitDisplayName(route.destZh);
+    final distText = (_gpsEnabled && entry.nearestDistanceMeters != null)
+        ? formatDistanceHint(entry.nearestDistanceMeters!)
+        : '';
+
     return Card(
+      key: Key('route_entry_${entry.key}'),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
         onTap: () {
@@ -606,11 +695,69 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
           child: Builder(
             builder: (context) {
               final large = HopHkTheme.isLargeText(context);
+              final tagChips = entry.tags.isNotEmpty
+                  ? Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: [
+                        for (final tag in entry.tags)
+                          Container(
+                            key: Key('route_tag_${route.routeCode}_$tag'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE2E8F0),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              tag,
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF334155),
+                              ),
+                            ),
+                          ),
+                      ],
+                    )
+                  : null;
+              final dirToggle = entry.hasDirectionToggle
+                  ? TextButton.icon(
+                      key: Key('route_dir_toggle_${entry.key}'),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        minimumSize: const Size(0, 28),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: () => _toggleEntryDirection(entry),
+                      icon: const Icon(Icons.swap_horiz, size: 14),
+                      label: const Text(
+                        '切換方向',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                    )
+                  : null;
+              final distWidget = distText.isNotEmpty
+                  ? Text(
+                      distText,
+                      key: Key('route_dist_${entry.key}'),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF0F766E),
+                      ),
+                    )
+                  : null;
               final routeDetails = Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${route.origEn} → ${route.destEn}',
+                    '$origEnDisp → $destEnDisp',
                     maxLines: large ? null : 1,
                     overflow: large ? null : TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -618,10 +765,10 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  if (route.origZh.isNotEmpty || route.destZh.isNotEmpty) ...[
+                  if (origZhDisp.isNotEmpty || destZhDisp.isNotEmpty) ...[
                     const SizedBox(height: 2),
                     Text(
-                      '${route.origZh} → ${route.destZh}',
+                      '$origZhDisp → $destZhDisp',
                       maxLines: large ? null : 1,
                       overflow: large ? null : TextOverflow.ellipsis,
                       style: TextStyle(
@@ -629,6 +776,10 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                         color: Colors.grey.shade700,
                       ),
                     ),
+                  ],
+                  if (tagChips != null) ...[
+                    const SizedBox(height: 4),
+                    tagChips,
                   ],
                   if (route.matchedStopName != null &&
                       route.matchedStopName!.isNotEmpty) ...[
@@ -643,6 +794,10 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                         color: Color(0xFF00796B),
                       ),
                     ),
+                  ],
+                  if (dirToggle != null) ...[
+                    const SizedBox(height: 4),
+                    dirToggle,
                   ],
                 ],
               );
@@ -669,7 +824,12 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                       spacing: 8,
                       runSpacing: 6,
                       crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [badge, etaChip, boundText],
+                      children: [
+                        badge,
+                        etaChip,
+                        boundText,
+                        if (distWidget != null) distWidget,
+                      ],
                     ),
                     const SizedBox(height: 8),
                     routeDetails,
@@ -688,6 +848,10 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                       etaChip,
                       const SizedBox(height: 4),
                       boundText,
+                      if (distWidget != null) ...[
+                        const SizedBox(height: 2),
+                        distWidget,
+                      ],
                     ],
                   ),
                 ],

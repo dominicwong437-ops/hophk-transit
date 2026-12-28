@@ -125,13 +125,17 @@
 - **狀態：** 未授予定位權限時顯示預設港島中環中心點 + 輕提示按鈕 `開啟定位`；無即時 ETA 顯示 `預計班次`／`僅供參考`。
 - **排除項：** 無補貼卡片、無語音按鈕、無無障礙模式切換。
 
-### Page 2 — 搜尋（Search — Stage 4d Smart Search）
+### Page 2 — 搜尋（Search — Stage 4d & 4e Smart Search）
 - **頂部：** 單一統一搜尋欄（佔位字：`搜尋路線、車站或地點`），支援 2 字中文模糊搜尋（`stop_alias` LIKE）及地址搜尋（沿用現有已審核 ALS / LandsD Location Search，節流 `>=350ms`；**無新增 Map API**）。
-- **智慧過濾與排序（純 Dart `smart_search_utils.dart`）：**
+- **智慧過濾與排序（純 Dart `smart_search_utils.dart` & `route_search_utils.dart`）：**
+  - **自然路線編號排序：** `1 < 2 < 10 < 10A < 101`，字母前綴按 `A < E < N < S` 順序排列。
+  - **GPS 就近排序（`gpsEnabled` 控制）：** 同匹配層級／同路線編號（如荃灣搜尋 `95M`）時，將較近車站的路線排在較前（`GMB 95M` 先於 `KMB 95M`）並顯示距離提示（`180m` / `1.2 km`）；關閉 GPS 時退回自然編號 + `svc_type == '1'` 排序。
+  - **往返合併與去重：** 同一路線 `O`/`I` 合併為單列並提供行內 **`切換方向`**（記憶偏好方向）；優先顯示主線 `svc_type == '1'`，合併同向近似變體，保留不同總站／循環線分支。
+  - **精簡路線標籤與名稱簡化：** 純顯示標籤（`循環線`、`通宵`、`特別班`、`天星小輪`／`高速船`／`普通渡輪`／`橫水渡`／`街渡`／碼頭號碼），並套用 `simplifyTransitDisplayName`（不改動 `route_uid` / `stop_uid`）。
+  - **輕量快取：** 記憶體快取 `(query, operatorFilter, gpsBucket)`，於 `dbRevision` 變更或更新／回滾時自動清除。
   - **雜訊黑名單：** 自動過濾非目的地設施（`Wi-Fi` 熱點、公廁、燈柱、消防栓、電話亭）。
   - **分層排序與去重：** 嚴格按 `exact > aliasExact > prefix > substring > token > online` 排序，支援多詞（ZH/EN/別名）比對，合併本地／線上重複結果（追蹤 `collapsedCount` 並正規化座／期尾綴）。
   - **本地強命中短路：** 當本地已有精確／別名精確／前綴命中時跳過不必要的線上地理編碼請求（`shouldQueryOnline`）。
-  - **純顯示名稱簡化：** 僅於 UI 簡化冗長總站尾綴與 `|` 分隔渡輪名稱（`simplifyTransitDisplayName`），絕不改動 `route_uid` / `stop_uid`。
 - **預設未輸入區：**
   - `最近搜尋`（持久化、去重、最多 **8 筆** MRU，一鍵重放 + `清除` 按鈕）
   - 建議車站卡片：當 `gpsEnabled == true` 且已有位置時顯示精簡距離提示（如 `140m` / `1.2 km`），並提供一鍵 **`設為起點`** / **`設為目的地`** 捷徑直跳 `規劃` 分頁。

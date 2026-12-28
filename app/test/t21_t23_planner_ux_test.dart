@@ -493,9 +493,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      // T23: Large-Text Mode defaulted FareProfile chip to JoyYou.
-      final joyChip = tester.widget<ChoiceChip>(find.byKey(const Key('planner_fare_joyyou_chip')));
-      expect(joyChip.selected, isTrue);
+      // T23: Large-Text Mode defaulted FareProfile dropdown to JoyYou.
+      final fareDd = tester.widget<DropdownButton<FareProfile>>(
+        find.byKey(const Key('planner_fare_dropdown')),
+      );
+      expect(fareDd.value, FareProfile.joyYou);
       // T21: No redundant Estimated chip or internal walk jargon.
       expect(find.text('Estimated'), findsNothing);
       expect(find.textContaining('same stop group'), findsNothing);

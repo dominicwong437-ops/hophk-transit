@@ -23,6 +23,7 @@ import '../places/place_models.dart';
 import '../places/place_search_service.dart';
 import '../reminders/journey_reminder_service.dart';
 import '../routing/ferry_variant_logic.dart';
+import '../routing/hk_public_holidays.dart';
 import '../routing/mtr_exit_recommender.dart';
 import '../routing/routing.dart';
 import '../routing/sqlite_routing_loader.dart';
@@ -95,7 +96,7 @@ class JourneyPlannerScreen extends StatefulWidget {
     this.initialFerryVariants,
     this.offlineMapManager,
     this.offlinePedGraphManager,
-    this.isPublicHoliday = false,
+    this.isPublicHoliday,
   });
 
   final DatabaseManager databaseManager;
@@ -103,7 +104,11 @@ class JourneyPlannerScreen extends StatefulWidget {
   final EtaCoordinator etaCoordinator;
   final OfflineMapManager? offlineMapManager;
   final OfflinePedGraphManager? offlinePedGraphManager;
-  final bool isPublicHoliday;
+
+  /// Optional override for HK public holiday timetable mode.
+  /// When null, automatically computed from departure date via
+  /// [isHkPublicHolidayOrSunday].
+  final bool? isPublicHoliday;
 
   /// Optional preloaded graph (used in tests / pre-warmed sessions).
   final RoutingGraph? initialGraph;
@@ -292,6 +297,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   }
 
   bool get _isDepartNow => !_useCustomDeparture;
+
+  bool get _effectiveIsPublicHoliday =>
+      widget.isPublicHoliday ?? isHkPublicHolidayOrSunday(_departureTime);
 
   Future<void> _showInfoDialog() async {
     await showDialog<void>(
@@ -564,7 +572,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         origin: origAnchor,
         destination: destAnchor,
         departureTime: _departureTime,
-        isPublicHoliday: widget.isPublicHoliday,
+        isPublicHoliday: _effectiveIsPublicHoliday,
         fareProfile: _fareProfile,
         disruptionOverlay: _effectiveOverlay(snap),
         config: RoutingConfig(
@@ -722,7 +730,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     final hkt = toHktWallClock(_departureTime.toUtc());
     final date = DateTime.utc(hkt.year, hkt.month, hkt.day);
     final List<String> priorityTags;
-    if (widget.isPublicHoliday || date.weekday == DateTime.sunday) {
+    if (_effectiveIsPublicHoliday || date.weekday == DateTime.sunday) {
       priorityTags = const ['PH', 'SUN_PH', 'SUNDAY', 'SUN', 'WK_SUN', 'HOL', 'ALL'];
     } else if (date.weekday == DateTime.saturday) {
       priorityTags = const ['SAT', 'SATURDAY', 'WK_SAT', 'ALL'];
@@ -928,25 +936,31 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
             ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(14, 14, 14, 108),
+      body: Column(
         children: [
-          _buildInputCard(),
-          _buildFavouritesBar(prefs),
-          if (_typhoonWarning.hasAnyAdvisory || _typhoonWarning.isUnavailable) ...[
-            const SizedBox(height: 8),
-            _buildTyphoonBanner(),
-          ],
-          if (activeIncidents.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            _DisruptionSummaryBanner(
-              incidents: activeIncidents,
-              attributionText: _disruptionSnapshot?.attributionText ??
-                  DisruptionSnapshot.defaultAttributionText,
-            ),
-            const SizedBox(height: 10),
-          ] else
-            const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+            child: _buildInputCard(),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(14, 2, 14, 108),
+              children: [
+                _buildFavouritesBar(prefs),
+                if (_typhoonWarning.hasAnyAdvisory || _typhoonWarning.isUnavailable) ...[
+                  const SizedBox(height: 8),
+                  _buildTyphoonBanner(),
+                ],
+                if (activeIncidents.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  _DisruptionSummaryBanner(
+                    incidents: activeIncidents,
+                    attributionText: _disruptionSnapshot?.attributionText ??
+                        DisruptionSnapshot.defaultAttributionText,
+                  ),
+                  const SizedBox(height: 10),
+                ] else
+                  const SizedBox(height: 6),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
@@ -1341,6 +1355,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
             ),
           ],
         ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1449,10 +1466,13 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         );
       }
       final tLeg = leg as TransitLeg;
+      final isFerrySeg = tLeg.mode.toLowerCase() == 'ferry' ||
+          tLeg.operatorCode.toUpperCase() == 'FERRY';
       return ItineraryBarSegment(
         durationSec: tLeg.durationSec,
         color: _legColor(tLeg),
         foregroundColor: _legForeground(tLeg),
+        isFerry: isFerrySeg,
         label: formatTransitBadgeLabel(
           operatorCode: tLeg.operatorCode,
           routeCode: tLeg.routeCode,
@@ -1467,8 +1487,11 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
 
     final firstTransit =
         itinerary.transitLegs.isNotEmpty ? itinerary.transitLegs.first : null;
+    final firstWalk = itinerary.legs.isNotEmpty && itinerary.legs.first is WalkLeg
+        ? itinerary.legs.first as WalkLeg
+        : null;
     var statusTone = ServiceStatusTone.normal;
-    var countdownLabel = '約 $totalMinutes 分鐘';
+    var countdownLabel = '';
     var boardingStopName =
         _origin?.nameZh.isNotEmpty == true ? _origin!.nameZh : (_origin?.nameEn ?? '');
     if (firstTransit != null) {
@@ -1486,12 +1509,24 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
           : null;
       if (firstEtaTime != null) {
         final mins = firstEtaTime.difference(now).inMinutes.clamp(0, 180);
-        countdownLabel = mins <= 1 ? '即將到站' : '$mins 分鐘後';
-      } else {
+        countdownLabel = mins <= 1 ? '即將到站' : '$mins 分鐘後有車';
+      } else if (firstTransit.waitSec > 0) {
         final waitMin = (firstTransit.waitSec / 60).round();
-        countdownLabel = waitMin <= 1 ? '即將開出' : '約 $waitMin 分鐘後';
+        countdownLabel = waitMin <= 1 ? '即將開出' : '約 $waitMin 分鐘後有車';
       }
     }
+
+    final transferSummary =
+        itinerary.transfers == 0 ? '直達' : '轉乘 ${itinerary.transfers} 次';
+    final summaryParts = <String>[
+      if (firstWalk != null && boardingStopName.trim().isNotEmpty)
+        '${(firstWalk.durationSec / 60).round().clamp(1, 120)} 分鐘到${boardingStopName.trim()}'
+      else if (boardingStopName.trim().isNotEmpty)
+        '於 ${boardingStopName.trim()} 上車',
+      if (countdownLabel.isNotEmpty) countdownLabel,
+      transferSummary,
+    ];
+    final summaryLine = summaryParts.join(' · ');
 
     var cursor = _departureTime;
     final isCustomDeparture =
@@ -1646,17 +1681,34 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
           headwayEstimateMinutes: headwayMin,
           ferryScheduleNote: ferryScheduleNote,
         );
+        // Build compact ETA pill strip strictly from real live ETAs (never fabricated).
+        final catchableLiveMins = !isCustomDeparture
+            ? liveEtaMinutes
+                .where((m) => m >= minEtaMin)
+                .take(3)
+                .toList(growable: false)
+            : const <int>[];
+        final List<String> etaPills;
+        final String etaPrefix;
+        if (catchableLiveMins.isNotEmpty && ferryScheduleNote == null) {
+          etaPrefix = 'ETA';
+          etaPills = catchableLiveMins.map((m) => "$m'").toList(growable: false);
+        } else {
+          etaPrefix = 'ETA';
+          etaPills = const [];
+        }
+
         final isRail = tLeg.operatorCode.toUpperCase() == 'MTR' ||
             tLeg.operatorCode.toUpperCase() == 'AEL' ||
             tLeg.operatorCode.toUpperCase() == 'LRT';
         final firstPlatform = (etaRes != null && etaRes.entries.isNotEmpty)
             ? etaRes.entries.first.platform
             : null;
-        final boardingDisplayName = formatMtrBoardingStopWithPlatform(
-          tLeg.fromStopName,
-          platform: firstPlatform,
-          isRail: isRail,
-        );
+        // STRICT DATA RULE: only show platform when live ETA reports a real platform.
+        final String? realPlatformLabel =
+            (isRail && firstPlatform != null && firstPlatform.trim().isNotEmpty)
+                ? '${firstPlatform.trim()} 號月台'
+                : null;
         final legFare = formatTransitLegFareLabel(
           fareKnown: tLeg.fareKnown,
           fareCents: tLeg.fareCents,
@@ -1678,6 +1730,80 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
             : (tLeg.disruptionWarnings.isNotEmpty || tLeg.disruptionDelaySec > 0
                 ? ServiceStatusTone.amber
                 : ServiceStatusTone.normal);
+        final Widget? inlineFerryWidget = (isFerryLeg && ferryVariants.isNotEmpty)
+            ? Builder(
+                builder: (ctx) {
+                  final dark = Theme.of(ctx).brightness == Brightness.dark;
+                  return Wrap(
+                    key: const Key('ferry_variant_selector'),
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final v in ferryVariants)
+                        ChoiceChip(
+                          key: Key('ferry_variant_pill_${v.id}'),
+                          showCheckmark: false,
+                          label: Text(
+                            v.pillLabel,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: (v.id == selectedFerryVariant?.id ||
+                                      (selectedFerryVariant == null &&
+                                          v == ferryVariants.first))
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: (v.id == selectedFerryVariant?.id ||
+                                      (selectedFerryVariant == null &&
+                                          v == ferryVariants.first))
+                                  ? (dark
+                                      ? const Color(0xFFCCFBF1)
+                                      : HopHkTheme.primaryInk)
+                                  : (dark
+                                      ? HopHkDarkTokens.textSecondary
+                                      : HopHkTheme.textSecondary),
+                            ),
+                          ),
+                          selected: v.id == selectedFerryVariant?.id ||
+                              (selectedFerryVariant == null &&
+                                  v == ferryVariants.first),
+                          backgroundColor: dark
+                              ? const Color(0xFF1E293B)
+                              : const Color(0xFFF1F5F9),
+                          selectedColor: dark
+                              ? const Color(0xFF134E4A)
+                              : const Color(0xFFCCFBF1),
+                          side: BorderSide(
+                            color: (v.id == selectedFerryVariant?.id ||
+                                    (selectedFerryVariant == null &&
+                                        v == ferryVariants.first))
+                                ? (dark
+                                    ? HopHkDarkTokens.accentTeal
+                                    : HopHkTheme.accentTeal)
+                                : (dark
+                                    ? HopHkDarkTokens.cardBorder
+                                    : HopHkTheme.cardBorder),
+                            width: 1,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          onSelected: onSelectFerryVariant == null
+                              ? null
+                              : (s) {
+                                  if (s) onSelectFerryVariant(v);
+                                },
+                        ),
+                    ],
+                  );
+                },
+              )
+            : null;
         timelineLegs.add(
           ItineraryTimelineLeg(
             startTimeLabel: _formatClockHhMm(estBoard),
@@ -1697,13 +1823,17 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
             ),
             fareLabel: legFare,
             directionLabel: '往 ${tLeg.toStopName}',
+            platformLabel: realPlatformLabel,
             durationLabel: '$inVehMin 分鐘',
-            fromStopName: boardingDisplayName,
+            fromStopName: tLeg.fromStopName,
             toStopName: tLeg.toStopName,
             stopCount: stopCount > 0 ? stopCount : 1,
             nextDeparturesLabel: nextDepLabel,
+            etaPills: etaPills,
+            etaPrefix: etaPrefix,
             sectionFareNote: sectionNote,
             isTight: isTightLeg,
+            inlineWidget: inlineFerryWidget,
             onTapStops: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
                 builder: (_) => RouteDetailScreen(
@@ -1922,6 +2052,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         ),
     ];
 
+    final originLabel = _origin?.nameZh.isNotEmpty == true
+        ? _origin!.nameZh
+        : (_origin?.nameEn ?? _originPlace?.displayName);
     final destLabel = _destination?.nameZh.isNotEmpty == true
         ? _destination!.nameZh
         : (_destination?.nameEn ?? _destinationPlace?.displayName);
@@ -1930,7 +2063,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       totalMinutes: totalMinutes,
       arrivalClockLabel: _formatClockHhMm(arrTime),
       departureClockLabel: _formatClockHhMm(_departureTime),
+      originLabel: originLabel,
       destinationLabel: destLabel,
+      summaryLineOverride: summaryLine,
       fareLabel: fareLabel,
       isFastest: isFastest,
       isCheapest: isCheapest,
@@ -2005,272 +2140,403 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     });
   }
 
-  Widget _buildPillChip({
+  Future<void> _toggleEndpointFavourite({required bool isOrigin}) async {
+    final stop = isOrigin ? _origin : _destination;
+    final prefs = AppPreferencesScope.maybeOf(context);
+    if (stop == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(isOrigin ? '請先選擇起點車站' : '請先選擇目的地車站'),
+        ),
+      );
+      return;
+    }
+    if (prefs == null) return;
+    final wasFav = prefs.isFavouriteStop(stop.stopUid);
+    await prefs.toggleFavouriteStop(
+      FavouriteStop(
+        stopUid: stop.stopUid,
+        nameEn: stop.nameEn,
+        nameZh: stop.nameZh,
+        operatorCode: stop.operatorCode,
+        mode: stop.mode,
+        stopCode: stop.stopCode,
+        lat: stop.lat,
+        lon: stop.lon,
+      ),
+    );
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(wasFav ? '已從收藏移除' : '已加入收藏'),
+      ),
+    );
+  }
+
+  Widget _buildRankSegment({
     required Key key,
     required bool isDark,
     required String label,
     required bool selected,
-    required ValueChanged<bool> onSelected,
-    IconData? icon,
+    required VoidCallback onTap,
   }) {
-    final bg = selected
-        ? (isDark ? const Color(0xFF134E4A) : const Color(0xFFCCFBF1))
-        : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9));
-    final border = selected
-        ? (isDark ? HopHkDarkTokens.accentTeal : HopHkTheme.accentTeal)
-        : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0));
-    final fg = selected
-        ? (isDark ? const Color(0xFFCCFBF1) : HopHkTheme.primaryInk)
-        : (isDark ? HopHkDarkTokens.textSecondary : HopHkTheme.textSecondary);
-
-    return ChoiceChip(
-      key: key,
-      showCheckmark: false,
-      avatar: icon != null ? Icon(icon, size: 15, color: fg) : null,
-      label: Text(
-        label,
-        style: TextStyle(
-          fontSize: 13,
-          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-          color: fg,
+    final activeBg =
+        isDark ? HopHkDarkTokens.accentTeal : HopHkTheme.accentTeal;
+    final activeFg = isDark ? const Color(0xFF042F2E) : Colors.white;
+    final inactiveFg =
+        isDark ? HopHkDarkTokens.textSecondary : HopHkTheme.textSecondary;
+    return Expanded(
+      child: InkWell(
+        key: key,
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(
+            color: selected ? activeBg : Colors.transparent,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.fade,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+              color: selected ? activeFg : inactiveFg,
+            ),
+          ),
         ),
       ),
-      selected: selected,
-      onSelected: onSelected,
-      backgroundColor: bg,
-      selectedColor: bg,
-      side: BorderSide(color: border, width: 1),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      labelPadding: const EdgeInsets.symmetric(horizontal: 2),
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
     );
   }
 
   Widget _buildInputCard() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardBorder = isDark ? HopHkDarkTokens.cardBorder : HopHkTheme.cardBorder;
-    final iconBtnFg = isDark ? HopHkDarkTokens.textSecondary : HopHkTheme.textSecondary;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    final prefs = AppPreferencesScope.maybeOf(context);
+    final borderColor =
+        isDark ? HopHkDarkTokens.cardBorder : HopHkTheme.cardBorder;
+    final fieldBg = isDark ? HopHkDarkTokens.cardSurface : HopHkTheme.cardSurface;
+    final iconFg =
+        isDark ? HopHkDarkTokens.textSecondary : HopHkTheme.textSecondary;
+    final starActive = const Color(0xFFFBBF24);
+    final originIsFav =
+        _origin != null && (prefs?.isFavouriteStop(_origin!.stopUid) ?? false);
+    final destIsFav = _destination != null &&
+        (prefs?.isFavouriteStop(_destination!.stopUid) ?? false);
+    final depLabelCustom = _useCustomDeparture
+        ? '自訂 ${_formatClockHhMm(_departureTime)}'
+        : '自訂時間';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Equal-width Origin & Destination boxes with centered Swap button over dividing border.
+        Stack(
+          alignment: Alignment.center,
           children: [
-            Row(
+            Column(
               children: [
-                Expanded(
-                  child: Column(
+                _StopField(
+                  key: const Key('planner_origin_field'),
+                  dotColor: isDark
+                      ? const Color(0xFF10B981)
+                      : HopHkTheme.accentTeal,
+                  label: _originPlace != null
+                      ? '起點 · ${_originPlace!.sourceLabel}'
+                      : '起點',
+                  value: _endpointDisplay(
+                    isOrigin: true,
+                    placeholder: '輸入起點或地點...',
+                  ),
+                  selected: _origin != null || _originPlace != null,
+                  onTap: () => _pickStop(isOrigin: true),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _StopField(
-                              key: const Key('planner_origin_field'),
-                              icon: Icons.trip_origin,
-                              iconColor: isDark
-                                  ? HopHkDarkTokens.accentTeal
-                                  : HopHkTheme.accentTeal,
-                              label: _originPlace != null
-                                  ? '起點 · ${_originPlace!.sourceLabel}'
-                                  : '起點',
-                              value: _endpointDisplay(
-                                isOrigin: true,
-                                placeholder: '輸入起點或地點...',
-                              ),
-                              selected: _origin != null || _originPlace != null,
-                              onTap: () => _pickStop(isOrigin: true),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          IconButton.outlined(
-                            key: const Key('planner_origin_locate_button'),
-                            tooltip: '使用目前位置',
-                            style: IconButton.styleFrom(
-                              side: BorderSide(color: cardBorder),
-                              foregroundColor: iconBtnFg,
-                            ),
-                            onPressed: _locateOriginFromGps,
-                            icon: const Icon(Icons.my_location, size: 18),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      _StopField(
-                        key: const Key('planner_dest_field'),
-                        icon: Icons.place,
-                        iconColor: isDark
-                            ? const Color(0xFFF87171)
-                            : const Color(0xFFC62828),
-                        label: _destinationPlace != null
-                            ? '目的地 · ${_destinationPlace!.sourceLabel}'
-                            : '目的地',
-                        value: _endpointDisplay(
-                          isOrigin: false,
-                          placeholder: '輸入目的地或地點...',
+                      IconButton(
+                        key: const Key('planner_origin_locate_button'),
+                        tooltip: '使用目前位置',
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(
+                          minWidth: 34,
+                          minHeight: 34,
                         ),
-                        selected: _destination != null || _destinationPlace != null,
-                        onTap: () => _pickStop(isOrigin: false),
+                        padding: EdgeInsets.zero,
+                        onPressed: _locateOriginFromGps,
+                        icon: Icon(
+                          Icons.my_location_rounded,
+                          size: 18,
+                          color: iconFg,
+                        ),
+                      ),
+                      IconButton(
+                        key: const Key('planner_origin_fav_button'),
+                        tooltip: '收藏起點',
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(
+                          minWidth: 34,
+                          minHeight: 34,
+                        ),
+                        padding: EdgeInsets.zero,
+                        onPressed: () =>
+                            unawaited(_toggleEndpointFavourite(isOrigin: true)),
+                        icon: Icon(
+                          originIsFav
+                              ? Icons.star_rounded
+                              : Icons.star_border_rounded,
+                          size: 20,
+                          color: originIsFav ? starActive : iconFg,
+                        ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 6),
-                IconButton.outlined(
-                  key: const Key('planner_swap_button'),
-                  tooltip: '對調起點與目的地',
-                  style: IconButton.styleFrom(
-                    side: BorderSide(color: cardBorder),
-                    foregroundColor: iconBtnFg,
+                const SizedBox(height: 8),
+                _StopField(
+                  key: const Key('planner_dest_field'),
+                  dotColor: isDark
+                      ? const Color(0xFFEF4444)
+                      : const Color(0xFFDC2626),
+                  label: _destinationPlace != null
+                      ? '目的地 · ${_destinationPlace!.sourceLabel}'
+                      : '目的地',
+                  value: _endpointDisplay(
+                    isOrigin: false,
+                    placeholder: '輸入目的地或地點...',
                   ),
-                  onPressed: _swapEndpoints,
-                  icon: const Icon(Icons.swap_vert),
+                  selected: _destination != null || _destinationPlace != null,
+                  onTap: () => _pickStop(isOrigin: false),
+                  trailing: IconButton(
+                    key: const Key('planner_dest_fav_button'),
+                    tooltip: '收藏目的地',
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(
+                      minWidth: 34,
+                      minHeight: 34,
+                    ),
+                    padding: EdgeInsets.zero,
+                    onPressed: () =>
+                        unawaited(_toggleEndpointFavourite(isOrigin: false)),
+                    icon: Icon(
+                      destIsFav
+                          ? Icons.star_rounded
+                          : Icons.star_border_rounded,
+                      size: 20,
+                      color: destIsFav ? starActive : iconFg,
+                    ),
+                  ),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
-            // Compact control row: 成人 / 長者 + 即時出發 / 自訂時間
-            Wrap(
-              key: const Key('planner_compact_controls'),
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                _buildPillChip(
-                  key: const Key('planner_fare_adult_chip'),
-                  isDark: isDark,
-                  label: '成人',
-                  selected: _fareProfile == FareProfile.adult,
-                  onSelected: (selected) {
-                    if (!selected || _fareProfile == FareProfile.adult) return;
-                    setState(() {
-                      _fareProfile = FareProfile.adult;
-                      _userOverrodeFareProfile = true;
-                    });
-                    if (_resolveEndpointAnchor(isOrigin: true) != null &&
-                        _resolveEndpointAnchor(isOrigin: false) != null) {
-                      _planJourney();
-                    }
-                  },
-                ),
-                _buildPillChip(
-                  key: const Key('planner_fare_joyyou_chip'),
-                  isDark: isDark,
-                  label: '長者',
-                  selected: _fareProfile == FareProfile.joyYou,
-                  onSelected: (selected) {
-                    if (!selected || _fareProfile == FareProfile.joyYou) return;
-                    setState(() {
-                      _fareProfile = FareProfile.joyYou;
-                      _userOverrodeFareProfile = true;
-                    });
-                    if (_resolveEndpointAnchor(isOrigin: true) != null &&
-                        _resolveEndpointAnchor(isOrigin: false) != null) {
-                      _planJourney();
-                    }
-                  },
-                ),
-                _buildPillChip(
-                  key: const Key('planner_depart_now_chip'),
-                  isDark: isDark,
-                  label: '即時出發',
-                  selected: !_useCustomDeparture,
-                  onSelected: (selected) {
-                    if (selected) _selectDepartNow();
-                  },
-                ),
-                _buildPillChip(
-                  key: const Key('planner_depart_custom_chip'),
-                  isDark: isDark,
-                  icon: Icons.schedule_rounded,
-                  label: _useCustomDeparture
-                      ? '自訂時間 ${_fmtTime(_departureTime)}'
-                      : '自訂時間',
-                  selected: _useCustomDeparture,
-                  onSelected: (_) => _pickDateTime(),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            FilledButton.icon(
-              key: const Key('planner_go_button'),
-              style: FilledButton.styleFrom(
-                backgroundColor: isDark
-                    ? HopHkDarkTokens.accentTeal
-                    : HopHkTheme.accentTeal,
-                foregroundColor: isDark ? const Color(0xFF042F2E) : Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                textStyle: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
+            // Centered circular Swap button overlapping dividing border without shrinking boxes.
+            Material(
+              color: isDark ? const Color(0xFF1E293B) : Colors.white,
+              shape: CircleBorder(
+                side: BorderSide(color: borderColor, width: 1.2),
+              ),
+              elevation: 2,
+              child: InkWell(
+                key: const Key('planner_swap_button'),
+                customBorder: const CircleBorder(),
+                onTap: _swapEndpoints,
+                child: SizedBox(
+                  width: 34,
+                  height: 34,
+                  child: Tooltip(
+                    message: '對調起點與目的地',
+                    child: Icon(
+                      Icons.swap_vert_rounded,
+                      size: 18,
+                      color: isDark
+                          ? HopHkDarkTokens.textPrimary
+                          : HopHkTheme.textPrimary,
+                    ),
+                  ),
                 ),
               ),
-              onPressed: _planning ? null : _planJourney,
-              icon: const Icon(Icons.directions_rounded, size: 18),
-              label: const Text('規劃路線'),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              key: const Key('planner_ranking_chips'),
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                _buildPillChip(
-                  key: const Key('planner_rank_fastest'),
-                  isDark: isDark,
-                  icon: Icons.bolt_rounded,
-                  label: '最快',
-                  selected: _rankMode == PlannerRankMode.fastest,
-                  onSelected: (s) {
-                    if (s) setState(() => _rankMode = PlannerRankMode.fastest);
-                  },
-                ),
-                _buildPillChip(
-                  key: const Key('planner_rank_cheapest'),
-                  isDark: isDark,
-                  icon: Icons.savings_outlined,
-                  label: '最平',
-                  selected: _rankMode == PlannerRankMode.cheapest,
-                  onSelected: (s) {
-                    if (s) setState(() => _rankMode = PlannerRankMode.cheapest);
-                  },
-                ),
-                _buildPillChip(
-                  key: const Key('planner_rank_transfers'),
-                  isDark: isDark,
-                  icon: Icons.swap_horiz_rounded,
-                  label: '少轉車',
-                  selected: _rankMode == PlannerRankMode.fewestTransfers,
-                  onSelected: (s) {
-                    if (s) {
-                      setState(
-                        () => _rankMode = PlannerRankMode.fewestTransfers,
-                      );
-                    }
-                  },
-                ),
-                _buildPillChip(
-                  key: const Key('planner_rank_walk'),
-                  isDark: isDark,
-                  icon: Icons.directions_walk_rounded,
-                  label: '少步行',
-                  selected: _rankMode == PlannerRankMode.leastWalking,
-                  onSelected: (s) {
-                    if (s) {
-                      setState(() => _rankMode = PlannerRankMode.leastWalking);
-                    }
-                  },
-                ),
-              ],
             ),
           ],
         ),
-      ),
+        const SizedBox(height: 10),
+        // Two equal-width side-by-side Dropdowns: 成人/長者 + 即時出發/自訂時間
+        Row(
+          children: [
+            Expanded(
+              child: Container(
+                height: 40,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: fieldBg,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: borderColor),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<FareProfile>(
+                    key: const Key('planner_fare_dropdown'),
+                    isExpanded: true,
+                    value: _fareProfile,
+                    dropdownColor: fieldBg,
+                    icon: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: iconFg,
+                      size: 20,
+                    ),
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: isDark
+                          ? HopHkDarkTokens.textPrimary
+                          : HopHkTheme.textPrimary,
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: FareProfile.adult,
+                        child: Text('成人'),
+                      ),
+                      DropdownMenuItem(
+                        value: FareProfile.joyYou,
+                        child: Text('長者'),
+                      ),
+                    ],
+                    onChanged: (next) {
+                      if (next == null || next == _fareProfile) return;
+                      setState(() {
+                        _fareProfile = next;
+                        _userOverrodeFareProfile = true;
+                      });
+                      if (_resolveEndpointAnchor(isOrigin: true) != null &&
+                          _resolveEndpointAnchor(isOrigin: false) != null) {
+                        unawaited(_planJourney());
+                      }
+                    },
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Container(
+                height: 40,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: fieldBg,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: borderColor),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    key: const Key('planner_departure_dropdown'),
+                    isExpanded: true,
+                    value: _useCustomDeparture ? 'custom' : 'now',
+                    dropdownColor: fieldBg,
+                    icon: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: iconFg,
+                      size: 20,
+                    ),
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: isDark
+                          ? HopHkDarkTokens.textPrimary
+                          : HopHkTheme.textPrimary,
+                    ),
+                    items: [
+                      const DropdownMenuItem(
+                        value: 'now',
+                        child: Text('即時出發'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'custom',
+                        child: Text(depLabelCustom),
+                      ),
+                    ],
+                    onChanged: (next) {
+                      if (next == null) return;
+                      if (next == 'now') {
+                        _selectDepartNow();
+                      } else {
+                        unawaited(_pickDateTime());
+                      }
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        // Full-width sleek teal button
+        FilledButton(
+          key: const Key('planner_go_button'),
+          style: FilledButton.styleFrom(
+            backgroundColor:
+                isDark ? HopHkDarkTokens.accentTeal : HopHkTheme.accentTeal,
+            foregroundColor: isDark ? const Color(0xFF042F2E) : Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            textStyle: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          onPressed: _planning ? null : _planJourney,
+          child: const Text('規劃路線'),
+        ),
+        const SizedBox(height: 10),
+        // Unified horizontal rounded segmented ranking bar (4 equal-width options)
+        Container(
+          key: const Key('planner_rank_bar'),
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: fieldBg,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: borderColor),
+          ),
+          child: Row(
+            children: [
+              _buildRankSegment(
+                key: const Key('planner_rank_fastest'),
+                isDark: isDark,
+                label: '最快',
+                selected: _rankMode == PlannerRankMode.fastest,
+                onTap: () => setState(() => _rankMode = PlannerRankMode.fastest),
+              ),
+              _buildRankSegment(
+                key: const Key('planner_rank_cheapest'),
+                isDark: isDark,
+                label: '最平',
+                selected: _rankMode == PlannerRankMode.cheapest,
+                onTap: () =>
+                    setState(() => _rankMode = PlannerRankMode.cheapest),
+              ),
+              _buildRankSegment(
+                key: const Key('planner_rank_transfers'),
+                isDark: isDark,
+                label: '少轉車',
+                selected: _rankMode == PlannerRankMode.fewestTransfers,
+                onTap: () => setState(
+                  () => _rankMode = PlannerRankMode.fewestTransfers,
+                ),
+              ),
+              _buildRankSegment(
+                key: const Key('planner_rank_walk'),
+                isDark: isDark,
+                label: '少步行',
+                selected: _rankMode == PlannerRankMode.leastWalking,
+                onTap: () =>
+                    setState(() => _rankMode = PlannerRankMode.leastWalking),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -2278,20 +2544,20 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
 class _StopField extends StatelessWidget {
   const _StopField({
     super.key,
-    required this.icon,
-    required this.iconColor,
+    required this.dotColor,
     required this.label,
     required this.value,
     required this.selected,
     required this.onTap,
+    this.trailing,
   });
 
-  final IconData icon;
-  final Color iconColor;
+  final Color dotColor;
   final String label;
   final String value;
   final bool selected;
   final VoidCallback onTap;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -2299,47 +2565,61 @@ class _StopField extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
     final primary = isDark ? HopHkDarkTokens.textPrimary : HopHkTheme.primaryInk;
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: onTap,
-      child: Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: 10,
-          vertical: large ? 12 : 9,
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        border: Border.all(
+          color: isDark ? HopHkDarkTokens.cardBorder : HopHkTheme.cardBorder,
         ),
-        decoration: BoxDecoration(
-          border: Border.all(
-            color: isDark ? HopHkDarkTokens.cardBorder : HopHkTheme.cardBorder,
-          ),
-          borderRadius: BorderRadius.circular(10),
-          color: isDark ? HopHkDarkTokens.surfaceBg : HopHkTheme.surfaceBg,
-        ),
-        child: Row(
-          children: [
-            Icon(icon, size: 18, color: iconColor),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    label,
-                    style: TextStyle(fontSize: 10, color: muted),
+        borderRadius: BorderRadius.circular(12),
+        color: isDark ? HopHkDarkTokens.cardSurface : HopHkTheme.cardSurface,
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(12, large ? 10 : 9, 6, large ? 10 : 9),
+          child: Row(
+            children: [
+              Container(
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(
+                  color: dotColor,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: dotColor.withValues(alpha: 0.35),
+                    width: 3,
                   ),
-                  Text(
-                    value,
-                    maxLines: large ? null : 1,
-                    overflow: large ? null : TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                      color: selected ? primary : muted,
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
-          ],
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(fontSize: 10, color: muted),
+                    ),
+                    Text(
+                      value,
+                      maxLines: large ? null : 1,
+                      overflow: large ? null : TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight:
+                            selected ? FontWeight.w600 : FontWeight.w400,
+                        color: selected ? primary : muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (trailing != null) trailing!,
+            ],
+          ),
         ),
       ),
     );

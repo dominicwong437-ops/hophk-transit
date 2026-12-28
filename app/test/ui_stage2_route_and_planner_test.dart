@@ -396,14 +396,14 @@ void main() {
           matching: find.byType(Text),
         ).first,
       );
-      expect(boardingText.data, '即將到站 · 於 沙田站 上車');
+      expect(boardingText.data, '於 沙田站 上車 · 即將到站 · 轉乘 1 次');
       expect(boardingText.data!.contains('EAL'), isFalse);
 
       // Expand timeline.
       await tester.tap(find.text('29 分鐘 · 22:17 到達'));
       await tester.pumpAndSettle();
       expect(find.text('21:48'), findsOneWidget);
-      expect(find.text('22:04'), findsOneWidget);
+      expect(find.text('22:17'), findsOneWidget);
       expect(find.text('下個班次 2 · 6 · 10 分鐘'), findsOneWidget);
       expect(find.byKey(const Key('itinerary_alighting_reminder_button')), findsOneWidget);
     });
@@ -557,17 +557,17 @@ void main() {
           matching: find.byType(Text),
         ).first,
       );
-      expect(boardingText.data, contains('於 沙田市中心 上車'));
+      expect(boardingText.data, contains('沙田市中心'));
       expect(boardingText.data!.contains('81'), isFalse);
 
       // Tap N 站 › link -> navigates to RouteDetailScreen with 上車 and 落車 badges.
       await tester.scrollUntilVisible(
-        find.text('2 站 ›'),
+        find.text('· 2 站 ›'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('2 站 ›'));
+      await tester.tap(find.text('· 2 站 ›'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));

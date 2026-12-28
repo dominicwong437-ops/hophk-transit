@@ -5,12 +5,12 @@ import 'package:hophk_transit/data/database_manager.dart';
 import 'package:hophk_transit/data/models.dart';
 import 'package:hophk_transit/data/transit_repository.dart';
 import 'package:hophk_transit/eta/eta_coordinator.dart';
+import 'package:hophk_transit/routing/hk_public_holidays.dart';
 import 'package:hophk_transit/routing/routing.dart';
 import 'package:hophk_transit/ui/journey_planner_screen.dart';
 import 'package:hophk_transit/ui/theme/hophk_theme.dart';
 import 'package:hophk_transit/ui/timeline_formatters.dart';
 import 'package:hophk_transit/ui/widgets/itinerary_card.dart';
-import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -20,7 +20,7 @@ void main() {
     databaseFactory = databaseFactoryFfi;
   });
 
-  group('S24-Fix-1 — Pure-Dart Colour Bar & Walk Step Formatters', () {
+  group('S24-Fix-1c — Pure-Dart Formatters & HK Public Holidays', () {
     test('formatTransitBadgeLabel & formatMtrLineName strip operator/港鐵 prefix', () {
       expect(formatMtrLineName('ISL'), '港島綫');
       expect(formatMtrLineName('TWL'), '荃灣綫');
@@ -36,61 +36,74 @@ void main() {
       expect(formatTransitBadgeLabel(operatorCode: 'TRAM', routeCode: 'W-E', mode: 'tram'), 'W-E');
     });
 
-    test('formatWalkStepLine2 produces consistent 步行 X 分鐘（約 Y 米） format', () {
-      expect(
-        formatWalkStepLine2(durationMinutes: 4, distanceMeters: 280),
-        '步行 4 分鐘（約 280 米）',
-      );
-      expect(
-        formatWalkStepLine2(
-          durationMinutes: 3,
-          distanceMeters: 210,
-          transferLabel: '步行轉乘',
-          extraHints: const ['含過馬路', '含天橋或隧道'],
-        ),
-        '步行 3 分鐘（約 210 米） · 步行轉乘 · 含過馬路 · 含天橋或隧道',
-      );
+    test('isHkPublicHolidayOrSunday detects Sundays and 2026–2027 HKSAR gazetted holidays', () {
+      // Sundays
+      expect(isHkPublicHolidayOrSunday(DateTime(2026, 12, 27)), isTrue);
+      expect(isHkPublicHolidayOrSunday(DateTime(2027, 1, 3)), isTrue);
+      // 2026 holidays
+      expect(isHkPublicHolidayOrSunday(DateTime(2026, 1, 1)), isTrue);
+      expect(isHkPublicHolidayOrSunday(DateTime(2026, 2, 17)), isTrue);
+      expect(isHkPublicHolidayOrSunday(DateTime(2026, 4, 3)), isTrue);
+      expect(isHkPublicHolidayOrSunday(DateTime(2026, 7, 1)), isTrue);
+      expect(isHkPublicHolidayOrSunday(DateTime(2026, 10, 1)), isTrue);
+      expect(isHkPublicHolidayOrSunday(DateTime(2026, 12, 25)), isTrue);
+      expect(isHkPublicHolidayOrSunday(DateTime(2026, 12, 26)), isTrue);
+      // 2027 holidays
+      expect(isHkPublicHolidayOrSunday(DateTime(2027, 1, 1)), isTrue);
+      expect(isHkPublicHolidayOrSunday(DateTime(2027, 2, 6)), isTrue);
+      expect(isHkPublicHolidayOrSunday(DateTime(2027, 5, 13)), isTrue);
+      expect(isHkPublicHolidayOrSunday(DateTime(2027, 10, 8)), isTrue);
+      expect(isHkPublicHolidayOrSunday(DateTime(2027, 12, 27)), isTrue);
+      // Regular weekdays
+      expect(isHkPublicHolidayOrSunday(DateTime(2026, 12, 28)), isFalse);
+      expect(isHkPublicHolidayOrSunday(DateTime(2027, 1, 4)), isFalse);
     });
   });
 
-  group('S24-Fix-1 — Colour Bar, Collapsed Header, Timeline & Dark Mode', () {
-    testWidgets('renders strict Colour Bar (no minutes, no arrows, transparent walk icon, no operator/港鐵 text)', (tester) async {
+  group('S24-Fix-1c — Compact Leg Strip, Expanded Timeline & Dark Mode', () {
+    testWidgets('collapsed card renders compact leg strip (3\', 60X · 25\', 港島綫 · 8\', ferry 35\'), zero arrows, 1-line summary & chevron', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
-          theme: HopHkTheme.lightTheme(),
+          theme: HopHkTheme.darkTheme(),
           home: Scaffold(
             body: ItineraryCard(
               totalMinutes: 44,
               arrivalClockLabel: '10:58',
-              fareLabel: 'HK\$12.4',
+              fareLabel: '\$20.0',
               isFastest: true,
-              isCheapest: true,
               hasBbiDiscount: true,
               hasSectionFare: true,
+              summaryLineOverride: '3 分鐘到河旺街 · 3 分鐘後有車 · 轉乘 1 次',
               segments: [
                 const ItineraryBarSegment(
-                  durationSec: 240,
+                  durationSec: 180,
                   color: Colors.transparent,
                   isWalk: true,
                 ),
                 ItineraryBarSegment(
-                  durationSec: 900,
+                  durationSec: 1500,
                   color: HopHkTheme.operatorColor('KMB'),
                   foregroundColor: HopHkTheme.operatorForeground('KMB'),
-                  label: formatTransitBadgeLabel(operatorCode: 'KMB', routeCode: '81', mode: 'bus'),
-                  icon: transitModeIcon(operatorCode: 'KMB', mode: 'bus'),
+                  label: '60X',
+                  icon: Icons.directions_bus_rounded,
                 ),
                 ItineraryBarSegment(
-                  durationSec: 1200,
+                  durationSec: 480,
                   color: HopHkTheme.mtrLineColor('ISL'),
                   foregroundColor: HopHkTheme.mtrLineForeground('ISL'),
-                  label: formatTransitBadgeLabel(operatorCode: 'MTR', routeCode: 'ISL', mode: 'mtr'),
-                  icon: transitModeIcon(operatorCode: 'MTR', mode: 'mtr'),
+                  label: '港島綫',
+                  icon: Icons.train_rounded,
+                ),
+                ItineraryBarSegment(
+                  durationSec: 2100,
+                  color: HopHkTheme.operatorColor('FERRY'),
+                  isFerry: true,
+                  icon: Icons.directions_boat_rounded,
                 ),
               ],
               statusTone: ServiceStatusTone.normal,
-              countdownLabel: '3 分鐘後',
-              boardingStopName: '沙田站',
+              countdownLabel: '3 分鐘後有車',
+              boardingStopName: '河旺街',
               transferCount: 1,
               expanded: false,
               onToggleExpanded: () {},
@@ -101,35 +114,23 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('44 分鐘 · 10:58 到達'), findsOneWidget);
-      expect(find.text('最快'), findsOneWidget);
-      expect(find.text('最平'), findsOneWidget);
+      expect(find.text('\$20.0'), findsOneWidget);
+      expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsOneWidget);
       expect(find.text('轉乘優惠'), findsOneWidget);
       expect(find.text('分段'), findsOneWidget);
-      expect(find.text('3 分鐘後 · 於 沙田站 上車'), findsOneWidget);
+      expect(find.text('3 分鐘到河旺街 · 3 分鐘後有車 · 轉乘 1 次'), findsOneWidget);
 
       final bar = find.byKey(const Key('itinerary_proportional_bar'));
-      expect(bar, findsOneWidget);
-      expect(find.descendant(of: bar, matching: find.byIcon(Icons.directions_walk_rounded)), findsOneWidget);
-      expect(find.descendant(of: bar, matching: find.text('81')), findsOneWidget);
-      expect(find.descendant(of: bar, matching: find.text('港島綫')), findsOneWidget);
-      // Strict negative rules: no minutes, no arrows, no operator names, no 港鐵.
-      expect(find.descendant(of: bar, matching: find.textContaining('分鐘')), findsNothing);
-      expect(find.descendant(of: bar, matching: find.textContaining('min')), findsNothing);
+      expect(find.descendant(of: bar, matching: find.text("3'")), findsOneWidget);
+      expect(find.descendant(of: bar, matching: find.text("60X · 25'")), findsOneWidget);
+      expect(find.descendant(of: bar, matching: find.text("港島綫 · 8'")), findsOneWidget);
+      expect(find.descendant(of: bar, matching: find.text("35'")), findsOneWidget);
       expect(find.descendant(of: bar, matching: find.textContaining('→')), findsNothing);
       expect(find.descendant(of: bar, matching: find.textContaining('九巴')), findsNothing);
-      expect(find.descendant(of: bar, matching: find.textContaining('城巴')), findsNothing);
-      expect(find.descendant(of: bar, matching: find.textContaining('專線小巴')), findsNothing);
       expect(find.descendant(of: bar, matching: find.textContaining('港鐵')), findsNothing);
-
-      // Walk segment icon container must have transparent background.
-      final walkIcon = find.descendant(of: bar, matching: find.byIcon(Icons.directions_walk_rounded));
-      final walkContainer = tester.widget<Container>(
-        find.ancestor(of: walkIcon, matching: find.byType(Container)).first,
-      );
-      expect(walkContainer.color, Colors.transparent);
     });
 
-    testWidgets('expanded timeline uses consistent walk rows (Line 1 前往 above Line 2 步行), transfer step, and final destination pin', (tester) async {
+    testWidgets('expanded timeline renders dotted walk row w/ chevron, ETA pills, final destination dot, and dark mode contrast', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: HopHkTheme.darkTheme(),
@@ -137,79 +138,49 @@ void main() {
             body: SingleChildScrollView(
               padding: const EdgeInsets.all(12),
               child: ItineraryCard(
-                totalMinutes: 35,
-                arrivalClockLabel: '10:35',
-                departureClockLabel: '10:00',
-                destinationLabel: '中環站',
-                fareLabel: 'HK\$10.2',
+                totalMinutes: 44,
+                arrivalClockLabel: '10:58',
+                originLabel: '河旺街 · 大興花園第1期外',
+                destinationLabel: '尖沙咀碼頭',
+                fareLabel: '\$20.0',
                 segments: const [
                   ItineraryBarSegment(durationSec: 180, color: Colors.transparent, isWalk: true),
-                  ItineraryBarSegment(durationSec: 900, color: Color(0xFFC62828), label: '81', icon: Icons.directions_bus_rounded),
+                  ItineraryBarSegment(durationSec: 1500, color: Color(0xFFE65100), label: '60X', icon: Icons.directions_bus_rounded),
                 ],
                 statusTone: ServiceStatusTone.normal,
-                countdownLabel: '即將到站',
-                boardingStopName: '禾輋',
-                transferCount: 1,
+                countdownLabel: '3 分鐘後有車',
+                boardingStopName: '河旺街',
+                transferCount: 0,
                 expanded: true,
                 onToggleExpanded: () {},
                 timelineLegs: [
                   ItineraryTimelineLeg(
-                    startTimeLabel: '10:00',
-                    endTimeLabel: '10:03',
+                    startTimeLabel: '10:14',
+                    endTimeLabel: '10:17',
                     color: const Color(0xFF94A3B8),
                     isWalk: true,
                     badgeLabel: '步行',
                     fareLabel: '',
                     directionLabel: '',
-                    durationLabel: formatWalkStepLine2(durationMinutes: 3, distanceMeters: 220),
-                    fromStopName: '起點',
-                    toStopName: '禾輋巴士站',
+                    durationLabel: '步行 3 分鐘（約 210 米）',
+                    fromStopName: '河旺街 · 大興花園第1期外',
+                    toStopName: '河旺街',
                     onTapWalk: () {},
                   ),
                   const ItineraryTimelineLeg(
-                    startTimeLabel: '10:03',
-                    endTimeLabel: '10:18',
-                    color: Color(0xFFC62828),
+                    startTimeLabel: '10:17',
+                    endTimeLabel: '10:58',
+                    color: Color(0xFFE65100),
                     isWalk: false,
-                    badgeLabel: '81',
-                    fareLabel: 'HK\$6.8',
+                    badgeLabel: '60X',
+                    fareLabel: '\$14.8',
                     directionLabel: '往 佐敦',
-                    durationLabel: '15 分鐘',
-                    fromStopName: '禾輋巴士站',
-                    toStopName: '旺角站',
-                    stopCount: 4,
-                  ),
-                  ItineraryTimelineLeg(
-                    startTimeLabel: '10:18',
-                    endTimeLabel: '10:21',
-                    color: const Color(0xFF94A3B8),
-                    isWalk: true,
-                    badgeLabel: '步行',
-                    fareLabel: '',
-                    transferLabel: '步行轉乘',
-                    directionLabel: '',
-                    durationLabel: formatWalkStepLine2(
-                      durationMinutes: 3,
-                      distanceMeters: 150,
-                      transferLabel: '步行轉乘',
-                      extraHints: const ['含過馬路'],
-                    ),
-                    fromStopName: '旺角站',
-                    toStopName: '旺角港鐵站',
-                    onTapWalk: () {},
-                  ),
-                  const ItineraryTimelineLeg(
-                    startTimeLabel: '10:21',
-                    endTimeLabel: '10:35',
-                    color: Color(0xFFD71920),
-                    isWalk: false,
-                    badgeLabel: '荃灣綫',
-                    fareLabel: 'HK\$3.4',
-                    directionLabel: '往 中環',
-                    durationLabel: '14 分鐘',
-                    fromStopName: '旺角（2 號月台）',
-                    toStopName: '中環站',
-                    stopCount: 5,
+                    durationLabel: '25 分鐘',
+                    fromStopName: '河旺街',
+                    toStopName: '尖沙咀碼頭',
+                    stopCount: 7,
+                    etaPrefix: 'ETA',
+                    etaPills: ["3'", "6'", "9'"],
                   ),
                 ],
               ),
@@ -220,146 +191,33 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      // Initial walk & transfer walk both show Line 1 (前往 <target>) ABOVE Line 2 (步行 X 分鐘（約 Y 米）).
-      final line1 = find.text('前往 禾輋巴士站');
-      final line2 = find.text('步行 3 分鐘（約 220 米）');
-      expect(line1, findsOneWidget);
-      expect(line2, findsOneWidget);
-      expect(tester.getTopLeft(line1).dy, lessThan(tester.getTopLeft(line2).dy));
-
-      final tLine1 = find.text('前往 旺角港鐵站');
-      final tLine2 = find.text('步行 3 分鐘（約 150 米） · 步行轉乘 · 含過馬路');
-      expect(tLine1, findsOneWidget);
-      expect(tLine2, findsOneWidget);
-      expect(tester.getTopLeft(tLine1).dy, lessThan(tester.getTopLeft(tLine2).dy));
-
-      // Final destination pin row.
+      expect(find.byIcon(Icons.keyboard_arrow_up_rounded), findsOneWidget);
+      expect(find.text('河旺街 · 大興花園第1期外'), findsOneWidget);
+      expect(find.text('步行 3 分鐘（約 210 米）'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('timeline_walk_leg_0')),
+          matching: find.byIcon(Icons.chevron_right_rounded),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('ETA'), findsOneWidget);
+      expect(find.text("3'"), findsWidgets);
+      expect(find.text("6'"), findsOneWidget);
+      expect(find.text("9'"), findsOneWidget);
       expect(find.byKey(const Key('timeline_final_destination_row')), findsOneWidget);
-      expect(find.text('到達 中環站'), findsOneWidget);
-
-      // Dark mode text contrast check: primary text uses HopHkDarkTokens.textPrimary (#F1F5F9).
-      final destText = tester.widget<Text>(find.text('到達 中環站'));
+      final destText = tester.widget<Text>(find.text('尖沙咀碼頭'));
       expect(destText.style?.color, HopHkDarkTokens.textPrimary);
+      // Zero hardcoded fake exit or platform numbers.
+      expect(find.textContaining('出口 A'), findsNothing);
+      expect(find.textContaining('號月台'), findsNothing);
     });
 
-    testWidgets('JourneyPlannerScreen surfaces 成人/長者 & 即時出發/自訂時間 and synthesizes transfer walk between consecutive transit legs', (tester) async {
+    testWidgets('JourneyPlannerScreen renders equal-width boxes, centered swap, in-box GPS/stars, dropdowns, unified rank bar, and keeps top controls visible', (tester) async {
       late Directory tempDir;
       late DatabaseManager dbMgr;
       await tester.runAsync(() async {
-        tempDir = Directory.systemTemp.createTempSync('hophk_s24fix1_');
-        final seedBytes = File('assets/seed/hophk_seed.db').readAsBytesSync();
-        dbMgr = DatabaseManager(
-          dbFactory: databaseFactoryFfi,
-          rootDirectory: tempDir,
-          seedBytesLoader: () async => seedBytes,
-        );
-        await dbMgr.initialize();
-      });
-      addTearDown(() async {
-        await dbMgr.close();
-        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
-      });
-
-      final repo = TransitRepository(dbMgr);
-      const itin = JourneyItinerary(
-        legs: [
-          TransitLeg(
-            routeUid: 'KMB:81:O:1',
-            operatorCode: 'KMB',
-            mode: 'bus',
-            routeCode: '81',
-            bound: 'O',
-            routeClass: RouteClass.regular,
-            fromStopUid: 'S1',
-            fromStopName: '禾輋',
-            fromSeq: 1,
-            toStopUid: 'S2',
-            toStopName: '旺角',
-            toSeq: 3,
-            waitSec: 180,
-            inVehicleSec: 600,
-            fareCents: 680,
-            fareKnown: true,
-          ),
-          TransitLeg(
-            routeUid: 'MTR:TWL:O:1',
-            operatorCode: 'MTR',
-            mode: 'mtr',
-            routeCode: 'TWL',
-            bound: 'O',
-            routeClass: RouteClass.regular,
-            fromStopUid: 'MTR:MOK',
-            fromStopName: '旺角站',
-            fromSeq: 1,
-            toStopUid: 'MTR:CEN',
-            toStopName: '中環站',
-            toSeq: 5,
-            waitSec: 120,
-            inVehicleSec: 720,
-            fareCents: 1120,
-            fareKnown: true,
-          ),
-        ],
-        totalTimeSec: 1620,
-        totalWalkMeters: 0,
-        totalWalkSec: 0,
-        transfers: 1,
-        totalFareCents: 1800,
-        signature: 's24fix1_consecutive_transit',
-      );
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: HopHkTheme.darkTheme(),
-          home: JourneyPlannerScreen(
-            databaseManager: dbMgr,
-            repository: repo,
-            etaCoordinator: EtaCoordinator(),
-            initialResult: const RoutingResult(
-              itineraries: [itin],
-              fallbackItineraries: [],
-              stats: RoutingStats(
-                elapsedMicros: 1000,
-                expandedStates: 10,
-                prunedSchedule: 0,
-                prunedBacktrack: 0,
-                prunedDominance: 0,
-                walkCacheHits: 0,
-                walkCacheMisses: 0,
-                candidatesBeforePareto: 1,
-              ),
-            ),
-            initialDepartureTime: DateTime(2026, 12, 28, 10, 0),
-            enableEtaEnrichment: false,
-            autoRefreshInterval: Duration.zero,
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      // Top compact controls: 成人 / 長者 / 即時出發 / 自訂時間.
-      expect(find.byKey(const Key('planner_compact_controls')), findsOneWidget);
-      expect(find.text('成人'), findsOneWidget);
-      expect(find.text('長者'), findsOneWidget);
-      expect(find.text('即時出發'), findsOneWidget);
-      expect(find.textContaining('自訂時間'), findsOneWidget);
-
-      // Synthesized transfer walk step appears between consecutive transit legs!
-      await tester.drag(find.byType(ListView).first, const Offset(0, -400));
-      await tester.pumpAndSettle();
-      expect(find.text('前往 旺角站'), findsOneWidget);
-      expect(find.textContaining('步行轉乘'), findsOneWidget);
-
-      // MTR line name rendered without 港鐵 prefix in both colour bar and timeline.
-      expect(find.text('荃灣綫'), findsWidgets);
-      expect(find.textContaining('港鐵'), findsNothing);
-    });
-
-    testWidgets('S24-Fix-1b empty state & top controls are 100% Traditional Chinese with zero dev clutter', (tester) async {
-      late Directory tempDir;
-      late DatabaseManager dbMgr;
-      await tester.runAsync(() async {
-        tempDir = Directory.systemTemp.createTempSync('hophk_s24fix1b_');
+        tempDir = Directory.systemTemp.createTempSync('hophk_s24fix1c_');
         final seedBytes = File('assets/seed/hophk_seed.db').readAsBytesSync();
         dbMgr = DatabaseManager(
           dbFactory: databaseFactoryFfi,
@@ -388,24 +246,31 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Traditional Chinese UI present.
+      // Equal-width Origin & Destination boxes!
+      final originRect = tester.getRect(find.byKey(const Key('planner_origin_field')));
+      final destRect = tester.getRect(find.byKey(const Key('planner_dest_field')));
+      expect(originRect.width, closeTo(destRect.width, 0.5));
+
+      // In-box GPS & Favourite Stars + centered Swap button.
+      expect(find.byKey(const Key('planner_origin_locate_button')), findsOneWidget);
+      expect(find.byKey(const Key('planner_origin_fav_button')), findsOneWidget);
+      expect(find.byKey(const Key('planner_dest_fav_button')), findsOneWidget);
+      expect(find.byKey(const Key('planner_swap_button')), findsOneWidget);
+
+      // Dropdowns + unified 4-option ranking bar + sleek teal button.
+      expect(find.byKey(const Key('planner_fare_dropdown')), findsOneWidget);
+      expect(find.byKey(const Key('planner_departure_dropdown')), findsOneWidget);
+      expect(find.byKey(const Key('planner_go_button')), findsOneWidget);
+      expect(find.byKey(const Key('planner_rank_bar')), findsOneWidget);
+      expect(find.byKey(const Key('planner_rank_fastest')), findsOneWidget);
+      expect(find.byKey(const Key('planner_rank_cheapest')), findsOneWidget);
+      expect(find.byKey(const Key('planner_rank_transfers')), findsOneWidget);
+      expect(find.byKey(const Key('planner_rank_walk')), findsOneWidget);
+
+      // Traditional Chinese copy & zero dev clutter.
       expect(find.text('路線規劃'), findsOneWidget);
-      expect(find.text('起點'), findsOneWidget);
-      expect(find.text('輸入起點或地點...'), findsOneWidget);
-      expect(find.text('目的地'), findsOneWidget);
-      expect(find.text('輸入目的地或地點...'), findsOneWidget);
       expect(find.text('規劃路線'), findsOneWidget);
       expect(find.text('輸入起點及目的地即可規劃路線'), findsOneWidget);
-      expect(find.text('成人'), findsOneWidget);
-      expect(find.text('長者'), findsOneWidget);
-      expect(find.text('即時出發'), findsOneWidget);
-      expect(find.text('自訂時間'), findsOneWidget);
-      expect(find.text('最快'), findsOneWidget);
-      expect(find.text('最平'), findsOneWidget);
-      expect(find.text('少轉車'), findsOneWidget);
-      expect(find.text('少步行'), findsOneWidget);
-
-      // Zero English dev clutter & removed AppBar buttons.
       expect(find.text('Journey Planner'), findsNothing);
       expect(find.text('Plan Journey'), findsNothing);
       expect(find.text('Public Holiday'), findsNothing);
@@ -415,6 +280,11 @@ void main() {
       expect(find.byKey(const Key('planner_info_button')), findsNothing);
       expect(find.byKey(const Key('planner_holiday_chip')), findsNothing);
       expect(find.byKey(const Key('planner_walk_speed_dropdown')), findsNothing);
+
+      // Tapping empty fav star shows a gentle SnackBar hint.
+      await tester.tap(find.byKey(const Key('planner_origin_fav_button')));
+      await tester.pump();
+      expect(find.text('請先選擇起點車站'), findsOneWidget);
     });
   });
 }

@@ -329,18 +329,15 @@ void main() {
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
 
-      // Scroll back up to toggle JoyYou ($2/20%) -> auto re-plans.
-      final joyChip = find.byKey(const Key('planner_fare_joyyou_chip'));
-      await tester.scrollUntilVisible(
-        joyChip,
-        -200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.ensureVisible(joyChip);
+      // Select JoyYou ($2/20%) via planner_fare_dropdown -> auto re-plans.
+      final fareDropdown = find.byKey(const Key('planner_fare_dropdown'));
+      await tester.tap(fareDropdown);
       await tester.pumpAndSettle();
-      await tester.tap(joyChip);
+      await tester.tap(find.text('長者').last);
       await tester.pumpAndSettle();
 
+      await tester.drag(find.byType(ListView).first, const Offset(0, 600));
+      await tester.pumpAndSettle();
       expect(find.text('JoyYou HK\$2.2'), findsWidgets);
       expect(find.textContaining('長者優惠 (\$2/20%)'), findsWidgets);
 

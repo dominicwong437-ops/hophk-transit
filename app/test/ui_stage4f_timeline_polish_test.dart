@@ -342,8 +342,7 @@ void main() {
       expect(find.text('此站分段收費 \$6.4（本線全程 \$11.2）'), findsOneWidget);
       expect(find.text('轉乘免費'), findsOneWidget);
       expect(find.byKey(const Key('timeline_tight_badge')), findsNWidgets(2));
-      expect(find.text('於 沙田（3 號月台） 上車'), findsOneWidget);
-      expect(find.text('於 九龍塘 下車'), findsOneWidget);
+      expect(find.text('沙田（3 號月台） → 九龍塘'), findsOneWidget);
       expect(find.textContaining('約 280 米 · 含過馬路 · 含天橋或隧道'), findsOneWidget);
       expect(find.text('下個班次 4 · 7 · 11 分鐘'), findsOneWidget);
     });
@@ -517,7 +516,13 @@ void main() {
       // Indoor leg hides map affordance.
       expect(find.byKey(const Key('timeline_walk_leg_0')), findsOneWidget);
       expect(find.byKey(const Key('timeline_walk_leg_1')), findsNothing);
-      expect(find.byIcon(Icons.map_outlined), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('timeline_walk_leg_0')),
+          matching: find.byIcon(Icons.chevron_right_rounded),
+        ),
+        findsOneWidget,
+      );
 
       // Tapping route badge calls onTapStops.
       await tester.tap(find.byKey(const Key('timeline_route_badge_2')));

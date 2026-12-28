@@ -661,8 +661,10 @@ void main() {
         ),
       );
 
-      // Toggle JoyYou ($2/20%) -> triggers plan with after_concession MTR->GMB BBI!
-      await tester.tap(find.byKey(const Key('planner_fare_joyyou_chip')));
+      // Toggle JoyYou ($2/20%) via planner_fare_dropdown -> triggers plan with after_concession MTR->GMB BBI!
+      await tester.tap(find.byKey(const Key('planner_fare_dropdown')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('長者').last);
       await tester.pumpAndSettle();
 
       // JoyYou($6.0)=$2.0 + (JoyYou($10.6)=$2.1 - $0.5 = $1.6) = $3.6 total

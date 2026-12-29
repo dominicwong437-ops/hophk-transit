@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -112,7 +114,10 @@ class RouteDetailScreen extends StatefulWidget {
   State<RouteDetailScreen> createState() => _RouteDetailScreenState();
 }
 
-class _RouteDetailScreenState extends State<RouteDetailScreen> {
+class _RouteDetailScreenState extends State<RouteDetailScreen>
+    with WidgetsBindingObserver {
+  static const Duration kEtaAutoRefreshInterval = Duration(seconds: 60);
+
   late String _currentRouteUid;
   RouteDetail? _detail;
   RouteShape? _routeShape;
@@ -124,10 +129,14 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
   int _etaGeneration = 0;
   final Map<String, EtaResult> _stopEtas = <String, EtaResult>{};
   final Set<String> _loadingEtas = <String>{};
+  Timer? _etaRefreshTimer;
+  bool _etaRefreshInFlight = false;
+  bool _isForeground = true;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _currentRouteUid = widget.initialRouteUid;
     if (widget.initialDetail != null) {
       _detail = widget.initialDetail;
@@ -145,6 +154,46 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     } else {
       _load();
     }
+    _startEtaRefreshTimer();
+  }
+
+  @override
+  void dispose() {
+    _stopEtaRefreshTimer();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final active = state == AppLifecycleState.resumed;
+    _isForeground = active;
+    if (active) {
+      _startEtaRefreshTimer();
+    } else {
+      _stopEtaRefreshTimer();
+    }
+  }
+
+  void _startEtaRefreshTimer() {
+    if (!_isForeground || _etaRefreshTimer != null) return;
+    _etaRefreshTimer = Timer.periodic(kEtaAutoRefreshInterval, (_) {
+      final detail = _detail;
+      if (!mounted || !_isForeground || detail == null) return;
+      if (_etaRefreshInFlight || _loadingEtas.isNotEmpty) return;
+      _etaRefreshInFlight = true;
+      try {
+        // Keep last-known _stopEtas intact on refresh/error (never wipe blank).
+        _fetchEtasForStops(detail);
+      } finally {
+        _etaRefreshInFlight = false;
+      }
+    });
+  }
+
+  void _stopEtaRefreshTimer() {
+    _etaRefreshTimer?.cancel();
+    _etaRefreshTimer = null;
   }
 
   void _applyInitialSelectedStop(RouteDetail detail) {
@@ -980,6 +1029,30 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                                     lat: stop.lat,
                                     lon: stop.lon,
                                   ),
+                                );
+                              },
+                            ),
+                            _StopQuickActionChip(
+                              key: Key('route_detail_set_home_${entry.seq}'),
+                              icon: Icons.home_outlined,
+                              label: '設為住家車站',
+                              active: prefs?.homeStop?.stopUid == stop.stopUid,
+                              onPressed: () async {
+                                await prefs?.setHomeStop(
+                                  FavouriteStop(
+                                    stopUid: stop.stopUid,
+                                    nameEn: stop.nameEn,
+                                    nameZh: stop.nameZh,
+                                    operatorCode: stop.operatorCode,
+                                    mode: stop.mode,
+                                    stopCode: stop.stopCode,
+                                    lat: stop.lat,
+                                    lon: stop.lon,
+                                  ),
+                                );
+                                if (!mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('已設為住家車站')),
                                 );
                               },
                             ),

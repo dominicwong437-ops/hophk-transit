@@ -20,11 +20,13 @@ class TrafficNewsScreen extends StatefulWidget {
     this.disruptionCoordinator,
     this.initialSnapshot,
     this.nowFn,
+    this.onOpenSettings,
   });
 
   final DisruptionCoordinator? disruptionCoordinator;
   final DisruptionSnapshot? initialSnapshot;
   final DateTime Function()? nowFn;
+  final VoidCallback? onOpenSettings;
 
   @override
   State<TrafficNewsScreen> createState() => _TrafficNewsScreenState();
@@ -121,6 +123,13 @@ class _TrafficNewsScreenState extends State<TrafficNewsScreen> {
                   )
                 : Icon(Icons.refresh_rounded, color: colors.textSecondary),
           ),
+          if (widget.onOpenSettings != null)
+            IconButton(
+              key: const Key('traffic_news_settings_button'),
+              tooltip: '設定',
+              onPressed: widget.onOpenSettings,
+              icon: Icon(Icons.settings_outlined, color: colors.textSecondary),
+            ),
         ],
       ),
       body: RefreshIndicator(

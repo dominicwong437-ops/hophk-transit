@@ -22,11 +22,13 @@ class FavouritesTabScreen extends StatelessWidget {
     required this.repository,
     required this.etaCoordinator,
     required this.onOpenPlanner,
+    this.onOpenSettings,
   });
 
   final TransitRepository repository;
   final EtaCoordinator etaCoordinator;
   final VoidCallback onOpenPlanner;
+  final VoidCallback? onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -50,6 +52,15 @@ class FavouritesTabScreen extends StatelessWidget {
             color: colors.textPrimary,
           ),
         ),
+        actions: [
+          if (onOpenSettings != null)
+            IconButton(
+              key: const Key('favourites_settings_button'),
+              tooltip: '設定',
+              onPressed: onOpenSettings,
+              icon: Icon(Icons.settings_outlined, color: colors.textSecondary),
+            ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),

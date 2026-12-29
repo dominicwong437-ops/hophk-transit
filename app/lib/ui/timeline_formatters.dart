@@ -89,11 +89,20 @@ String formatTransitLegFareLabel({
   required int? fareCents,
   int bbiAppliedCents = 0,
 }) {
-  if (!fareKnown || fareCents == null) return 'Unknown fare';
+  if (!fareKnown || fareCents == null) return '車費未提供';
   if (fareCents == 0 && bbiAppliedCents > 0) {
     return '轉乘免費';
   }
   return 'HK\$${(fareCents / 100.0).toStringAsFixed(1)}';
+}
+
+/// Strips concession parenthetical text such as `（持有樂悠卡…）` / `(持有樂悠卡…)`
+/// from destination lines (A1).
+String stripConcessionParenthetical(String raw) {
+  return raw
+      .replaceAll(RegExp(r'[（(][^）)]*樂悠卡[^）)]*[）)]'), '')
+      .replaceAll(RegExp(r'\s{2,}'), ' ')
+      .trim();
 }
 
 /// Guards transfer wording so `'同站轉乘'` is only shown when the transfer is

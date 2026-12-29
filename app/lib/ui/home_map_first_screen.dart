@@ -274,6 +274,8 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
             options: MapOptions(
               initialCenter: _center,
               initialZoom: 15.0,
+              minZoom: 10.0,
+              maxZoom: 17.5,
               onMapEvent: _onMapEvent,
               backgroundColor: mapBg,
             ),
@@ -288,7 +290,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                   tileProviders: TileProviders({
                     'protomaps': _pmTilesProvider!,
                   }),
-                  maximumZoom: 18,
+                  maximumZoom: 15,
                 )
               else
                 _OfflineNeutralGridLayer(isDark: isDark),
@@ -454,15 +456,50 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
           ),
         ),
 
-        // Floating GPS locate button positioned clearly above the 55% bottom sheet.
+        // Floating zoom (+/-) & GPS locate controls above the 55% bottom sheet.
         Positioned(
           right: 16,
           bottom: MediaQuery.sizeOf(context).height * 0.55 + 14,
-          child: _FloatingCircleButton(
-            key: const Key('home_map_locate_button'),
-            icon: Icons.my_location,
-            tooltip: '定位目前位置',
-            onTap: _locateUser,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _FloatingCircleButton(
+                key: const Key('home_map_zoom_in_button'),
+                icon: Icons.add_rounded,
+                tooltip: '放大地圖',
+                onTap: () {
+                  try {
+                    final cam = _mapController.camera;
+                    _mapController.move(
+                      cam.center,
+                      (cam.zoom + 1.0).clamp(10.0, 17.5).toDouble(),
+                    );
+                  } catch (_) {}
+                },
+              ),
+              const SizedBox(height: 8),
+              _FloatingCircleButton(
+                key: const Key('home_map_zoom_out_button'),
+                icon: Icons.remove_rounded,
+                tooltip: '縮小地圖',
+                onTap: () {
+                  try {
+                    final cam = _mapController.camera;
+                    _mapController.move(
+                      cam.center,
+                      (cam.zoom - 1.0).clamp(10.0, 17.5).toDouble(),
+                    );
+                  } catch (_) {}
+                },
+              ),
+              const SizedBox(height: 8),
+              _FloatingCircleButton(
+                key: const Key('home_map_locate_button'),
+                icon: Icons.my_location,
+                tooltip: '定位目前位置',
+                onTap: _locateUser,
+              ),
+            ],
           ),
         ),
 

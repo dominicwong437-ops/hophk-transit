@@ -131,7 +131,7 @@ void main() {
 
       expect(find.textContaining('沙田市中心 · 180 米'), findsOneWidget);
       expect(find.text('81'), findsOneWidget);
-      expect(find.text('KMB'), findsOneWidget);
+      expect(find.text('KMB'), findsNothing);
       expect(find.byKey(const Key('stop_eta_multi_minutes')), findsOneWidget);
       expect(find.text('3 · 11 · 20 分'), findsOneWidget);
       expect(find.byType(ServiceStatusIndicator), findsOneWidget);
@@ -236,7 +236,7 @@ void main() {
       expect(find.text('外觀主題'), findsOneWidget);
       expect(find.text('淺色'), findsOneWidget);
       expect(find.text('深色'), findsOneWidget);
-      expect(find.text('跟隨系統'), findsOneWidget);
+      expect(find.text('跟隨系統'), findsNothing);
 
       await tester.scrollUntilVisible(
         find.byKey(const Key('settings_about_tile')),

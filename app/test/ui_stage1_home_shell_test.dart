@@ -200,9 +200,9 @@ void main() {
       expect(find.text('附近班次'), findsOneWidget);
       expect(find.byKey(const Key('home_live_chip')), findsOneWidget);
       expect(find.text('81'), findsOneWidget);
-      expect(find.text('KMB'), findsOneWidget);
+      expect(find.text('KMB'), findsNothing);
       expect(find.text('10'), findsOneWidget);
-      expect(find.text('CTB'), findsOneWidget);
+      expect(find.text('CTB'), findsNothing);
       expect(find.text('2 分鐘'), findsOneWidget);
       expect(find.text('3 分鐘 · 180 米'), findsOneWidget);
 

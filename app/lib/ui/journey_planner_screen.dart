@@ -1434,7 +1434,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     final isJoyYou = itinerary.fareProfile == FareProfile.joyYou;
     final fareLabel = itinerary.totalFareCents != null
         ? '${isJoyYou ? 'JoyYou ' : ''}HK\$${(itinerary.totalFareCents! / 100).toStringAsFixed(1)}'
-        : 'Unknown fare';
+        : '車費未提供';
     final hasSectionFare =
         itinerary.transitLegs.any((l) => l.fareSource == 'section');
     final hasWikiBbi = itinerary.transitLegs.any(

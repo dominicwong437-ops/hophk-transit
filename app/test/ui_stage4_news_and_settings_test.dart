@@ -227,9 +227,7 @@ void main() {
       await tester.tap(find.text('深色'));
       await tester.pumpAndSettle();
       expect(prefs.themeMode, ThemeMode.dark);
-      await tester.tap(find.text('跟隨系統'));
-      await tester.pumpAndSettle();
-      expect(prefs.themeMode, ThemeMode.system);
+      expect(find.text('跟隨系統'), findsNothing);
 
       // Reset planner defaults genuinely clears saved origin/dest/depart/fare/ranking.
       await tester.scrollUntilVisible(

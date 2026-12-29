@@ -594,7 +594,6 @@ class _SettingsScreenState extends State<SettingsScreen>
                                 for (final opt in const [
                                   (ThemeMode.light, '淺色'),
                                   (ThemeMode.dark, '深色'),
-                                  (ThemeMode.system, '跟隨系統'),
                                 ])
                                   ChoiceChip(
                                     label: Text(opt.$2),

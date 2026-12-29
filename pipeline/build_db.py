@@ -1570,6 +1570,17 @@ def build_database(
         rs_seed_p = Path(route_shape_seed_path) if route_shape_seed_path is not None else None
 
         rs_loaded = False
+        route_shape_summary: dict[str, Any] = {
+            "source": "none",
+            "row_count": 0,
+            "csdi_count": 0,
+            "schematic_count": 0,
+            "fit_gate_max_median_m": 60.0,
+            "fit_gate_max_p95_m": 250.0,
+            "fit_gate_demoted_count": 0,
+            "fit_gate_demoted_reasons": {},
+            "fit_gate_demoted_by_operator": {},
+        }
         if fb_p is not None and gmb_p is not None and fb_p.is_file() and gmb_p.is_file():
             try:
                 fb_features = json.loads(fb_p.read_text(encoding="utf-8")).get("features") or []
@@ -1620,9 +1631,21 @@ def build_database(
                 finally:
                     tmp_rs_path.unlink(missing_ok=True)
                 rc = int(rs_summary.get("row_count", 0))
+                route_shape_summary = {
+                    "source": "csdi_live_refresh",
+                    "row_count": rc,
+                    "csdi_count": int(stats.get("csdi_count", 0)),
+                    "schematic_count": int(stats.get("schematic_count", 0)),
+                    "fit_gate_max_median_m": float(stats.get("fit_gate_max_median_m", 60.0)),
+                    "fit_gate_max_p95_m": float(stats.get("fit_gate_max_p95_m", 250.0)),
+                    "fit_gate_demoted_count": int(stats.get("fit_gate_demoted_count", 0)),
+                    "fit_gate_demoted_reasons": stats.get("fit_gate_demoted_reasons") or {},
+                    "fit_gate_demoted_by_operator": stats.get("fit_gate_demoted_by_operator") or {},
+                }
                 print(
                     f"[build_db] route_shape source=csdi_live_refresh rows={rc} "
-                    f"csdi={stats.get('csdi_count', 0)} schematic={stats.get('schematic_count', 0)}",
+                    f"csdi={stats.get('csdi_count', 0)} schematic={stats.get('schematic_count', 0)} "
+                    f"fit_gate_demoted={stats.get('fit_gate_demoted_count', 0)}",
                     file=sys.stderr,
                 )
                 conn.execute(
@@ -1651,6 +1674,17 @@ def build_database(
                 try:
                     rs_summary = load_route_shape_to_sqlite(conn, eff_rs_seed)
                     rc = int(rs_summary.get("row_count", 0))
+                    route_shape_summary = {
+                        "source": rs_source_label,
+                        "row_count": rc,
+                        "csdi_count": int(rs_summary.get("csdi_count", 0)),
+                        "schematic_count": int(rs_summary.get("schematic_count", 0)),
+                        "fit_gate_max_median_m": 60.0,
+                        "fit_gate_max_p95_m": 250.0,
+                        "fit_gate_demoted_count": 0,
+                        "fit_gate_demoted_reasons": {},
+                        "fit_gate_demoted_by_operator": {},
+                    }
                     print(
                         f"[build_db] route_shape source={rs_source_label} path={eff_rs_seed} rows={rc}",
                         file=sys.stderr,
@@ -1844,6 +1878,7 @@ def build_database(
             "operator_stop_counts": op_stop_counts,
             "group_summary": group_summary,
             "bbi_summary": bbi_summary,
+            "route_shape_summary": route_shape_summary,
             "quarantine_count": len(quarantine),
             "quarantine_by_module": dict(sorted(quarantine_by_module.items())),
             "allow_quarantine": bool(allow_quarantine),

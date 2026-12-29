@@ -698,6 +698,57 @@ def build_route_shapes(
             stats_by_op[op]["csdi_schematic_recovered"] += 1
             schematic_recovered_count += 1
 
+    # Pass 4 (CSDI-FIT-GATE): strict final build-time gate on ALL `csdi` routes.
+    # Accept a `csdi` polyline ONLY IF median <= 60m AND p95 <= 250m against the
+    # active TD GTFS stop sequence; otherwise demote to honest dashed `schematic`
+    # ("wrong solid line is worse than dashed schematic").
+    fit_gate_demoted_count = 0
+    fit_gate_demoted_reasons: Counter[str] = Counter()
+    fit_gate_demoted_by_op: Counter[str] = Counter()
+    for uid, idx in list(row_idx_by_uid.items()):
+        if rows[idx]["source_type"] != "csdi":
+            continue
+        stops = stops_by_route.get(uid) or []
+        if len(stops) < 2:
+            continue
+        r = route_by_uid[uid]
+        op = r["operator"]
+        med_m, p95_m, max_m = _score_polyline_fit(stops, decode_polyline(rows[idx]["polyline"]))
+        med_m = round(med_m, 1)
+        p95_m = round(p95_m, 1)
+        max_m = round(max_m, 1)
+        if med_m <= RECOVERY_MAX_MEDIAN_M and p95_m <= RECOVERY_MAX_P95_M:
+            continue
+        if med_m > RECOVERY_MAX_MEDIAN_M and p95_m > RECOVERY_MAX_P95_M:
+            reason = "both_med_gt_60m_and_p95_gt_250m"
+        elif med_m > RECOVERY_MAX_MEDIAN_M:
+            reason = "median_gt_60m"
+        else:
+            reason = "p95_gt_250m"
+        rows[idx] = {
+            "route_uid": uid,
+            "polyline": encode_polyline(stops),
+            "source_type": "schematic",
+            "point_count": len(stops),
+            "length_m": round(polyline_length_m(stops), 1),
+        }
+        row_offsets[uid] = {
+            "source_type": "schematic",
+            "reversed": False,
+            "fit_gate_demoted": True,
+            "demote_reason": reason,
+            "prev_median_m": med_m,
+            "prev_p95_m": p95_m,
+            "prev_max_m": max_m,
+            **_compute_stop_offsets(stops, stops),
+        }
+        stats_by_op[op]["csdi"] -= 1
+        stats_by_op[op]["schematic"] += 1
+        stats_by_op[op]["csdi_fit_gate_demoted"] += 1
+        fit_gate_demoted_count += 1
+        fit_gate_demoted_reasons[reason] += 1
+        fit_gate_demoted_by_op[op] += 1
+
     total_routes = len(routes)
     csdi_total = sum(1 for r in rows if r["source_type"] == "csdi")
     schematic_total = sum(1 for r in rows if r["source_type"] == "schematic")
@@ -711,6 +762,11 @@ def build_route_shapes(
         "alt_fit_swapped_count": alt_fit_swapped_count,
         "sibling_reassigned_count": sibling_reassigned_count,
         "schematic_recovered_count": schematic_recovered_count,
+        "fit_gate_max_median_m": RECOVERY_MAX_MEDIAN_M,
+        "fit_gate_max_p95_m": RECOVERY_MAX_P95_M,
+        "fit_gate_demoted_count": fit_gate_demoted_count,
+        "fit_gate_demoted_reasons": dict(fit_gate_demoted_reasons.most_common()),
+        "fit_gate_demoted_by_operator": dict(sorted(fit_gate_demoted_by_op.items())),
         "tolerance_m": tolerance_m,
         "raw_vertices": raw_vertex_total,
         "simplified_vertices": simp_vertex_total,

@@ -142,12 +142,17 @@ class FrequencyInfo {
     required this.startTime,
     required this.endTime,
     required this.headwaySec,
+    this.dayType = '',
   });
 
   final String serviceId;
   final String startTime;
   final String endTime;
   final int headwaySec;
+
+  /// Canonical day type derived from `service_calendar` when available:
+  /// `'WEEKDAY'`, `'SAT'`, `'SUN_PH'`, or `''` if unspecified.
+  final String dayType;
 }
 
 class SectionFareInfo {

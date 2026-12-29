@@ -77,12 +77,14 @@ class _TrafficNewsScreenState extends State<TrafficNewsScreen> {
     String lineCode,
     List<TrafficIncident> activeIncidents,
   ) {
+    TrafficIncident? special;
     for (final inc in activeIncidents) {
-      if (inc.isRail && inc.routeCode?.toUpperCase() == lineCode) {
-        return inc;
+      if (inc.isRail && inc.matchesRailLine(lineCode)) {
+        if (!inc.isSpecialArrangement) return inc;
+        special ??= inc;
       }
     }
-    return null;
+    return special;
   }
 
   @override
@@ -161,7 +163,7 @@ class _TrafficNewsScreenState extends State<TrafficNewsScreen> {
               itemBuilder: (context, idx) {
                 final line = kMtrHeavyRailLines[idx];
                 final lineColor = HopHkTheme.mtrLineColor(line.code);
-                final inc = _disruptionForLine(line.code, allActive);
+                final inc = _disruptionForLine(line.code, hkIncidents);
                 final tone = inc == null
                     ? ServiceStatusTone.normal
                     : (inc.severity == DisruptionSeverity.suspended
@@ -197,9 +199,11 @@ class _TrafficNewsScreenState extends State<TrafficNewsScreen> {
                             ),
                             if (inc != null)
                               Text(
-                                inc.titleCn.isNotEmpty
-                                    ? inc.titleCn
-                                    : inc.displayTitle,
+                                inc.isSpecialArrangement
+                                    ? '特別服務安排'
+                                    : (inc.titleCn.isNotEmpty
+                                        ? inc.titleCn
+                                        : inc.displayTitle),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -298,6 +302,27 @@ class _TrafficNewsScreenState extends State<TrafficNewsScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              if (inc.isSpecialArrangement) ...[
+                                Container(
+                                  margin: const EdgeInsets.only(bottom: 4),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: colors.etaSchedBg,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    '特別服務安排',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: colors.etaSchedFg,
+                                    ),
+                                  ),
+                                ),
+                              ],
                               Text(
                                 inc.titleCn.isNotEmpty
                                     ? inc.titleCn

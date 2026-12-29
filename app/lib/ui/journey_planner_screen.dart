@@ -811,9 +811,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
 
   Widget _buildFavouritesBar(AppPreferencesController? prefs) {
     if (prefs == null) return const SizedBox.shrink();
-    final home = prefs.homeStop;
     final favStops = prefs.favouriteStops;
-    if (home == null && favStops.isEmpty) return const SizedBox.shrink();
+    if (favStops.isEmpty) return const SizedBox.shrink();
 
     void applyAsDestination(FavouriteStop fav) {
       final matched = _cachedGraph?.stops[fav.stopUid];
@@ -857,21 +856,13 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         spacing: 6,
         runSpacing: 6,
         children: [
-          if (home != null)
-            ActionChip(
-              key: const Key('planner_home_chip'),
-              avatar: const Icon(Icons.home, size: 16),
-              label: Text('屋企 · ${home.displayName}'),
-              onPressed: () => applyAsDestination(home),
-            ),
           for (final fav in favStops.take(4))
-            if (fav.stopUid != home?.stopUid)
-              ActionChip(
-                key: Key('planner_fav_stop_${fav.stopUid}'),
-                avatar: const Icon(Icons.star, size: 16),
-                label: Text(fav.displayName),
-                onPressed: () => applyAsDestination(fav),
-              ),
+            ActionChip(
+              key: Key('planner_fav_stop_${fav.stopUid}'),
+              avatar: const Icon(Icons.star, size: 16),
+              label: Text(fav.displayName),
+              onPressed: () => applyAsDestination(fav),
+            ),
         ],
       ),
     );

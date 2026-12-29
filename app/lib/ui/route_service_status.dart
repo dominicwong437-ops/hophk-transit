@@ -110,17 +110,167 @@ FirstLastInfo? selectFirstLastForDay(
   return null;
 }
 
-/// Returns headway in minutes for the window matching [refSec], or the first
-/// window if [preferFirst] is true (e.g. before first bus).
+/// Canonical day-type key (`WEEKDAY`, `SAT`, `SUN_PH`) for an operating day
+/// (`營運日`), respecting [kServiceDayCutoffHour] overnight rollover.
+String resolveDayTypeForDate(DateTime serviceDate) {
+  final effDate = serviceDate.hour < kServiceDayCutoffHour
+      ? serviceDate.subtract(const Duration(days: 1))
+      : serviceDate;
+  switch (effDate.weekday) {
+    case DateTime.sunday:
+      return 'SUN_PH';
+    case DateTime.saturday:
+      return 'SAT';
+    default:
+      return 'WEEKDAY';
+  }
+}
+
+/// Human-readable Traditional Chinese label for a canonical day-type key.
+String dayTypeLabelZh(String dayType) {
+  switch (dayType) {
+    case 'SAT':
+      return '星期六';
+    case 'SUN_PH':
+      return '星期日及公眾假期';
+    default:
+      return '星期一至五';
+  }
+}
+
+/// Infers canonical day type (`WEEKDAY`, `SAT`, `SUN_PH`, or `''`) from a
+/// [FrequencyInfo]'s explicit [FrequencyInfo.dayType] or `serviceId`.
+String inferFrequencyDayType(FrequencyInfo f) {
+  final explicit = f.dayType.trim().toUpperCase();
+  if (explicit == 'WEEKDAY' || explicit == 'SAT' || explicit == 'SUN_PH') {
+    return explicit;
+  }
+  final sid = f.serviceId.trim().toUpperCase();
+  if (sid.contains('SUN') || sid.contains('HOL') || sid == '448') {
+    return 'SUN_PH';
+  }
+  if (sid.contains('SAT') || sid == '288') {
+    return 'SAT';
+  }
+  if (sid.contains('WK') || sid.contains('MF') || sid == '31') {
+    return 'WEEKDAY';
+  }
+  return '';
+}
+
+/// Filters [frequencies] strictly to those matching [dayType].
+///
+/// If explicit day-type rows exist for [dayType], returns those sorted by
+/// start time. Otherwise, if rows with unspecified day type (`''`) exist,
+/// returns those so legacy/test fixtures without `service_calendar` metadata
+/// continue to work cleanly.
+List<FrequencyInfo> filterFrequenciesForDayType(
+  List<FrequencyInfo> frequencies,
+  String dayType,
+) {
+  if (frequencies.isEmpty) return const [];
+  final typed = <FrequencyInfo>[];
+  final untyped = <FrequencyInfo>[];
+  for (final f in frequencies) {
+    if (f.headwaySec <= 0) continue;
+    final dt = inferFrequencyDayType(f);
+    if (dt == dayType) {
+      typed.add(f);
+    } else if (dt.isEmpty) {
+      untyped.add(f);
+    }
+  }
+  final chosen = typed.isNotEmpty ? typed : untyped;
+  if (chosen.isEmpty) return const [];
+  final sorted = [...chosen];
+  sorted.sort((a, b) {
+    final sa = parseServiceTimeSec(a.startTime) ?? 0;
+    final sb = parseServiceTimeSec(b.startTime) ?? 0;
+    return sa.compareTo(sb);
+  });
+  return sorted;
+}
+
+/// Groups [frequencies] into the 3 canonical day-type sections:
+/// `WEEKDAY` (`星期一至五`), `SAT` (`星期六`), `SUN_PH` (`星期日及公眾假期`).
+///
+/// Only non-empty real headway rows are included — zero invented bands.
+Map<String, List<FrequencyInfo>> groupTimetableByDayType(
+  List<FrequencyInfo> frequencies,
+) {
+  final result = <String, List<FrequencyInfo>>{
+    'WEEKDAY': [],
+    'SAT': [],
+    'SUN_PH': [],
+  };
+  final hasAnyTyped =
+      frequencies.any((f) => inferFrequencyDayType(f).isNotEmpty);
+  for (final f in frequencies) {
+    if (f.headwaySec <= 0) continue;
+    final dt = inferFrequencyDayType(f);
+    if (dt == 'WEEKDAY' || dt == 'SAT' || dt == 'SUN_PH') {
+      result[dt]!.add(f);
+    } else if (!hasAnyTyped) {
+      // Unlabeled fixtures apply across weekday default only (no fabricated sat/sun).
+      result['WEEKDAY']!.add(f);
+    }
+  }
+  for (final list in result.values) {
+    list.sort((a, b) {
+      final sa = parseServiceTimeSec(a.startTime) ?? 0;
+      final sb = parseServiceTimeSec(b.startTime) ?? 0;
+      return sa.compareTo(sb);
+    });
+  }
+  return result;
+}
+
+/// Returns the exact [FrequencyInfo] band covering [referenceTime] for its
+/// operating day type (`營運日`), or `null` when no band covers that time.
+FrequencyInfo? activeFrequencyBand(
+  List<FrequencyInfo> frequencies,
+  DateTime referenceTime,
+) {
+  if (frequencies.isEmpty) return null;
+  final dayType = resolveDayTypeForDate(referenceTime);
+  final candidates = filterFrequenciesForDayType(frequencies, dayType);
+  if (candidates.isEmpty) return null;
+  final refSec = dateTimeToServiceSec(referenceTime);
+  for (final f in candidates) {
+    final s = parseServiceTimeSec(f.startTime);
+    final e = parseServiceTimeSec(f.endTime);
+    if (s == null || e == null || f.headwaySec <= 0) continue;
+    final normEnd = e < s ? e + 24 * 3600 : e;
+    if (refSec >= s && refSec <= normEnd) {
+      return f;
+    }
+  }
+  return null;
+}
+
+/// Returns headway in minutes for the window strictly matching [refSec] (and
+/// optional [serviceDate] day type), or the first window ONLY when
+/// [preferFirst] is true (e.g. before first bus).
+///
+/// Returns `null` when no timetable row covers [refSec] (never fabricates).
 int? pickHeadwayMinutes(
   List<FrequencyInfo> frequencies, {
   required int refSec,
+  DateTime? serviceDate,
   bool preferFirst = false,
 }) {
   if (frequencies.isEmpty) return null;
 
+  final scoped = serviceDate != null
+      ? filterFrequenciesForDayType(
+          frequencies,
+          resolveDayTypeForDate(serviceDate),
+        )
+      : frequencies;
+  if (scoped.isEmpty) return null;
+
   final parsed = <(int start, int end, int headwaySec)>[];
-  for (final f in frequencies) {
+  for (final f in scoped) {
     final s = parseServiceTimeSec(f.startTime);
     final e = parseServiceTimeSec(f.endTime);
     if (s == null || e == null || f.headwaySec <= 0) continue;
@@ -138,28 +288,13 @@ int? pickHeadwayMinutes(
       return (w.$3 / 60.0).round().clamp(1, 240);
     }
   }
-  // If refSec falls between windows, return the earliest upcoming window.
-  for (final w in parsed) {
-    if (refSec < w.$1) {
-      return (w.$3 / 60.0).round().clamp(1, 240);
-    }
-  }
   return null;
 }
 
 /// Computes the Route Detail second-line status indicator and dynamic copy.
 ///
-/// Scenario 3 (Last-Bus Warning) contract:
-/// When [entrySource] is [RouteDetailEntrySource.planRoute] and there is no
-/// higher-severity (`red`/`amber`) [disruptionTone], this resolves to
-/// [ServiceStatusTone.amber] with `isLastBus: true` if and only if:
-/// - `etaMatchesRoute` holds (exact [routeUid] and [routeDirection]),
-/// - [boardingStopEtaCount] `== 1`, AND
-/// - [precedingStopsMaxEtaCount] is non-null and `<= 1` (every preceding stop
-///   `seq < boardingSeq` has at most 1 remaining live ETA).
-///
-/// Entering from [RouteDetailEntrySource.searchRoute] (browse/search) never
-/// triggers Scenario 3 (`isLastBus: false`).
+/// Uses [activeFrequencyBand] as the SINGLE shared source of truth with the
+/// Route Detail `時間表` view.
 RouteServiceStatusResult computeRouteServiceStatus({
   required String routeUid,
   required RouteDetailEntrySource entrySource,
@@ -167,6 +302,7 @@ RouteServiceStatusResult computeRouteServiceStatus({
   required List<FirstLastInfo> firstLastRows,
   required List<FrequencyInfo> frequencies,
   ServiceStatusTone? disruptionTone,
+  String? specialArrangementLabel,
   String? etaRouteUid,
   String? etaDirection,
   String? routeDirection,
@@ -184,10 +320,14 @@ RouteServiceStatusResult computeRouteServiceStatus({
   final firstHhMm = fl != null ? formatShortHhMm(fl.firstTime) : null;
   final lastHhMm = fl != null ? formatShortHhMm(fl.lastTime) : null;
 
-  final matchedMin = pickHeadwayMinutes(frequencies, refSec: refSec);
+  final activeBand = activeFrequencyBand(frequencies, referenceTime);
+  final matchedMin = activeBand != null
+      ? (activeBand.headwaySec / 60.0).round().clamp(1, 240)
+      : null;
   final firstMin = pickHeadwayMinutes(
     frequencies,
     refSec: refSec,
+    serviceDate: referenceTime,
     preferFirst: true,
   );
 
@@ -213,6 +353,9 @@ RouteServiceStatusResult computeRouteServiceStatus({
   }
   if (disruptionTone == ServiceStatusTone.amber) {
     final parts = <String>[
+      if (specialArrangementLabel != null &&
+          specialArrangementLabel.trim().isNotEmpty)
+        specialArrangementLabel.trim(),
       if (firstHhMm != null && lastHhMm != null) '$firstHhMm-$lastHhMm',
       if (matchedMin != null) '約 $matchedMin 分鐘一班',
     ];
@@ -276,7 +419,7 @@ RouteServiceStatusResult computeRouteServiceStatus({
   }
   final parts = <String>[
     if (firstHhMm != null && lastHhMm != null) '$firstHhMm-$lastHhMm',
-    if (matchedMin != null) '約 $matchedMin 分鐘一班',
+    matchedMin != null ? '約 $matchedMin 分鐘一班' : '暫無班次資料',
   ];
   return RouteServiceStatusResult(
     tone: ServiceStatusTone.normal,

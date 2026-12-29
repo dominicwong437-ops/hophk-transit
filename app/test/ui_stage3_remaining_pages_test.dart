@@ -151,7 +151,7 @@ void main() {
   });
 
   group('UI Stage 3 — Favourites', () {
-    testWidgets('renders side-by-side 屋企/公司 prompt cards and pinned rows with operator badge & status dot', (tester) async {
+    testWidgets('renders pinned rows with operator badge & status dot without removed commute cards', (tester) async {
       final tempDir = Directory.systemTemp.createTempSync('hophk_uis3_');
       addTearDown(() {
         if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
@@ -199,11 +199,6 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('favourites_home_card')), findsOneWidget);
-      expect(find.byKey(const Key('favourites_work_card')), findsOneWidget);
-      expect(find.text('屋企'), findsOneWidget);
-      expect(find.text('公司'), findsOneWidget);
-      expect(find.text('點擊設定'), findsNWidgets(2));
       expect(find.byKey(const Key('fav_route_KMB:81:O:1')), findsOneWidget);
       expect(find.byKey(const Key('fav_stop_KMB:ST01')), findsOneWidget);
       expect(find.text('81'), findsOneWidget);

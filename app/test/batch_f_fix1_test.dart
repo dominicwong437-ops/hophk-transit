@@ -109,55 +109,6 @@ void main() {
     });
   });
 
-  group('Batch F-fix1 Item 6: Home/Work non-stop place/estate picker & prefill', () {
-    testWidgets('picking a housing estate persists and tapping launches planner prefilled',
-        (tester) async {
-      final tmpDir = Directory.systemTemp.createTempSync('hophk_batch_f6_');
-      addTearDown(() {
-        if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
-      });
-      final prefs = AppPreferencesController(
-        supportDirProvider: () async => tmpDir,
-      );
-      FavouriteStop? launchedDest;
-
-      await tester.pumpWidget(
-        AppPreferencesScope(
-          controller: prefs,
-          child: MaterialApp(
-            theme: HopHkTheme.lightTheme(),
-            home: FavouritesTabScreen(
-              repository: _NoOpRepository(),
-              etaCoordinator: EtaCoordinator(),
-              onOpenPlanner: () {},
-              onPlanToSavedPlace: (dest) => launchedDest = dest,
-              onPickCommutePlace: (ctx, slot) async => const FavouriteStop(
-                stopUid: 'PLACE:D_PARK',
-                nameEn: 'Discovery Park',
-                nameZh: '愉景新城',
-                operatorCode: 'PLACE',
-                mode: 'place',
-                stopCode: 'D_PARK',
-                lat: 22.371,
-                lon: 114.112,
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-
-      await tester.tap(find.byKey(const Key('favourites_home_card')));
-      await tester.pumpAndSettle();
-      expect(prefs.homeStop?.nameZh, '愉景新城');
-
-      await tester.tap(find.byKey(const Key('favourites_home_card')));
-      await tester.pump();
-      expect(launchedDest?.stopUid, 'PLACE:D_PARK');
-      expect(launchedDest?.nameZh, '愉景新城');
-    });
-  });
-
   group('Batch F-fix1 Item 7: News page TC fallback + HK local filter', () {
     test('falls back to TC XML feed when EN feed returns 500 and filters HSR/mainland only',
         () async {

@@ -150,7 +150,6 @@ void main() {
         destZh: '坪洲',
       );
 
-      await p1.setHomeStop(poleEast);
       await p1.toggleFavouriteStop(poleEast);
       await p1.toggleFavouriteStop(poleWest);
       await p1.toggleFavouriteRoute(favRoute);
@@ -161,7 +160,6 @@ void main() {
 
       final p2 = AppPreferencesController(supportDirProvider: () async => dir);
       await p2.load();
-      expect(p2.homeStop?.stopUid, 'KMB:POLE_E');
       expect(p2.favouriteStops.map((s) => s.stopUid).toSet(), {'KMB:POLE_E', 'KMB:POLE_W'});
       expect(p2.favouriteRoutes.map((r) => r.routeUid).toList(), ['FERRY:7007:O:1']);
 
@@ -312,13 +310,13 @@ void main() {
       expect(prefs.isFavouriteRoute('FERRY:7007:O:1'), isTrue);
     });
 
-    testWidgets('JourneyPlannerScreen T8+ typhoon return: Home chip, banner, ferry demotion, last-sailing & golden', (tester) async {
+    testWidgets('JourneyPlannerScreen T8+ typhoon return: fav chip, banner, ferry demotion, last-sailing & golden', (tester) async {
       await tester.binding.setSurfaceSize(const Size(390, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
       final prefs = AppPreferencesController(supportDirProvider: () async => tempDir);
       await tester.runAsync(() async {
-        await prefs.setHomeStop(
+        await prefs.toggleFavouriteStop(
           const FavouriteStop(
             stopUid: 'FERRY:PC',
             nameEn: 'Peng Chau Pier',
@@ -420,7 +418,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      expect(find.byKey(const Key('planner_home_chip')), findsOneWidget);
+      expect(find.byKey(const Key('planner_fav_stop_FERRY:PC')), findsOneWidget);
       expect(find.byKey(const Key('planner_typhoon_banner')), findsOneWidget);
       expect(find.text('替代路線（避開渡輪）'), findsOneWidget);
 
@@ -478,10 +476,10 @@ void main() {
       await tester.pump(const Duration(seconds: 15));
     });
 
-    testWidgets('Home tap without initialGraph uses persisted coords and guards legacy entries missing lat/lon', (tester) async {
+    testWidgets('Favourite stop tap without initialGraph uses persisted coords and guards legacy entries missing lat/lon', (tester) async {
       final prefs = AppPreferencesController(supportDirProvider: () async => tempDir);
       await tester.runAsync(() async {
-        await prefs.setHomeStop(
+        await prefs.toggleFavouriteStop(
           const FavouriteStop(
             stopUid: 'FERRY:LEGACY',
             nameEn: 'Legacy Pier',
@@ -508,12 +506,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('planner_home_chip')));
+      await tester.tap(find.byKey(const Key('planner_fav_stop_FERRY:LEGACY')));
       await tester.pumpAndSettle();
       expect(find.textContaining('缺少座標'), findsOneWidget);
 
       await tester.runAsync(() async {
-        await prefs.setHomeStop(
+        await prefs.toggleFavouriteStop(
           const FavouriteStop(
             stopUid: 'FERRY:PC',
             nameEn: 'Peng Chau Pier',
@@ -527,7 +525,7 @@ void main() {
       });
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('planner_home_chip')));
+      await tester.tap(find.byKey(const Key('planner_fav_stop_FERRY:PC')));
       await tester.pumpAndSettle();
       expect(find.textContaining('missing coordinates'), findsNothing);
       expect(find.textContaining('Peng Chau Pier'), findsWidgets);

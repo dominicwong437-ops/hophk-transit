@@ -29,8 +29,10 @@ class TrafficIncident {
     this.corridorId,
     this.operatorCode,
     this.routeCode,
+    this.affectedRouteCodes = const [],
     this.bound,
     this.delayPenaltySec = 420,
+    this.isSpecialArrangement = false,
     this.sourceId = 'td_special_traffic_news_v2_en',
   });
 
@@ -59,12 +61,31 @@ class TrafficIncident {
   final String? operatorCode;
   final String? routeCode;
 
+  /// Additional rail line codes affected (e.g. festive extra service across
+  /// multiple local MTR lines).
+  final List<String> affectedRouteCodes;
+
   /// Optional direction filter (`O`/`I`) ONLY when explicitly parseable.
   final String? bound;
   final int delayPenaltySec;
+
+  /// True for planned/festive special service arrangements (e.g. NYE extra
+  /// trains, temporary ferry adjustments) rather than unplanned disruptions.
+  final bool isSpecialArrangement;
   final String sourceId;
 
-  bool get isMapped => corridorId != null || routeCode != null;
+  bool get isMapped =>
+      corridorId != null || routeCode != null || affectedRouteCodes.isNotEmpty;
+
+  /// Returns true if this incident explicitly affects [lineCode].
+  bool matchesRailLine(String lineCode) {
+    final norm = lineCode.trim().toUpperCase();
+    if (routeCode?.toUpperCase() == norm) return true;
+    for (final c in affectedRouteCodes) {
+      if (c.toUpperCase() == norm) return true;
+    }
+    return false;
+  }
 
   bool isActiveAt(DateTime now) {
     if (isCleared) return false;
@@ -97,10 +118,11 @@ class TrafficIncident {
   }
 
   /// Converts to a routing [DisruptionNotice] ONLY when explicitly mapped to a
-  /// known road corridor or rail line. Unmapped incidents return `null` so they
-  /// never act as blanket operator/mode-wide penalties.
+  /// known road corridor or rail line. Unmapped incidents and planned special
+  /// arrangements (e.g. extra service) return `null` so they never inject a
+  /// false delay penalty into routing.
   DisruptionNotice? toRoutingNotice() {
-    if (!isMapped || isCleared) return null;
+    if (!isMapped || isCleared || isSpecialArrangement) return null;
     final msg = displayTitle;
     if (routeCode != null) {
       return DisruptionNotice(

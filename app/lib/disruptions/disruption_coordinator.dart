@@ -33,6 +33,8 @@ class DisruptionCoordinator {
       'https://www.td.gov.hk/en/special_news/trafficnews.xml';
   static const String fallbackFeedUrl =
       'https://www.td.gov.hk/tc/special_news/trafficnews.xml';
+  static const String v1SpecialNewsFeedUrl =
+      'https://resource.data.one.gov.hk/td/en/specialtrafficnews.xml';
   static const String userAgent = 'HopHK-Transit/0.1 (Tier-A traffic news)';
 
   final bool _ownsClient;
@@ -59,6 +61,62 @@ class DisruptionCoordinator {
     );
   }
 
+  Future<List<TrafficIncident>> _fetchAndParse(
+    String url,
+    DateTime nowUtc, {
+    required String sourceId,
+  }) async {
+    final resp = await _client.get(
+      Uri.parse(url),
+      headers: const {
+        'Accept': 'application/xml, text/xml',
+        'User-Agent': userAgent,
+      },
+    ).timeout(timeout);
+    if (resp.statusCode != 200) {
+      throw http.ClientException('HTTP ${resp.statusCode}', Uri.parse(url));
+    }
+    final body = utf8.decode(resp.bodyBytes, allowMalformed: true);
+    return TdTrafficNewsParser.parseXml(
+      body,
+      fetchedAtUtc: nowUtc,
+      nowUtc: nowUtc,
+      sourceId: sourceId,
+    );
+  }
+
+  static List<TrafficIncident> _mergeAndDedupe(List<TrafficIncident> items) {
+    final byId = <String, TrafficIncident>{};
+    final byContentKey = <String, String>{};
+    for (final inc in items) {
+      final normContent =
+          (inc.contentCn.isNotEmpty ? inc.contentCn : inc.contentEn)
+              .replaceAll(RegExp(r'\s+'), '')
+              .toLowerCase();
+      final contentKey =
+          normContent.length > 48 ? normContent.substring(0, 48) : normContent;
+      final existingKey =
+          contentKey.isNotEmpty ? byContentKey[contentKey] : null;
+      final key = byId.containsKey(inc.id)
+          ? inc.id
+          : (existingKey ?? inc.id);
+      final prev = byId[key];
+      if (prev == null || inc.observedAtUtc.isAfter(prev.observedAtUtc)) {
+        byId[key] = inc;
+        if (contentKey.isNotEmpty) {
+          byContentKey[contentKey] = key;
+        }
+      }
+    }
+    final merged = byId.values.toList(growable: false);
+    merged.sort((a, b) {
+      final c = b.observedAtUtc.compareTo(a.observedAtUtc);
+      if (c != 0) return c;
+      return a.id.compareTo(b.id);
+    });
+    return merged;
+  }
+
   /// Fetches TD Special Traffic News XML if [force] is true or the 2-minute
   /// min-refresh cache window has elapsed. Fault-isolated: never throws.
   Future<DisruptionSnapshot> refresh({bool force = false}) async {
@@ -74,46 +132,56 @@ class DisruptionCoordinator {
 
     _lastFetchAttemptUtc = nowUtc;
     try {
-      http.Response resp;
+      final collected = <TrafficIncident>[];
+      var anySucceeded = false;
+
+      // Primary v2 feed (with TC fallback when using default URL).
       try {
-        resp = await _client.get(
-          Uri.parse(feedUrl),
-          headers: const {
-            'Accept': 'application/xml, text/xml',
-            'User-Agent': userAgent,
-          },
-        ).timeout(timeout);
-        if (resp.statusCode != 200 && feedUrl == defaultFeedUrl) {
-          resp = await _client.get(
-            Uri.parse(fallbackFeedUrl),
-            headers: const {
-              'Accept': 'application/xml, text/xml',
-              'User-Agent': userAgent,
-            },
-          ).timeout(timeout);
-        }
+        final v2 = await _fetchAndParse(
+          feedUrl,
+          nowUtc,
+          sourceId: 'td_special_traffic_news_v2_en',
+        );
+        collected.addAll(v2);
+        anySucceeded = true;
       } catch (_) {
-        if (feedUrl != defaultFeedUrl) rethrow;
-        resp = await _client.get(
-          Uri.parse(fallbackFeedUrl),
-          headers: const {
-            'Accept': 'application/xml, text/xml',
-            'User-Agent': userAgent,
-          },
-        ).timeout(timeout);
+        if (feedUrl == defaultFeedUrl) {
+          try {
+            final tc = await _fetchAndParse(
+              fallbackFeedUrl,
+              nowUtc,
+              sourceId: 'td_special_traffic_news_v2_tc',
+            );
+            collected.addAll(tc);
+            anySucceeded = true;
+          } catch (_) {
+            // Continue to v1 special-news feed.
+          }
+        }
       }
 
-      if (resp.statusCode != 200) {
+      // Secondary v1 feed contains festive/special transport arrangements,
+      // ferry adjustments, and planned roadworks omitted from v2.
+      if (feedUrl == defaultFeedUrl) {
+        try {
+          final v1 = await _fetchAndParse(
+            v1SpecialNewsFeedUrl,
+            nowUtc,
+            sourceId: 'td_special_traffic_news_v1',
+          );
+          collected.addAll(v1);
+          anySucceeded = true;
+        } catch (_) {
+          // Keep whatever v2 succeeded with.
+        }
+      }
+
+      if (!anySucceeded) {
         _cached = DisruptionSnapshot.empty(nowUtc, isOfflineOrError: true);
         return currentSnapshot;
       }
 
-      final body = utf8.decode(resp.bodyBytes, allowMalformed: true);
-      final incidents = TdTrafficNewsParser.parseXml(
-        body,
-        fetchedAtUtc: nowUtc,
-        nowUtc: nowUtc,
-      );
+      final incidents = _mergeAndDedupe(collected);
       final notices = <DisruptionNotice>[];
       for (final inc in incidents) {
         final n = inc.toRoutingNotice();

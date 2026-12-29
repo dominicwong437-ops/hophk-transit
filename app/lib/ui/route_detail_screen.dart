@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import '../data/app_preferences.dart';
 import '../data/models.dart';
 import '../data/transit_repository.dart';
+import '../disruptions/disruption_coordinator.dart';
+import '../disruptions/disruption_models.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
 import '../eta/tram_ferry_mappings.dart';
@@ -14,12 +16,14 @@ import '../map/offline_map_manager.dart';
 import '../map/offline_ped_graph_manager.dart';
 import '../map/route_shape.dart';
 import '../places/smart_search_utils.dart';
+import '../routing/disruption_overlay.dart';
 import 'route_service_status.dart';
 import 'theme/hophk_theme.dart';
 import 'timeline_formatters.dart';
 import 'widgets/bbi_query_sheet.dart';
 import 'widgets/operator_badge.dart';
 import 'widgets/route_shape_map_card.dart';
+import 'widgets/route_timetable_view.dart';
 import 'widgets/ui_state_views.dart';
 
 /// Returns `true` when [route] represents a circular transit service.
@@ -30,6 +34,71 @@ bool isCircularRoute(TransitRoute route) {
       '${route.origZh} ${route.destZh} ${route.origEn} ${route.destEn}'
           .toLowerCase();
   return combined.contains('循環') || combined.contains('circular');
+}
+
+/// Resolves the accurate destination header text for [route] after direction
+/// toggles, guarding against upstream/DB pairs where both `O` and `I` bounds
+/// store identical `dest_zh`/`dest_en` (e.g. `CTB:B3A`, `KMB+CTB`, `TRAM`,
+/// `FERRY`, `LRTFeeder`).
+///
+/// Circular routes always return `'循環線'` with no fabricated destination.
+String resolveRouteHeaderDestination(
+  TransitRoute route,
+  List<TransitRoute> siblingDirections,
+  List<RouteStopEntry> stops,
+) {
+  if (isCircularRoute(route)) return '循環線';
+  final dest = stripConcessionParenthetical(
+    route.destZh.isNotEmpty ? route.destZh : route.destEn,
+  );
+  final orig = stripConcessionParenthetical(
+    route.origZh.isNotEmpty ? route.origZh : route.origEn,
+  );
+  final hasDuplicateSiblingDest = dest.isNotEmpty &&
+      siblingDirections.any((s) {
+        if (s.routeUid == route.routeUid) return false;
+        if (s.bound.toUpperCase() == route.bound.toUpperCase()) return false;
+        final sDest = stripConcessionParenthetical(
+          s.destZh.isNotEmpty ? s.destZh : s.destEn,
+        );
+        return sDest == dest;
+      });
+
+  if (hasDuplicateSiblingDest) {
+    final lastName = stops.isNotEmpty
+        ? stripConcessionParenthetical(
+            stops.last.stop.nameZh.isNotEmpty
+                ? stops.last.stop.nameZh
+                : stops.last.stop.nameEn,
+          )
+        : '';
+    if (orig.isNotEmpty && orig != dest) {
+      if (lastName.isNotEmpty &&
+          (lastName.contains(orig) || orig.contains(lastName))) {
+        return orig;
+      }
+      if (lastName.isNotEmpty &&
+          (lastName.contains(dest) || dest.contains(lastName))) {
+        return dest;
+      }
+      if (stops.isEmpty && route.bound.toUpperCase() == 'I') {
+        return orig;
+      }
+    }
+    if (lastName.isNotEmpty && lastName != dest) {
+      return lastName;
+    }
+  }
+
+  if (dest.isNotEmpty) return dest;
+  if (stops.isNotEmpty) {
+    return stripConcessionParenthetical(
+      stops.last.stop.nameZh.isNotEmpty
+          ? stops.last.stop.nameZh
+          : stops.last.stop.nameEn,
+    );
+  }
+  return orig;
 }
 
 /// Formats a single [EtaResult] concisely for inline per-stop display.
@@ -74,6 +143,8 @@ class RouteDetailScreen extends StatefulWidget {
     this.boardingStopUid,
     this.alightingStopUid,
     this.disruptionTone,
+    this.disruptionCoordinator,
+    this.disruptionSnapshot,
     this.boardingStopEtaCount,
     this.precedingStopsMaxEtaCount,
     this.nowFn,
@@ -96,6 +167,8 @@ class RouteDetailScreen extends StatefulWidget {
   final String? boardingStopUid;
   final String? alightingStopUid;
   final ServiceStatusTone? disruptionTone;
+  final DisruptionCoordinator? disruptionCoordinator;
+  final DisruptionSnapshot? disruptionSnapshot;
   final int? boardingStopEtaCount;
   final int? precedingStopsMaxEtaCount;
   final DateTime Function()? nowFn;
@@ -118,18 +191,21 @@ class RouteDetailScreen extends StatefulWidget {
 class _RouteDetailScreenState extends State<RouteDetailScreen>
     with WidgetsBindingObserver {
   static const Duration kEtaAutoRefreshInterval = Duration(seconds: 60);
+  static const int kInitialEtaWindowSize = 12;
 
   late String _currentRouteUid;
   RouteDetail? _detail;
   RouteShape? _routeShape;
   int? _selectedStopSeq;
   String? _pendingHeaderDest;
+  bool _showTimetable = false;
   bool _loading = true;
   String? _error;
 
   int _etaGeneration = 0;
   final Map<String, EtaResult> _stopEtas = <String, EtaResult>{};
   final Set<String> _loadingEtas = <String>{};
+  final Set<String> _etaWindowStopUids = <String>{};
   Timer? _etaRefreshTimer;
   bool _etaRefreshInFlight = false;
   bool _isForeground = true;
@@ -215,6 +291,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
       _error = null;
       _stopEtas.clear();
       _loadingEtas.clear();
+      _etaWindowStopUids.clear();
     });
     try {
       final detail = await widget.repository.getRouteDetail(_currentRouteUid);
@@ -315,31 +392,51 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
   void _fetchEtasForStops(RouteDetail detail) {
     final gen = _etaGeneration;
     final route = detail.route;
-    // Prioritize selected / boarding stop first, then remaining ETA-capable stops.
-    final prioritized = <RouteStopEntry>[];
-    final rest = <RouteStopEntry>[];
-    for (final entry in detail.stops) {
-      if (!_stopSupportsEta(route, entry)) continue;
+    final capable = <RouteStopEntry>[
+      for (final entry in detail.stops)
+        if (_stopSupportsEta(route, entry)) entry,
+    ];
+    if (capable.isEmpty) return;
+
+    // Locate center stop index (selected or boarding stop, else index 0).
+    var centerIdx = 0;
+    for (var i = 0; i < capable.length; i++) {
+      final entry = capable[i];
       if (entry.seq == _selectedStopSeq ||
           entry.stop.stopUid == widget.selectedStopUid ||
           entry.stop.stopUid == widget.boardingStopUid) {
-        prioritized.add(entry);
-      } else {
-        rest.add(entry);
+        centerIdx = i;
+        break;
       }
     }
-    final queue = [...prioritized, ...rest.take(12)];
-    for (final entry in queue) {
+
+    const windowSize = kInitialEtaWindowSize;
+    final half = windowSize ~/ 2;
+    var start = centerIdx - half;
+    var end = start + windowSize;
+    if (start < 0) {
+      start = 0;
+      end = windowSize < capable.length ? windowSize : capable.length;
+    } else if (end > capable.length) {
+      end = capable.length;
+      start = end - windowSize;
+      if (start < 0) start = 0;
+    }
+
+    final window = capable.sublist(start, end);
+    for (final entry in window) {
+      _etaWindowStopUids.add(entry.stop.stopUid);
       _fetchSingleStopEta(route, entry, gen);
     }
   }
 
   void _switchDirection(TransitRoute targetSibling) {
     if (targetSibling.routeUid == _currentRouteUid) return;
-    final nextDest = stripConcessionParenthetical(
-      targetSibling.destZh.isNotEmpty
-          ? targetSibling.destZh
-          : targetSibling.destEn,
+    final siblings = _detail?.siblingDirections ?? const [];
+    final nextDest = resolveRouteHeaderDestination(
+      targetSibling,
+      siblings,
+      const [],
     );
     setState(() {
       _currentRouteUid = targetSibling.routeUid;
@@ -368,8 +465,10 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
     final headerDest = _pendingHeaderDest ??
         (route == null
             ? ''
-            : stripConcessionParenthetical(
-                route.destZh.isNotEmpty ? route.destZh : route.destEn,
+            : resolveRouteHeaderDestination(
+                route,
+                detail?.siblingDirections ?? const [],
+                detail?.stops ?? const [],
               ));
 
     return Scaffold(
@@ -485,13 +584,36 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
             widget.estimatedBoardTime != null
         ? widget.estimatedBoardTime!
         : (widget.nowFn?.call() ?? DateTime.now());
+
+    // Resolve active disruption or special service arrangement for this route.
+    ServiceStatusTone? effectiveDisruptionTone = widget.disruptionTone;
+    String? specialArrangementLabel;
+    final snap = widget.disruptionSnapshot ??
+        widget.disruptionCoordinator?.currentSnapshot;
+    if (snap != null && effectiveDisruptionTone == null) {
+      final activeIncidents = snap.activeAt(refTime.toUtc());
+      for (final inc in activeIncidents) {
+        if (inc.isRail && inc.matchesRailLine(route.routeCode)) {
+          if (inc.severity == DisruptionSeverity.suspended) {
+            effectiveDisruptionTone = ServiceStatusTone.red;
+            break;
+          }
+          effectiveDisruptionTone = ServiceStatusTone.amber;
+          if (inc.isSpecialArrangement) {
+            specialArrangementLabel = '特別服務安排';
+          }
+        }
+      }
+    }
+
     final status = computeRouteServiceStatus(
       routeUid: route.routeUid,
       entrySource: widget.entrySource,
       referenceTime: refTime,
       firstLastRows: detail.firstLast,
       frequencies: detail.frequencies,
-      disruptionTone: widget.disruptionTone,
+      disruptionTone: effectiveDisruptionTone,
+      specialArrangementLabel: specialArrangementLabel,
       etaRouteUid: route.routeUid,
       etaDirection: route.bound,
       routeDirection: route.bound,
@@ -533,8 +655,10 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
     }
 
     final circular = isCircularRoute(route);
-    final destText = stripConcessionParenthetical(
-      route.destZh.isNotEmpty ? route.destZh : route.destEn,
+    final destText = resolveRouteHeaderDestination(
+      route,
+      detail.siblingDirections,
+      detail.stops,
     );
     final infoBarBg =
         isDark ? const Color(0xFF0C2A45) : const Color(0xFFE0F2FE);
@@ -659,8 +783,10 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
                         ),
                         label: Text(
                           '往返切換',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 12.5,
+                            fontSize: 12,
                             fontWeight: FontWeight.w700,
                             color: colors.textPrimary,
                           ),
@@ -669,7 +795,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
                           foregroundColor: colors.textPrimary,
                           side: BorderSide(color: colors.cardBorder),
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
+                            horizontal: 8,
                             vertical: 8,
                           ),
                           shape: RoundedRectangleBorder(
@@ -679,8 +805,55 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                   ],
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('route_detail_timetable_btn'),
+                      onPressed: () =>
+                          setState(() => _showTimetable = !_showTimetable),
+                      icon: Icon(
+                        Icons.schedule_rounded,
+                        size: 15,
+                        color: _showTimetable
+                            ? colors.selectedFg
+                            : colors.textSecondary,
+                      ),
+                      label: Text(
+                        _showTimetable ? '返回站點' : '時間表',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: _showTimetable
+                              ? colors.selectedFg
+                              : colors.textPrimary,
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor:
+                            _showTimetable ? colors.selectedBg : null,
+                        foregroundColor: _showTimetable
+                            ? colors.selectedFg
+                            : colors.textPrimary,
+                        side: BorderSide(
+                          color: _showTimetable
+                              ? colors.selectedBg
+                              : colors.cardBorder,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 8,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius:
+                              BorderRadius.circular(HopHkTheme.radiusChip),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
                   Expanded(
                     child: OutlinedButton(
                       key: const Key('route_detail_bbi_entry_btn'),
@@ -696,7 +869,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
                         foregroundColor: colors.textPrimary,
                         side: BorderSide(color: colors.cardBorder),
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
+                          horizontal: 8,
                           vertical: 8,
                         ),
                         shape: RoundedRectangleBorder(
@@ -709,25 +882,23 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
                         children: [
                           Icon(
                             Icons.confirmation_number_outlined,
-                            size: 15,
+                            size: 14,
                             color: colors.textSecondary,
                           ),
-                          const SizedBox(width: 5),
-                          Text(
-                            widget.bbiEntries.isNotEmpty
-                                ? '轉乘優惠 · ${widget.bbiEntries.length}'
-                                : '轉乘優惠',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: colors.textPrimary,
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              widget.bbiEntries.isNotEmpty
+                                  ? '轉乘 · ${widget.bbiEntries.length}'
+                                  : '轉乘優惠',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: colors.textPrimary,
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 2),
-                          Icon(
-                            Icons.chevron_right_rounded,
-                            size: 16,
-                            color: colors.textMuted,
                           ),
                         ],
                       ),
@@ -740,9 +911,15 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-          child: Column(
-            children: listItems,
-          ),
+          child: _showTimetable
+              ? RouteTimetableView(
+                  frequencies: detail.frequencies,
+                  firstLast: detail.firstLast,
+                  referenceTime: refTime,
+                )
+              : Column(
+                  children: listItems,
+                ),
         ),
       ],
     );
@@ -784,8 +961,13 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
                 : accentColor;
     final double dotSize = (isSelected || isBoarding || isAlighting) ? 14 : 10;
 
+    final supportsEta = _stopSupportsEta(detail.route, entry);
     final etaResult = _stopEtas[stop.stopUid];
     final isLoadingEta = _loadingEtas.contains(stop.stopUid);
+    final isTapToLoad = supportsEta &&
+        etaResult == null &&
+        !isLoadingEta &&
+        !_etaWindowStopUids.contains(stop.stopUid);
     final inlineEtaText = formatInlineStopEta(etaResult);
     final etaTrustStyle = inlineEtaText != null
         ? (etaResult!.isStale || etaResult.status == EtaStatus.stale
@@ -795,7 +977,10 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
                 : EtaTrustStyle.live)
         : EtaTrustStyle.offline;
     final etaColors = HopHkTheme.etaChipColorsOf(context, etaTrustStyle);
-    final etaBadgeLabel = inlineEtaText ?? (isLoadingEta ? '載入中…' : '班次未提供');
+    final etaBadgeLabel = inlineEtaText ??
+        (isLoadingEta
+            ? '載入中…'
+            : (isTapToLoad ? '點擊載入' : '班次未提供'));
 
     final title = simplifyTransitDisplayName(
       stripConcessionParenthetical(
@@ -1032,30 +1217,6 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
                                     lat: stop.lat,
                                     lon: stop.lon,
                                   ),
-                                );
-                              },
-                            ),
-                            _StopQuickActionChip(
-                              key: Key('route_detail_set_home_${entry.seq}'),
-                              icon: Icons.home_outlined,
-                              label: '設為住家車站',
-                              active: prefs?.homeStop?.stopUid == stop.stopUid,
-                              onPressed: () async {
-                                await prefs?.setHomeStop(
-                                  FavouriteStop(
-                                    stopUid: stop.stopUid,
-                                    nameEn: stop.nameEn,
-                                    nameZh: stop.nameZh,
-                                    operatorCode: stop.operatorCode,
-                                    mode: stop.mode,
-                                    stopCode: stop.stopCode,
-                                    lat: stop.lat,
-                                    lon: stop.lon,
-                                  ),
-                                );
-                                if (!mounted) return;
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('已設為住家車站')),
                                 );
                               },
                             ),

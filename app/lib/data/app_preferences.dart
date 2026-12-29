@@ -54,8 +54,6 @@ class AppPreferencesController extends ChangeNotifier {
   String _plannerRankingFilter = 'fastest';
   int _plannerResetSeq = 0;
   final List<String> _recentSearches = [];
-  FavouriteStop? _homeStop;
-  FavouriteStop? _workStop;
   final List<FavouriteStop> _favouriteStops = [];
   final List<FavouriteRoute> _favouriteRoutes = [];
   bool _loaded = false;
@@ -75,8 +73,6 @@ class AppPreferencesController extends ChangeNotifier {
   int get plannerResetSeq => _plannerResetSeq;
   List<String> get recentSearches => List.unmodifiable(_recentSearches);
   bool get isLoaded => _loaded;
-  FavouriteStop? get homeStop => _homeStop;
-  FavouriteStop? get workStop => _workStop;
   List<FavouriteStop> get favouriteStops => List.unmodifiable(_favouriteStops);
   List<FavouriteRoute> get favouriteRoutes => List.unmodifiable(_favouriteRoutes);
 
@@ -139,8 +135,6 @@ class AppPreferencesController extends ChangeNotifier {
           'plannerFareProfile': _plannerFareProfile,
           'plannerRankingFilter': _plannerRankingFilter,
           'recentSearches': _recentSearches,
-          'homeStop': _homeStop?.toJson(),
-          'workStop': _workStop?.toJson(),
           'favouriteStops': _favouriteStops.map((s) => s.toJson()).toList(),
           'favouriteRoutes': _favouriteRoutes.map((r) => r.toJson()).toList(),
         }),
@@ -210,14 +204,6 @@ class AppPreferencesController extends ChangeNotifier {
                     .where((s) => s.isNotEmpty)
                     .take(maxRecentSearches),
               );
-          }
-          final home = decoded['homeStop'];
-          if (home is Map<String, dynamic>) {
-            _homeStop = FavouriteStop.fromJson(home);
-          }
-          final work = decoded['workStop'];
-          if (work is Map<String, dynamic>) {
-            _workStop = FavouriteStop.fromJson(work);
           }
           final stops = decoded['favouriteStops'];
           if (stops is List) {
@@ -354,18 +340,6 @@ class AppPreferencesController extends ChangeNotifier {
   }
 
   Future<void> toggleLargeTextMode() => setLargeTextMode(!_largeTextMode);
-
-  Future<void> setHomeStop(FavouriteStop? stop) async {
-    _homeStop = stop;
-    notifyListeners();
-    await _persist();
-  }
-
-  Future<void> setWorkStop(FavouriteStop? stop) async {
-    _workStop = stop;
-    notifyListeners();
-    await _persist();
-  }
 
   /// Toggles a favourite stop bound to its exact physical pole (`stopUid`).
   /// Never merges distinct poles that share the same name.

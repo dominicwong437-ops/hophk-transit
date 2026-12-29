@@ -1,0 +1,284 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../data/models.dart';
+import '../route_service_status.dart';
+import '../theme/hophk_theme.dart';
+
+/// Displays a route direction's timetable grouped into the 3 canonical Hong Kong
+/// day-type sections (`星期一至五`, `星期六`, `星期日及公眾假期`).
+///
+/// Shares [activeFrequencyBand] as the single source of truth with the Route
+/// Detail status row interval, and never invents headway bands when only
+/// first/last service times exist.
+class RouteTimetableView extends StatelessWidget {
+  const RouteTimetableView({
+    super.key,
+    required this.frequencies,
+    required this.firstLast,
+    required this.referenceTime,
+  });
+
+  final List<FrequencyInfo> frequencies;
+  final List<FirstLastInfo> firstLast;
+  final DateTime referenceTime;
+
+  static const List<String> _sectionOrder = ['WEEKDAY', 'SAT', 'SUN_PH'];
+
+  bool _isSameBand(FrequencyInfo a, FrequencyInfo? b) {
+    if (b == null) return false;
+    return a.startTime == b.startTime &&
+        a.endTime == b.endTime &&
+        a.headwaySec == b.headwaySec &&
+        inferFrequencyDayType(a) == inferFrequencyDayType(b);
+  }
+
+  FirstLastInfo? _firstLastForSection(String dayType) {
+    final keys = switch (dayType) {
+      'SAT' => const ['SAT', 'SATURDAY', 'ALL', 'DAILY'],
+      'SUN_PH' => const ['HOLIDAY', 'SUN', 'SUN_PH', 'ALL', 'DAILY'],
+      _ => const ['WEEKDAY', 'WK', 'MF', 'ALL', 'DAILY'],
+    };
+    for (final k in keys) {
+      for (final row in firstLast) {
+        if (row.dayType.trim().toUpperCase() == k &&
+            row.firstTime.trim().isNotEmpty &&
+            row.lastTime.trim().isNotEmpty) {
+          return row;
+        }
+      }
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = HopHkColors.of(context);
+    final grouped = groupTimetableByDayType(frequencies);
+    final activeDayType = resolveDayTypeForDate(referenceTime);
+    final activeBand = activeFrequencyBand(frequencies, referenceTime);
+
+    final hasAnyFreq =
+        grouped.values.any((bands) => bands.isNotEmpty);
+    final hasAnyFl = firstLast.any(
+      (r) => r.firstTime.trim().isNotEmpty && r.lastTime.trim().isNotEmpty,
+    );
+
+    if (!hasAnyFreq && !hasAnyFl) {
+      return Container(
+        key: const Key('route_timetable_empty'),
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: colors.cardSurface,
+          borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
+          border: Border.all(color: colors.cardBorder),
+        ),
+        child: Center(
+          child: Text(
+            '暫無班次資料',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: colors.textSecondary,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      key: const Key('route_timetable_view'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final dayType in _sectionOrder)
+          _buildDaySection(
+            colors: colors,
+            dayType: dayType,
+            bands: grouped[dayType] ?? const [],
+            fl: _firstLastForSection(dayType),
+            isActiveDay: dayType == activeDayType,
+            activeBand: dayType == activeDayType ? activeBand : null,
+          ),
+      ],
+    );
+  }
+
+  Widget _buildDaySection({
+    required HopHkColors colors,
+    required String dayType,
+    required List<FrequencyInfo> bands,
+    required FirstLastInfo? fl,
+    required bool isActiveDay,
+    required FrequencyInfo? activeBand,
+  }) {
+    final title = dayTypeLabelZh(dayType);
+    return Container(
+      key: Key('route_timetable_section_$dayType'),
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colors.cardSurface,
+        borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
+        border: Border.all(
+          color: isActiveDay ? colors.accentTeal : colors.cardBorder,
+          width: isActiveDay ? 1.2 : 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: colors.textPrimary,
+                ),
+              ),
+              if (isActiveDay) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: colors.selectedBg,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    '今日',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: colors.selectedFg,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (bands.isNotEmpty)
+            for (var i = 0; i < bands.length; i++)
+              _buildBandRow(
+                colors: colors,
+                dayType: dayType,
+                index: i,
+                band: bands[i],
+                isActive: _isSameBand(bands[i], activeBand),
+              )
+          else if (fl != null)
+            Container(
+              key: Key('route_timetable_first_last_only_$dayType'),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: colors.surfaceBg,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '首班車 ${formatShortHhMm(fl.firstTime)} · 尾班車 ${formatShortHhMm(fl.lastTime)}',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: colors.textPrimary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '暫無班次資料',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: colors.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Text(
+              '暫無班次資料',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: colors.textMuted,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBandRow({
+    required HopHkColors colors,
+    required String dayType,
+    required int index,
+    required FrequencyInfo band,
+    required bool isActive,
+  }) {
+    final start = formatShortHhMm(band.startTime);
+    final end = formatShortHhMm(band.endTime);
+    final min = (band.headwaySec / 60.0).round().clamp(1, 240);
+    return Container(
+      key: Key(
+        isActive
+            ? 'route_timetable_active_band_${dayType}_$index'
+            : 'route_timetable_band_${dayType}_$index',
+      ),
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: isActive
+            ? colors.accentTeal.withValues(alpha: 0.14)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        border: isActive
+            ? Border.all(color: colors.accentTeal, width: 1)
+            : null,
+      ),
+      child: Row(
+        children: [
+          Text(
+            '$start – $end',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+              color: colors.textPrimary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          if (isActive) ...[
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+              decoration: BoxDecoration(
+                color: colors.accentTeal,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: const Text(
+                '目前時段',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ],
+          const Spacer(),
+          Text(
+            '約 $min 分鐘一班',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
+              color: isActive ? colors.accentTeal : colors.textSecondary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -711,38 +711,64 @@ class TransitRepository {
         )
         .toList();
 
-    var freqRows = await _db.rawQuery(
+    final freqRows = await _db.rawQuery(
       '''
-      SELECT service_id, start_time, end_time, headway_sec
-      FROM frequency
-      WHERE route_uid = ? AND headway_sec IS NOT NULL AND headway_sec > 0
-      ORDER BY start_time ASC;
+      SELECT f.service_id, f.start_time, f.end_time, f.headway_sec,
+             sc.mon, sc.tue, sc.wed, sc.thu, sc.fri, sc.sat, sc.sun, sc.ph
+      FROM frequency f
+      LEFT JOIN service_calendar sc
+        ON sc.route_uid = f.route_uid AND sc.service_id = f.service_id
+      WHERE f.route_uid = ? AND f.headway_sec IS NOT NULL AND f.headway_sec > 0
+      ORDER BY f.start_time ASC;
       ''',
       [routeUid],
     );
-    if (freqRows.isEmpty) {
-      freqRows = await _db.rawQuery(
-        '''
-        SELECT f.service_id, f.start_time, f.end_time, f.headway_sec
-        FROM frequency f
-        INNER JOIN route r ON r.route_uid = f.route_uid
-        WHERE r.operator = ? AND r.route_code = ?
-          AND f.headway_sec IS NOT NULL AND f.headway_sec > 0
-        ORDER BY f.start_time ASC;
-        ''',
-        [route.operatorCode, route.routeCode],
-      );
-    }
-    final frequencies = freqRows
-        .map(
-          (r) => FrequencyInfo(
-            serviceId: (r['service_id'] as String?) ?? '',
-            startTime: (r['start_time'] as String?) ?? '',
-            endTime: (r['end_time'] as String?) ?? '',
-            headwaySec: (r['headway_sec'] as num?)?.toInt() ?? 0,
+    final frequencies = <FrequencyInfo>[];
+    final seenFreqKeys = <String>{};
+    for (final r in freqRows) {
+      final serviceId = (r['service_id'] as String?) ?? '';
+      final startTime = (r['start_time'] as String?) ?? '';
+      final endTime = (r['end_time'] as String?) ?? '';
+      final headwaySec = (r['headway_sec'] as num?)?.toInt() ?? 0;
+      if (headwaySec <= 0 || startTime.isEmpty || endTime.isEmpty) continue;
+
+      final mon = (r['mon'] as num?)?.toInt();
+      final sat = (r['sat'] as num?)?.toInt();
+      final sun = (r['sun'] as num?)?.toInt();
+      final ph = (r['ph'] as num?)?.toInt();
+
+      final dayTypes = <String>[];
+      if (mon != null || sat != null || sun != null || ph != null) {
+        if ((mon ?? 0) == 1) dayTypes.add('WEEKDAY');
+        if ((sat ?? 0) == 1) dayTypes.add('SAT');
+        if ((sun ?? 0) == 1 || (ph ?? 0) == 1) dayTypes.add('SUN_PH');
+      }
+      if (dayTypes.isEmpty) {
+        final sid = serviceId.toUpperCase();
+        if (sid.contains('SUN') || sid.contains('HOL') || sid == '448') {
+          dayTypes.add('SUN_PH');
+        } else if (sid.contains('SAT') || sid == '288') {
+          dayTypes.add('SAT');
+        } else if (sid.contains('WK') || sid.contains('MF') || sid == '31') {
+          dayTypes.add('WEEKDAY');
+        } else {
+          dayTypes.add('');
+        }
+      }
+      for (final dt in dayTypes) {
+        final key = '$dt|$startTime|$endTime|$headwaySec';
+        if (!seenFreqKeys.add(key)) continue;
+        frequencies.add(
+          FrequencyInfo(
+            serviceId: serviceId,
+            startTime: startTime,
+            endTime: endTime,
+            headwaySec: headwaySec,
+            dayType: dt,
           ),
-        )
-        .toList();
+        );
+      }
+    }
 
     var sectionRows = await _db.rawQuery(
       '''

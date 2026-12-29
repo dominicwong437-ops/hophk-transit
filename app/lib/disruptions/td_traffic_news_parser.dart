@@ -27,6 +27,7 @@ class TdTrafficNewsParser {
 
   static const Duration railTtl = Duration(minutes: 15);
   static const Duration roadTtl = Duration(minutes: 90);
+  static const Duration specialArrangementTtl = Duration(hours: 24);
   static const int defaultRoadDelayPenaltySec = 420;
   static const int defaultRailDelayPenaltySec = 300;
 
@@ -337,11 +338,18 @@ class TdTrafficNewsParser {
     final combinedEn = '$headingEn $detailEn $locationEn $directionEn $contentEn'.toLowerCase();
     final combinedCn = '$headingCn $detailCn $locationCn $directionCn $contentCn';
 
-    final railMatch = _matchRailLine(combinedEn, combinedCn);
-    final corridorId = railMatch == null ? _matchCorridor(combinedEn, combinedCn) : null;
+    final railMatches = _matchAllRailLines(combinedEn, combinedCn);
+    final railMatch = railMatches.isNotEmpty ? railMatches.first : null;
+    final affectedRouteCodes =
+        railMatches.map((m) => m.$2).toList(growable: false);
+    final corridorId =
+        railMatch == null ? _matchCorridor(combinedEn, combinedCn) : null;
     final isRail = railMatch != null;
+    final isSpecial = _isSpecialArrangement(combinedEn, combinedCn);
 
-    final ttl = isRail ? railTtl : roadTtl;
+    final ttl = isSpecial
+        ? specialArrangementTtl
+        : (isRail ? railTtl : roadTtl);
     final ttlExpiry = observedAtUtc.add(ttl);
     final feedExpiry = parseHktTimestamp(expiryRaw);
     final expiresAtUtc = (feedExpiry != null && feedExpiry.isBefore(ttlExpiry))
@@ -405,22 +413,94 @@ class TdTrafficNewsParser {
       corridorId: corridorId,
       operatorCode: railMatch?.$1,
       routeCode: railMatch?.$2,
+      affectedRouteCodes: affectedRouteCodes,
       bound: bound,
       delayPenaltySec:
           isRail ? defaultRailDelayPenaltySec : defaultRoadDelayPenaltySec,
+      isSpecialArrangement: isSpecial,
       sourceId: sourceId,
     );
   }
 
-  static (String, String)? _matchRailLine(String lowerEn, String cn) {
-    for (final (op, line, patterns) in _railLinePatterns) {
-      for (final p in patterns) {
-        if (lowerEn.contains(p) || cn.contains(p)) {
-          return (op, line);
-        }
+  static const List<String> _specialArrangementPhrases = [
+    // Traditional Chinese
+    '加強列車服務',
+    '加強服務',
+    '加密班次',
+    '加開班次',
+    '延長服務',
+    '特別交通安排',
+    '特別安排',
+    '臨時調整',
+    '作出調整',
+    '特別服務',
+    '通宵行駛',
+    '通宵服務',
+    // English
+    'extra service',
+    'additional train',
+    'additional service',
+    'enhance train service',
+    'enhanced service',
+    'strengthen service',
+    'extended service',
+    'overnight service',
+    'special traffic arrangement',
+    'special arrangement',
+    'temporary adjustment',
+    'service adjustment',
+    'more frequent',
+  ];
+
+  static bool _isSpecialArrangement(String lowerEn, String cn) {
+    for (final p in _specialArrangementPhrases) {
+      if (lowerEn.contains(p) || cn.contains(p)) {
+        return true;
       }
     }
-    return null;
+    return false;
+  }
+
+  static List<(String, String)> _matchAllRailLines(String lowerEn, String cn) {
+    // Handle festive MTR notices such as "多條本地鐵路綫（不包括機場快綫及迪士尼綫）".
+    final matches = <(String, String)>[];
+    final seen = <String>{};
+
+    final exclMatchCn = RegExp(r'不包括([^）)\n。]+)').firstMatch(cn);
+    final exclCn = exclMatchCn?.group(1) ?? '';
+    final exclMatchEn =
+        RegExp(r'excluding\s+([^)\n.]+)', caseSensitive: false)
+            .firstMatch(lowerEn);
+    final exclEn = exclMatchEn?.group(1) ?? '';
+
+    final allLocalLines = cn.contains('本地鐵路綫') ||
+        cn.contains('本地鐵路線') ||
+        cn.contains('多條鐵路綫') ||
+        cn.contains('多條鐵路線') ||
+        lowerEn.contains('local railway lines') ||
+        lowerEn.contains('local rail lines');
+
+    if (allLocalLines) {
+      for (final (op, line, patterns) in _railLinePatterns) {
+        final isExcluded =
+            patterns.any((p) => exclCn.contains(p) || exclEn.contains(p));
+        if (!isExcluded && seen.add(line)) {
+          matches.add((op, line));
+        }
+      }
+      return matches;
+    }
+
+    for (final (op, line, patterns) in _railLinePatterns) {
+      final isMatched =
+          patterns.any((p) => lowerEn.contains(p) || cn.contains(p));
+      final isExcluded =
+          patterns.any((p) => exclCn.contains(p) || exclEn.contains(p));
+      if (isMatched && !isExcluded && seen.add(line)) {
+        matches.add((op, line));
+      }
+    }
+    return matches;
   }
 
   static String? _matchCorridor(String lowerEn, String cn) {

@@ -91,6 +91,32 @@ class HomeMapFirstScreen extends StatefulWidget {
   State<HomeMapFirstScreen> createState() => _HomeMapFirstScreenState();
 }
 
+/// Deduplicates nearby departure rows where `(routeCode, stopUid, destination)`
+/// are identical (e.g. duplicate `A34` rows), keeping the freshest/live row
+/// while preserving distinct stops or directions.
+List<NearbyDepartureRow> deduplicateNearbyDepartures(
+  List<NearbyDepartureRow> rows,
+) {
+  final byKey = <String, NearbyDepartureRow>{};
+  for (final row in rows) {
+    final dest = (row.route.destZh.isNotEmpty
+            ? row.route.destZh
+            : row.route.destEn)
+        .trim();
+    final key =
+        '${row.route.routeCode.trim().toUpperCase()}|${row.stop.stopUid.trim()}|$dest';
+    final existing = byKey[key];
+    if (existing == null) {
+      byKey[key] = row;
+    } else if (!existing.isLive && row.isLive) {
+      byKey[key] = row;
+    } else if (existing.etaLabel == '— 分' && row.etaLabel != '— 分') {
+      byKey[key] = row;
+    }
+  }
+  return byKey.values.toList(growable: false);
+}
+
 class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
   static const double _kSearchThisAreaThresholdMeters = 150.0;
 
@@ -229,10 +255,11 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
         }
         if (rows.length >= 16) break;
       }
+      final dedupedRows = deduplicateNearbyDepartures(rows);
       if (!mounted) return;
       setState(() {
         _nearbyStops = nearby.map((e) => e.stop).toList(growable: false);
-        _departures = rows;
+        _departures = dedupedRows;
         _loading = false;
       });
     } catch (_) {

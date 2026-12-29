@@ -41,12 +41,12 @@ class RouteShape {
   factory RouteShape.fromRow(Map<String, Object?> row) {
     final routeUid = row['route_uid'] as String;
     final polyline = row['polyline'] as String;
-    final sourceType = row['source_type'] as String;
-    if (sourceType != 'csdi' &&
-        sourceType != 'waypoints' &&
-        sourceType != 'schematic') {
-      throw FormatException('Invalid route_shape.source_type: $sourceType');
-    }
+    final rawSourceType = (row['source_type'] as String?) ?? '';
+    final sourceType = (rawSourceType == 'csdi' ||
+            rawSourceType == 'waypoints' ||
+            rawSourceType == 'schematic')
+        ? rawSourceType
+        : 'schematic';
     final decoded = decodePolyline5(polyline);
     final rawCount = row['point_count'];
     final pointCount = rawCount is num ? rawCount.toInt() : decoded.length;

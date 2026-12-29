@@ -121,7 +121,7 @@ void main() {
           fareKnown: false,
           fareCents: null,
         ),
-        'Unknown fare',
+        '車費未提供',
       );
 
       expect(

@@ -799,7 +799,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                 children: [
                   Text(
                     routePrimary,
-                    maxLines: large ? null : 1,
+                    maxLines: large ? null : 2,
                     overflow: large ? null : TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 14,
@@ -839,10 +839,13 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                   ],
                 ],
               );
-              final badge = OperatorRouteBadge(
-                operatorCode: route.operatorCode,
-                routeCode: route.routeCode,
-                compact: true,
+              final badge = ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 112),
+                child: OperatorRouteBadge(
+                  operatorCode: route.operatorCode,
+                  routeCode: route.routeCode,
+                  compact: true,
+                ),
               );
               const fareText = '車費未提供';
               final etaChip = EtaStatusChip(
@@ -853,6 +856,8 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
               );
               final boundText = Text(
                 fareText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -880,22 +885,27 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                 );
               }
               return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   badge,
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
                   Expanded(child: routeDetails),
                   const SizedBox(width: 8),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      etaChip,
-                      const SizedBox(height: 4),
-                      boundText,
-                      if (distWidget != null) ...[
-                        const SizedBox(height: 2),
-                        distWidget,
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 88),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        etaChip,
+                        const SizedBox(height: 4),
+                        boundText,
+                        if (distWidget != null) ...[
+                          const SizedBox(height: 2),
+                          distWidget,
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ],
               );

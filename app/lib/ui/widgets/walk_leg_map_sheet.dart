@@ -213,7 +213,7 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
   void _zoomBy(double delta) {
     try {
       final cam = _mapController.camera;
-      final nextZoom = (cam.zoom + delta).clamp(10.0, 18.0).toDouble();
+      final nextZoom = (cam.zoom + delta).clamp(10.0, 15.0).toDouble();
       _mapController.move(cam.center, nextZoom);
     } catch (_) {
       // Safe when MapController is not yet attached in headless tests.
@@ -267,6 +267,8 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                   bounds: bounds,
                   padding: const EdgeInsets.fromLTRB(56, 72, 56, 180),
                 ),
+                minZoom: 10.0,
+                maxZoom: 15.0,
                 interactionOptions: const InteractionOptions(
                   flags: InteractiveFlag.all,
                 ),
@@ -282,7 +284,7 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                     tileProviders: TileProviders({
                       'protomaps': _pmTilesProvider!,
                     }),
-                    maximumZoom: 18,
+                    maximumZoom: 15,
                   ),
                 PolylineLayer(
                   key: const Key('walk_leg_polyline_layer'),

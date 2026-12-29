@@ -404,16 +404,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(milliseconds: 100));
 
-      final banner = find.byKey(const Key('planner_disruption_banner'));
-      expect(banner, findsOneWidget);
-      expect(find.textContaining('2 affecting routing · 1 info only'), findsOneWidget);
-
-      await tester.tap(banner);
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Corridor: CHT'), findsOneWidget);
-      expect(find.text('MTR TWL (O)'), findsOneWidget);
-      expect(find.text('Info only'), findsOneWidget);
-      expect(find.byKey(const Key('planner_disruption_attribution')), findsOneWidget);
+      // A3: Active traffic/rail disruption notice banner removed from JourneyPlannerScreen.
+      expect(find.byKey(const Key('planner_disruption_banner')), findsNothing);
     });
 
     testWidgets('Hides disruption banner cleanly when offline or feed empty', (tester) async {

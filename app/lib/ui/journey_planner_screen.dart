@@ -712,9 +712,43 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   static String _stopDisplay(TransitStop? stop, String placeholder) {
     if (stop == null) return placeholder;
     if (stop.nameZh.isNotEmpty && stop.nameEn.isNotEmpty) {
-      return '${stop.nameEn} · ${stop.nameZh}';
+      return '${stop.nameZh} · ${stop.nameEn}';
     }
-    return stop.nameEn.isNotEmpty ? stop.nameEn : stop.nameZh;
+    return stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn;
+  }
+
+  /// Resolves a stop/place ID to its Traditional Chinese primary name when
+  /// available in the loaded graph or selected origin/destination.
+  String _zhStopLabel(String id, String fallback) {
+    if (id.isNotEmpty) {
+      final gStop = (_cachedGraph ?? widget.initialGraph)?.stops[id];
+      if (gStop != null && gStop.nameZh.trim().isNotEmpty) {
+        return gStop.nameZh.trim();
+      }
+      if (_origin != null &&
+          _origin!.stopUid == id &&
+          _origin!.nameZh.trim().isNotEmpty) {
+        return _origin!.nameZh.trim();
+      }
+      if (_destination != null &&
+          _destination!.stopUid == id &&
+          _destination!.nameZh.trim().isNotEmpty) {
+        return _destination!.nameZh.trim();
+      }
+    }
+    if (fallback.isNotEmpty) {
+      if (_origin != null &&
+          fallback == _origin!.nameEn &&
+          _origin!.nameZh.trim().isNotEmpty) {
+        return _origin!.nameZh.trim();
+      }
+      if (_destination != null &&
+          fallback == _destination!.nameEn &&
+          _destination!.nameZh.trim().isNotEmpty) {
+        return _destination!.nameZh.trim();
+      }
+    }
+    return fallback;
   }
 
   Future<void> _refreshTyphoonWarning() async {
@@ -1813,11 +1847,11 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
               mode: tLeg.mode,
             ),
             fareLabel: legFare,
-            directionLabel: '往 ${tLeg.toStopName}',
+            directionLabel: '往 ${_zhStopLabel(tLeg.toStopUid, tLeg.toStopName)}',
             platformLabel: realPlatformLabel,
             durationLabel: '$inVehMin 分鐘',
-            fromStopName: tLeg.fromStopName,
-            toStopName: tLeg.toStopName,
+            fromStopName: _zhStopLabel(tLeg.fromStopUid, tLeg.fromStopName),
+            toStopName: _zhStopLabel(tLeg.toStopUid, tLeg.toStopName),
             stopCount: stopCount > 0 ? stopCount : 1,
             nextDeparturesLabel: nextDepLabel,
             etaPills: etaPills,

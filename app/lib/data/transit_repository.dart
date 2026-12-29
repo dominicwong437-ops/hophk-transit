@@ -92,6 +92,32 @@ class TransitRepository {
     return rows.map((r) => r['operator'] as String).toList();
   }
 
+  /// Resolves a Route Search filter code (mode group like `BUS`/`MTR` or an
+  /// exact operator code like `KMB`/`AEL`) into the matching DB `operator` codes.
+  ///
+  /// Ensures `MTR` includes Airport Express (`AEL` / `機場快綫`) and `BUS`
+  /// includes `KMB`, `LWB`, `CTB`, `NLB`, `MTR_BUS`, and `LRTFEEDER`.
+  static List<String> operatorsForSearchFilter(String? filter) {
+    final norm = filter?.trim().toUpperCase() ?? '';
+    if (norm.isEmpty || norm == 'ALL') return const [];
+    switch (norm) {
+      case 'BUS':
+        return const ['KMB', 'LWB', 'CTB', 'NLB', 'MTR_BUS', 'LRTFEEDER'];
+      case 'MTR':
+        return const ['MTR', 'AEL'];
+      case 'GMB':
+        return const ['GMB'];
+      case 'LRT':
+        return const ['LRT'];
+      case 'TRAM':
+        return const ['TRAM'];
+      case 'FERRY':
+        return const ['FERRY'];
+      default:
+        return [norm];
+    }
+  }
+
   /// Searches routes by query string (empty query lists routes cleanly),
   /// optionally filtered by [operatorFilter].
   Future<List<TransitRoute>> searchRoutes({
@@ -100,11 +126,13 @@ class TransitRepository {
     int limit = 60,
   }) async {
     final trimmed = query.trim();
-    final opFilter = (operatorFilter == null ||
-            operatorFilter.isEmpty ||
-            operatorFilter == 'ALL')
-        ? null
-        : operatorFilter;
+    final opCodes = operatorsForSearchFilter(operatorFilter);
+    final opClause = opCodes.isEmpty
+        ? ''
+        : 'AND operator IN (${List.filled(opCodes.length, '?').join(',')})';
+    final opClauseR = opCodes.isEmpty
+        ? ''
+        : 'AND r.operator IN (${List.filled(opCodes.length, '?').join(',')})';
 
     if (trimmed.isEmpty) {
       final rows = await _db.rawQuery(
@@ -114,11 +142,11 @@ class TransitRepository {
                active, source_id
         FROM route
         WHERE active = 1
-          ${opFilter != null ? 'AND operator = ?' : ''}
+          $opClause
         ORDER BY operator, route_code, bound, svc_type
         LIMIT ?;
         ''',
-        [?opFilter, limit],
+        [...opCodes, limit],
       );
       final routes = rows.map(TransitRoute.fromRow).toList()
         ..sort((a, b) {
@@ -155,7 +183,7 @@ class TransitRepository {
              active, source_id
       FROM route
       WHERE active = 1
-        ${opFilter != null ? 'AND operator = ?' : ''}
+        $opClause
         AND (
           UPPER(route_code) = ?
           OR UPPER(route_code) LIKE ?
@@ -174,7 +202,7 @@ class TransitRepository {
       LIMIT ?;
       ''',
       [
-        ?opFilter,
+        ...opCodes,
         upper,
         '$upper%',
         likeContains,
@@ -204,7 +232,7 @@ class TransitRepository {
           SELECT r.route_uid, r.operator, r.mode, r.route_code, r.bound,
                  r.svc_type, r.is_joint_op, r.orig_zh, r.orig_en,
                  r.dest_zh, r.dest_en, r.gtfs_id, r.active, r.source_id,
-                 MIN(s.name_en || CASE WHEN s.name_zh != '' THEN ' · ' || s.name_zh ELSE '' END)
+                 MIN(CASE WHEN s.name_zh != '' THEN s.name_zh || ' · ' || s.name_en ELSE s.name_en END)
                    AS matched_stop_name
           FROM stop_fts
           JOIN stop_rowid_map m ON m.rowid = stop_fts.rowid
@@ -213,12 +241,12 @@ class TransitRepository {
           JOIN route r ON r.route_uid = rs.route_uid
           WHERE stop_fts MATCH ?
             AND r.active = 1
-            ${opFilter != null ? 'AND r.operator = ?' : ''}
+            $opClauseR
           GROUP BY r.route_uid
           ORDER BY r.operator, r.route_code, r.bound
           LIMIT ?;
           ''',
-          [ftsExpr, ?opFilter, limit],
+          [ftsExpr, ...opCodes, limit],
         );
         for (final row in ftsRows) {
           addCandidate(TransitRoute.fromRow(row), 30);
@@ -244,12 +272,12 @@ class TransitRepository {
         JOIN route r ON r.route_uid = rs.route_uid
         WHERE a.alias_norm LIKE ?
           AND r.active = 1
-          ${opFilter != null ? 'AND r.operator = ?' : ''}
+          $opClauseR
         GROUP BY r.route_uid
         ORDER BY r.operator, r.route_code, r.bound
         LIMIT ?;
         ''',
-        ['%$normQuery%', ?opFilter, limit],
+        ['%$normQuery%', ...opCodes, limit],
       );
       for (final row in aliasRows) {
         addCandidate(TransitRoute.fromRow(row), 35);

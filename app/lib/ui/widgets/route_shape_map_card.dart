@@ -141,7 +141,7 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
   void _zoomBy(double delta) {
     try {
       final cam = _mapController.camera;
-      final nextZoom = (cam.zoom + delta).clamp(10.0, 18.0).toDouble();
+      final nextZoom = (cam.zoom + delta).clamp(10.0, 15.0).toDouble();
       _mapController.move(cam.center, nextZoom);
     } catch (_) {
       // Safe when MapController is not yet attached.
@@ -433,6 +433,8 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
               bounds: bounds,
               padding: const EdgeInsets.all(24),
             ),
+            minZoom: 10.0,
+            maxZoom: 15.0,
             interactionOptions: const InteractionOptions(
               flags: InteractiveFlag.all,
             ),
@@ -448,7 +450,7 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
                 tileProviders: TileProviders({
                   'protomaps': _pmTilesProvider!,
                 }),
-                maximumZoom: 18,
+                maximumZoom: 15,
               ),
             PolylineLayer(
               key: const Key('route_shape_polyline_layer'),

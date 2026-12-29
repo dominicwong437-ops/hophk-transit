@@ -326,7 +326,7 @@ void main() {
     expect(find.byKey(const Key('fare_breakdown_joyyou_excluded')), findsOneWidget);
     expect(find.textContaining('7005 豪華位'), findsOneWidget);
     expect(find.byKey(const Key('fare_breakdown_total')), findsOneWidget);
-    expect(find.text('Unknown fare'), findsWidgets);
+    expect(find.text('車費未提供'), findsWidgets);
 
     // One-tap reverse swap preserves datetime string (12/27 09:30)
     expect(find.textContaining('09:30'), findsWidgets);

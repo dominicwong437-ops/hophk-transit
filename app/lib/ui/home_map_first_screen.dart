@@ -275,7 +275,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
               initialCenter: _center,
               initialZoom: 15.0,
               minZoom: 10.0,
-              maxZoom: 17.5,
+              maxZoom: 15.0,
               onMapEvent: _onMapEvent,
               backgroundColor: mapBg,
             ),
@@ -472,7 +472,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                     final cam = _mapController.camera;
                     _mapController.move(
                       cam.center,
-                      (cam.zoom + 1.0).clamp(10.0, 17.5).toDouble(),
+                      (cam.zoom + 1.0).clamp(10.0, 15.0).toDouble(),
                     );
                   } catch (_) {}
                 },
@@ -487,7 +487,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                     final cam = _mapController.camera;
                     _mapController.move(
                       cam.center,
-                      (cam.zoom - 1.0).clamp(10.0, 17.5).toDouble(),
+                      (cam.zoom - 1.0).clamp(10.0, 15.0).toDouble(),
                     );
                   } catch (_) {}
                 },

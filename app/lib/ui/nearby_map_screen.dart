@@ -862,8 +862,8 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                   options: MapOptions(
                     initialCenter: _center,
                     initialZoom: _zoom,
-                    minZoom: 9.0,
-                    maxZoom: 19.0,
+                    minZoom: 10.0,
+                    maxZoom: 15.0,
                     onMapEvent: _onMapEvent,
                   ),
                   children: [
@@ -875,7 +875,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                         tileProviders: TileProviders({
                           'protomaps': _pmTilesProvider!,
                         }),
-                        maximumZoom: 18,
+                        maximumZoom: 15,
                       )
                     else if (widget.enableTiles && activeTileProvider != null)
                       TileLayer(
@@ -1046,7 +1046,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                         key: const Key('nearby_zoom_in'),
                         icon: Icons.add,
                         onPressed: () {
-                          final next = math.min(19.0, _zoom + 1.0);
+                          final next = math.min(15.0, _zoom + 1.0);
                           _reclusterTo(_center, next);
                         },
                       ),
@@ -1055,7 +1055,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                         key: const Key('nearby_zoom_out'),
                         icon: Icons.remove,
                         onPressed: () {
-                          final next = math.max(9.0, _zoom - 1.0);
+                          final next = math.max(10.0, _zoom - 1.0);
                           _reclusterTo(_center, next);
                         },
                       ),

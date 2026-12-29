@@ -62,6 +62,11 @@ const List<Object> _kZhPrimaryTextField = <Object>[
   <String>['get', 'name'],
 ];
 
+/// Highest native zoom available in `hk_z10_z15.pmtiles`. All map surfaces
+/// cap `maxZoom` here so zooming never drops into an empty grid fallback.
+const double kOfflineMapMaxZoom = 15.0;
+const int kOfflineMapTileMaxZoom = 15;
+
 Theme _buildCleanLabelLayers({required bool isDark}) {
   final roadText = isDark ? '#E5E7EB' : '#1F2937';
   final roadHalo = isDark ? '#111827' : '#FFFFFF';
@@ -81,18 +86,20 @@ Theme _buildCleanLabelLayers({required bool isDark}) {
         'type': 'symbol',
         'source': 'protomaps',
         'source-layer': 'roads',
-        'minzoom': 13,
+        'minzoom': 14.5,
         'filter': <Object>['in', 'kind', 'minor_road', 'other', 'path'],
         'layout': <String, dynamic>{
           'symbol-placement': 'line',
+          'symbol-spacing': 320,
           'text-field': _kZhPrimaryTextField,
-          'text-size': 11,
+          'text-size': 10.5,
+          'text-padding': 8,
           'text-max-angle': 30,
         },
         'paint': <String, dynamic>{
           'text-color': roadText,
           'text-halo-color': roadHalo,
-          'text-halo-width': 1.5,
+          'text-halo-width': 0.9,
         },
       },
       <String, dynamic>{
@@ -100,18 +107,20 @@ Theme _buildCleanLabelLayers({required bool isDark}) {
         'type': 'symbol',
         'source': 'protomaps',
         'source-layer': 'roads',
-        'minzoom': 11,
+        'minzoom': 12,
         'filter': <Object>['in', 'kind', 'highway', 'major_road'],
         'layout': <String, dynamic>{
           'symbol-placement': 'line',
+          'symbol-spacing': 300,
           'text-field': _kZhPrimaryTextField,
-          'text-size': 12,
+          'text-size': 11.5,
+          'text-padding': 8,
           'text-max-angle': 30,
         },
         'paint': <String, dynamic>{
           'text-color': roadText,
           'text-halo-color': roadHalo,
-          'text-halo-width': 1.8,
+          'text-halo-width': 1.0,
         },
       },
       <String, dynamic>{
@@ -131,12 +140,13 @@ Theme _buildCleanLabelLayers({required bool isDark}) {
         ],
         'layout': <String, dynamic>{
           'text-field': _kZhPrimaryTextField,
-          'text-size': 12,
+          'text-size': 11.5,
+          'text-padding': 10,
         },
         'paint': <String, dynamic>{
           'text-color': waterText,
           'text-halo-color': waterHalo,
-          'text-halo-width': 1.2,
+          'text-halo-width': 0.9,
         },
       },
       <String, dynamic>{
@@ -144,7 +154,7 @@ Theme _buildCleanLabelLayers({required bool isDark}) {
         'type': 'symbol',
         'source': 'protomaps',
         'source-layer': 'places',
-        'minzoom': 11,
+        'minzoom': 12,
         'filter': <Object>[
           'in',
           'kind',
@@ -156,12 +166,13 @@ Theme _buildCleanLabelLayers({required bool isDark}) {
         ],
         'layout': <String, dynamic>{
           'text-field': _kZhPrimaryTextField,
-          'text-size': 12,
+          'text-size': 11.5,
+          'text-padding': 8,
         },
         'paint': <String, dynamic>{
           'text-color': subplaceText,
           'text-halo-color': placeHalo,
-          'text-halo-width': 1.6,
+          'text-halo-width': 1.0,
         },
       },
       <String, dynamic>{
@@ -173,12 +184,13 @@ Theme _buildCleanLabelLayers({required bool isDark}) {
         'filter': <Object>['in', 'kind', 'locality', 'town', 'city'],
         'layout': <String, dynamic>{
           'text-field': _kZhPrimaryTextField,
-          'text-size': 14,
+          'text-size': 13.5,
+          'text-padding': 10,
         },
         'paint': <String, dynamic>{
           'text-color': placeText,
           'text-halo-color': placeHalo,
-          'text-halo-width': 2.0,
+          'text-halo-width': 1.2,
         },
       },
     ],

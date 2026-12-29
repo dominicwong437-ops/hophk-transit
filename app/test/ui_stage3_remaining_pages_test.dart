@@ -221,7 +221,7 @@ void main() {
       expect(find.text('通知與提醒'), findsOneWidget);
       expect(find.text('提醒管理'), findsOneWidget);
       expect(find.byKey(const Key('settings_notif_status')), findsOneWidget);
-      expect(find.byKey(const Key('settings_exact_alarm_status')), findsOneWidget);
+      expect(find.byKey(const Key('settings_exact_alarm_status')), findsNothing);
       expect(find.text('離線地圖及資料'), findsWidgets);
 
       // Scroll to lower grouped sections.

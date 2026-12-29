@@ -149,9 +149,16 @@ class RoutingConfig {
     this.inVehicleSpeedMpsByMode = defaultInVehicleSpeedMps,
     this.dwellSecPerStop = 20,
     this.boardingPenaltySec = 15,
-    this.boardingInconvenienceSec = 210,
+    this.boardingInconvenienceSec = 180,
     this.sameSystemTransferPenaltySec = 180,
     this.crossModeTransferPenaltySec = 300,
+    this.maxBoardingPlusTransferPenaltySec = 360,
+    this.shortRideDistanceMeters = 650.0,
+    this.shortRideMaxWalkMinutes = 9.0,
+    this.shortRidePenaltySec = 360,
+    this.shortRideHighFarePenaltySec = 480,
+    this.shortRideHighFareCents = 1200,
+    this.fareWeightSecPerDollar = 15,
     this.shortWalkDominanceMeters = 800.0,
     this.shortWalkMinSavingsSec = 240,
     this.lowFrequencyHeadwayThresholdSec = 1200,
@@ -218,6 +225,13 @@ class RoutingConfig {
   final int boardingInconvenienceSec;
   final int sameSystemTransferPenaltySec;
   final int crossModeTransferPenaltySec;
+  final int maxBoardingPlusTransferPenaltySec;
+  final double shortRideDistanceMeters;
+  final double shortRideMaxWalkMinutes;
+  final int shortRidePenaltySec;
+  final int shortRideHighFarePenaltySec;
+  final int shortRideHighFareCents;
+  final int fareWeightSecPerDollar;
   final double shortWalkDominanceMeters;
   final int shortWalkMinSavingsSec;
   final int lowFrequencyHeadwayThresholdSec;
@@ -635,6 +649,7 @@ class TransitLeg extends JourneyLeg {
     this.deluxeFareCents,
     this.deluxeConcessionExcluded = false,
     this.upperDeckFareCents,
+    this.rideDistanceMeters,
     this.timeLabel = TimeLabel.estimated,
   });
 
@@ -682,6 +697,9 @@ class TransitLeg extends JourneyLeg {
   final int? deluxeFareCents;
   final bool deluxeConcessionExcluded;
   final int? upperDeckFareCents;
+
+  /// Along-route cumulative hop distance in meters (sum of consecutive stop segments).
+  final double? rideDistanceMeters;
   final TimeLabel timeLabel;
 
   @override
@@ -892,6 +910,7 @@ class RoutingResult {
     required this.itineraries,
     required this.stats,
     this.fallbackItineraries = const [],
+    this.isTruncated = false,
   });
 
   final List<JourneyItinerary> itineraries;
@@ -899,4 +918,7 @@ class RoutingResult {
 
   /// Isolated fallback itineraries (e.g. dominated higher-fare AEL/cross-harbour options).
   final List<JourneyItinerary> fallbackItineraries;
+
+  /// True when the per-round search expansion budget truncated the frontier.
+  final bool isTruncated;
 }

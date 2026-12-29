@@ -3,6 +3,46 @@ import 'package:material_ui/material_ui.dart';
 import '../../routing/ferry_variant_logic.dart';
 import '../theme/hophk_theme.dart';
 
+/// Single-source resolved clocks for an itinerary transit leg (PLAN-11).
+class LegTimelineClocks {
+  const LegTimelineClocks({
+    required this.boardClock,
+    required this.alightClock,
+    required this.effectiveWaitSec,
+  });
+
+  final DateTime boardClock;
+  final DateTime alightClock;
+  final int effectiveWaitSec;
+}
+
+/// Resolves board/alight clocks and wait seconds from a single source (PLAN-11).
+/// Enforces `boardClock = max(arriveStopClock, catchableEtaClock)` when a live
+/// catchable ETA is available, and `alightClock = boardClock + rideSec`.
+LegTimelineClocks resolveLegTimelineClocks({
+  required DateTime arriveStopClock,
+  required DateTime? catchableEtaClock,
+  required int fallbackWaitSec,
+  required int rideSec,
+}) {
+  final safeRideSec = rideSec < 0 ? 0 : rideSec;
+  final safeFallbackWaitSec = fallbackWaitSec < 0 ? 0 : fallbackWaitSec;
+  final DateTime boardClock;
+  if (catchableEtaClock != null) {
+    boardClock = catchableEtaClock.isAfter(arriveStopClock)
+        ? catchableEtaClock
+        : arriveStopClock;
+  } else {
+    boardClock = arriveStopClock.add(Duration(seconds: safeFallbackWaitSec));
+  }
+  final rawWaitSec = boardClock.difference(arriveStopClock).inSeconds;
+  return LegTimelineClocks(
+    boardClock: boardClock,
+    alightClock: boardClock.add(Duration(seconds: safeRideSec)),
+    effectiveWaitSec: rawWaitSec < 0 ? 0 : rawWaitSec,
+  );
+}
+
 /// Compact leg strip segment for collapsed & expanded itinerary cards (S24-Fix-1c).
 ///
 /// Strict rules:

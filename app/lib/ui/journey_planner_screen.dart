@@ -1063,7 +1063,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 child: Padding(
                   padding: const EdgeInsets.all(18),
                   child: Text(
-                    '暫時找不到合適的路線，請嘗試調整起點、目的地或出發時間。',
+                    result.isTruncated
+                        ? '搜尋範圍已達上限，暫時未能找出合適的路線。請嘗試調整起點、目的地或出發時間。'
+                        : '暫時找不到合適的路線，請嘗試調整起點、目的地或出發時間。',
                     style: TextStyle(
                       color: Theme.of(context).brightness == Brightness.dark
                           ? HopHkDarkTokens.textSecondary
@@ -1562,13 +1564,17 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
               .where((t) => !t.isBefore(catchableThreshold))
               .toList(growable: false)
           : const <DateTime>[];
+      final firstBoardClocks = resolveLegTimelineClocks(
+        arriveStopClock: firstArriveStopTime,
+        catchableEtaClock:
+            catchableFirst.isNotEmpty ? catchableFirst.first : null,
+        fallbackWaitSec: firstTransit.waitSec,
+        rideSec: firstTransit.inVehicleSec,
+      );
+      final waitMin = (firstBoardClocks.effectiveWaitSec / 60).round();
       if (catchableFirst.isNotEmpty) {
-        final mins = (catchableFirst.first.difference(now).inSeconds / 60)
-            .round()
-            .clamp(0, 180);
-        countdownLabel = mins <= 1 ? '即將到站' : '$mins 分鐘後有車';
-      } else if (firstTransit.waitSec > 0) {
-        final waitMin = (firstTransit.waitSec / 60).round();
+        countdownLabel = waitMin <= 1 ? '即將到站' : '$waitMin 分鐘後有車';
+      } else if (firstBoardClocks.effectiveWaitSec > 0) {
         countdownLabel = waitMin <= 1 ? '即將開出' : '約 $waitMin 分鐘後有車';
       }
     }

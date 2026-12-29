@@ -404,19 +404,34 @@ class JourneyRouter {
     }
 
     // 3. Round-based expansion up to cfg.maxLegs transit legs.
+    const maxPlausibleSpeedMps = 85.0 / 3.6; // AEL cruise speed (admissible heuristic).
+    var searchTruncated = false;
+    double frontierHeuristicSec(_SearchState st) {
+      final stop = graph.stops[st.currentStopUid];
+      if (stop == null) return 0.0;
+      return bestDistToDest(stop.lat, stop.lon) / maxPlausibleSpeedMps;
+    }
+
     for (var round = 1; round <= cfg.maxLegs && frontier.isNotEmpty; round++) {
       final nextBuckets = <String, List<_SearchState>>{};
       var expandedThisRound = 0;
 
-      // Sort deterministically by elapsedSec so bounded expansion favors promising paths.
+      // A*-style destination-directed ordering favors states progressing toward destination.
       frontier.sort((a, b) {
-        final c = a.elapsedSec.compareTo(b.elapsedSec);
+        final fa = a.elapsedSec + frontierHeuristicSec(a);
+        final fb = b.elapsedSec + frontierHeuristicSec(b);
+        final c = fa.compareTo(fb);
         if (c != 0) return c;
+        final ec = a.elapsedSec.compareTo(b.elapsedSec);
+        if (ec != 0) return ec;
         return a.currentStopUid.compareTo(b.currentStopUid);
       });
 
       for (final state in frontier) {
-        if (expandedThisRound >= _maxTotalExpandedPerRound) break;
+        if (expandedThisRound >= _maxTotalExpandedPerRound) {
+          searchTruncated = true;
+          break;
+        }
         final boardStop = graph.stops[state.currentStopUid];
         if (boardStop == null) continue;
 
@@ -634,6 +649,7 @@ class JourneyRouter {
               }
             }
             scanStopForCorridors(fromStop);
+            expandedThisRound++;
 
             for (final targetRs in legTargets) {
               final targetStop = graph.stops[targetRs.stopUid];
@@ -901,6 +917,7 @@ class JourneyRouter {
                       disruptionWarnings: disEval.warnings,
                       disruptionDelaySec: disEval.delayPenaltySec,
                       isSuspended: disEval.isSuspended,
+                      rideDistanceMeters: cumLegMeters,
                     ),
                     inVehSec: inVehSec,
                     fareCents: legFare,
@@ -1001,6 +1018,7 @@ class JourneyRouter {
                       deluxeConcessionExcluded:
                           deluxeRow != null && deluxeRow.concessionEligible == false,
                       upperDeckFareCents: upperRow?.fareFullCents,
+                      rideDistanceMeters: cumLegMeters,
                     ),
                     inVehSec: math.max(30, vInVeh),
                     fareCents: vComputed.finalFareCents,
@@ -1024,7 +1042,6 @@ class JourneyRouter {
               final newPremium = state.hasPremiumRoute || isPremium;
 
               expandedStates++;
-              expandedThisRound++;
 
               // Record finished candidate if target stop can egress to destination.
               final egress = egressByStop[targetStop.stopUid];
@@ -1142,23 +1159,56 @@ class JourneyRouter {
       final warnings = <String>{};
       var hasSuspended = false;
 
-      // Boarding inconvenience (+3.5m default) discourages riding just to save 2-3m vs walk.
-      score += cfg.boardingInconvenienceSec;
-
       for (var i = 0; i < tLegs.length; i++) {
         final leg = tLegs[i];
         badges.addAll(leg.cautionBadges);
         warnings.addAll(leg.disruptionWarnings);
         if (leg.isSuspended) hasSuspended = true;
 
-        // Transfer inconvenience: same-system (+3m) vs cross-mode (+5m).
-        if (i > 0) {
+        // PLAN-11 boarding & transfer inconvenience:
+        // - First transit leg: 180s boarding inconvenience.
+        // - Each transfer: boarding (180s) + transfer (same-system 180s / cross-mode 300s),
+        //   capped at 360s combined so penalties never double-stack.
+        if (i == 0) {
+          score += cfg.boardingInconvenienceSec;
+        } else {
           final prev = tLegs[i - 1];
           final sameSystem = prev.mode.toLowerCase() == leg.mode.toLowerCase() &&
               prev.operatorCode.toUpperCase() == leg.operatorCode.toUpperCase();
-          score += sameSystem
+          final xferPenalty = sameSystem
               ? cfg.sameSystemTransferPenaltySec
               : cfg.crossModeTransferPenaltySec;
+          score += math.min(
+            cfg.maxBoardingPlusTransferPenaltySec,
+            cfg.boardingInconvenienceSec + xferPenalty,
+          );
+        }
+
+        // PLAN-11 short-ride penalty (along-route hop sum < 650m AND effective walk <= 9 min).
+        // Long 1-stop highway hops incur 0 penalty by construction.
+        final rideDistM = leg.rideDistanceMeters;
+        if (rideDistM != null && rideDistM < cfg.shortRideDistanceMeters) {
+          final bStop = graph.stops[leg.fromStopUid];
+          final aStop = graph.stops[leg.toStopUid];
+          if (bStop != null && aStop != null) {
+            final estWalk = walk.estimate(
+              fromId: bStop.stopUid,
+              fromLat: bStop.lat,
+              fromLon: bStop.lon,
+              toId: aStop.stopUid,
+              toLat: aStop.lat,
+              toLon: aStop.lon,
+              slopeFactor: cfg.slopeFactor,
+            );
+            if (estWalk.durationSec <= (cfg.shortRideMaxWalkMinutes * 60)) {
+              score += cfg.shortRidePenaltySec;
+              if (leg.fareKnown &&
+                  leg.fareCents != null &&
+                  leg.fareCents! >= cfg.shortRideHighFareCents) {
+                score += cfg.shortRideHighFarePenaltySec;
+              }
+            }
+          }
         }
 
         // Peak-hour road congestion (road modes only; weekday non-holiday peak).
@@ -1185,6 +1235,11 @@ class JourneyRouter {
 
         // Pre-evaluated active disruption delay penalty (avoids message-string rematching/double-count).
         score += leg.disruptionDelaySec;
+      }
+
+      // PLAN-11 fare weight: +15s per HK$1 of total fare.
+      if (it.fareStatus == FareStatus.known && it.totalFareCents != null) {
+        score += ((it.totalFareCents! / 100.0) * cfg.fareWeightSecPerDollar).round();
       }
 
       final directWalkDur = bestDirectWalk?.durationSec;
@@ -1276,19 +1331,70 @@ class JourneyRouter {
     dominatedPrimary.sort(_compareItineraries);
     fallbackItineraries.sort(_compareItineraries);
 
+    // PLAN-11 fallback pool cleanup:
+    // 1. Dedupe by route sequence (ignoring alight-stop-only differences, keeping ferry variant).
+    final fbBySeq = <String, JourneyItinerary>{};
+    for (final fb in fallbackItineraries) {
+      final seqSig = _routeSequenceSignature(fb);
+      final prev = fbBySeq[seqSig];
+      if (prev == null || _compareItineraries(fb, prev) < 0) {
+        fbBySeq[seqSig] = fb;
+      }
+    }
+    var cleanedFallbacks = fbBySeq.values.toList()..sort(_compareItineraries);
+
+    // 2. Drop fallback itineraries costing > 2.0x best primary fare AND not faster than best primary.
+    //    If dropping would empty the pool, keep the cheapest one.
+    if (pareto.isNotEmpty && cleanedFallbacks.isNotEmpty) {
+      final bestPrimaryFare = pareto
+          .where((it) => it.fareStatus == FareStatus.known && it.totalFareCents != null)
+          .map((it) => it.totalFareCents!)
+          .fold<int?>(null, (acc, v) => acc == null || v < acc ? v : acc);
+      final bestPrimaryTime = pareto.map((it) => it.totalTimeSec).reduce(math.min);
+      if (bestPrimaryFare != null) {
+        final filtered = cleanedFallbacks.where((it) {
+          final isTooExpensive = it.fareStatus == FareStatus.known &&
+              it.totalFareCents != null &&
+              it.totalFareCents! > bestPrimaryFare * 2;
+          final isNotFaster = it.totalTimeSec >= bestPrimaryTime;
+          return !(isTooExpensive && isNotFaster);
+        }).toList();
+        if (filtered.isNotEmpty) {
+          cleanedFallbacks = filtered;
+        } else {
+          cleanedFallbacks.sort((a, b) {
+            final af = a.totalFareCents ?? (1 << 30);
+            final bf = b.totalFareCents ?? (1 << 30);
+            final fc = af.compareTo(bf);
+            if (fc != 0) return fc;
+            return _compareItineraries(a, b);
+          });
+          cleanedFallbacks = [cleanedFallbacks.first];
+        }
+      }
+    }
+
     final top = <JourneyItinerary>[];
     final seenSigs = <String>{};
+    final seenRouteSeqs = <String>{};
     final firstTransitCounts = <String, int>{};
 
-    void addWithDiversity(List<JourneyItinerary> pool, {required int limit}) {
+    void addWithDiversity(
+      List<JourneyItinerary> pool, {
+      required int limit,
+      bool dedupeByRouteSeq = false,
+    }) {
       for (final cand in pool) {
         if (top.length >= limit) break;
         final sig = _itineraryLegSignature(cand);
+        final seqSig = _routeSequenceSignature(cand);
+        if (dedupeByRouteSeq && seenRouteSeqs.contains(seqSig)) continue;
         if (!seenSigs.contains(sig)) {
           final firstKey = _firstTransitKey(cand);
           final cnt = firstKey == null ? 0 : (firstTransitCounts[firstKey] ?? 0);
           if (firstKey != null && cnt >= 2) continue;
           seenSigs.add(sig);
+          seenRouteSeqs.add(seqSig);
           if (firstKey != null) {
             firstTransitCounts[firstKey] = cnt + 1;
           }
@@ -1299,9 +1405,14 @@ class JourneyRouter {
 
     // 1. Pareto frontier first, up to maxResults (10).
     addWithDiversity(pareto, limit: cfg.maxResults);
-    // 2. Backfill from dominated primary candidates ONLY until minResults (5).
+    // 2. Backfill from dominated primary candidates ONLY until minResults (5),
+    //    deduped by route sequence so alight-stop variants cannot fill min-5.
     if (top.length < cfg.minResults) {
-      addWithDiversity(dominatedPrimary, limit: cfg.minResults);
+      addWithDiversity(
+        dominatedPrimary,
+        limit: cfg.minResults,
+        dedupeByRouteSeq: true,
+      );
     }
     // 3. Backfill from non-excluded fallback pool if still < minResults (5);
     // keep dominated isHigherFareFallback (T13), isDisruptionDemoted (T14), and
@@ -1309,8 +1420,8 @@ class JourneyRouter {
     // whenever primary recommendations already exist.
     if (top.length < cfg.minResults) {
       final eligibleFallback = top.isEmpty
-          ? fallbackItineraries
-          : fallbackItineraries
+          ? cleanedFallbacks
+          : cleanedFallbacks
               .where(
                 (it) =>
                     !it.isHigherFareFallback &&
@@ -1318,13 +1429,18 @@ class JourneyRouter {
                     !it.isShortWalkDominated,
               )
               .toList(growable: false);
-      addWithDiversity(eligibleFallback, limit: cfg.minResults);
+      addWithDiversity(
+        eligibleFallback,
+        limit: cfg.minResults,
+        dedupeByRouteSeq: true,
+      );
     }
 
     sw.stop();
     return RoutingResult(
       itineraries: top,
-      fallbackItineraries: fallbackItineraries.take(cfg.maxResults).toList(growable: false),
+      fallbackItineraries: cleanedFallbacks.take(cfg.maxResults).toList(growable: false),
+      isTruncated: searchTruncated,
       stats: RoutingStats(
         elapsedMicros: sw.elapsedMicroseconds,
         expandedStates: expandedStates,
@@ -1433,6 +1549,20 @@ class JourneyRouter {
         .map(
           (l) =>
               '${l.operatorCode.toUpperCase()}:${l.routeCode.toUpperCase()}:${l.bound.toUpperCase()}:${l.fromStopUid}>${l.toStopUid}'
+              '${l.ferryVariantCode != null && l.ferryVariantCode!.isNotEmpty ? '#${l.ferryVariantCode!.toUpperCase()}' : ''}',
+        )
+        .join('|');
+  }
+
+  /// Route-sequence dedupe key ignoring board/alight stop differences while
+  /// preserving ferry variant codes (PLAN-11 fallback & min-5 backfill).
+  static String _routeSequenceSignature(JourneyItinerary it) {
+    final legs = it.transitLegs;
+    if (legs.isEmpty) return it.signature;
+    return legs
+        .map(
+          (l) =>
+              '${l.operatorCode.toUpperCase()}:${l.routeCode.toUpperCase()}:${l.bound.toUpperCase()}'
               '${l.ferryVariantCode != null && l.ferryVariantCode!.isNotEmpty ? '#${l.ferryVariantCode!.toUpperCase()}' : ''}',
         )
         .join('|');

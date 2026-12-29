@@ -951,16 +951,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                   const SizedBox(height: 8),
                   _buildTyphoonBanner(),
                 ],
-                if (activeIncidents.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  _DisruptionSummaryBanner(
-                    incidents: activeIncidents,
-                    attributionText: _disruptionSnapshot?.attributionText ??
-                        DisruptionSnapshot.defaultAttributionText,
-                  ),
-                  const SizedBox(height: 10),
-                ] else
-                  const SizedBox(height: 6),
+                const SizedBox(height: 6),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),

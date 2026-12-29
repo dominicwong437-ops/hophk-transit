@@ -67,18 +67,32 @@ class RouteSearchScreen extends StatefulWidget {
 class _RouteSearchScreenState extends State<RouteSearchScreen> {
   static const List<String> _operatorFilters = [
     'ALL',
-    'KMB',
-    'LWB',
-    'CTB',
-    'NLB',
+    'BUS',
     'GMB',
     'MTR',
-    'AEL',
     'LRT',
-    'MTR_BUS',
     'TRAM',
     'FERRY',
   ];
+
+  static String _modeFilterLabel(String code) => switch (code) {
+        'ALL' => '全部',
+        'BUS' => '巴士',
+        'GMB' => '小巴',
+        'MTR' => '港鐵',
+        'LRT' => '輕鐵',
+        'TRAM' => '電車',
+        'FERRY' => '渡輪',
+        _ => code,
+      };
+
+  static String _formatStopDistance(double meters) {
+    if (meters > 1000) {
+      return '${(meters / 1000).toStringAsFixed(1)} 公里';
+    }
+    final mins = (meters / 80).ceil().clamp(1, 99);
+    return '${meters.round()} 米 · 步行 $mins 分鐘';
+  }
 
   late final TextEditingController _searchController;
   late String _selectedOperator;
@@ -773,27 +787,35 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                       ),
                     )
                   : null;
+              final c = HopHkColors.of(context);
+              final routePrimary = (origZhDisp.isNotEmpty || destZhDisp.isNotEmpty)
+                  ? '$origZhDisp → $destZhDisp'
+                  : '$origEnDisp → $destEnDisp';
+              final routeSecondary = (origZhDisp.isNotEmpty || destZhDisp.isNotEmpty)
+                  ? '$origEnDisp → $destEnDisp'
+                  : '';
               final routeDetails = Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '$origEnDisp → $destEnDisp',
+                    routePrimary,
                     maxLines: large ? null : 1,
                     overflow: large ? null : TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
+                      color: c.textPrimary,
                     ),
                   ),
-                  if (origZhDisp.isNotEmpty || destZhDisp.isNotEmpty) ...[
+                  if (routeSecondary.isNotEmpty) ...[
                     const SizedBox(height: 2),
                     Text(
-                      '$origZhDisp → $destZhDisp',
+                      routeSecondary,
                       maxLines: large ? null : 1,
                       overflow: large ? null : TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12,
-                        color: Colors.grey.shade700,
+                        color: c.textSecondary,
                       ),
                     ),
                   ],
@@ -805,19 +827,15 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                       route.matchedStopName!.isNotEmpty) ...[
                     const SizedBox(height: 4),
                     Text(
-                      'Stop match: ${route.matchedStopName}',
+                      '途經車站：${route.matchedStopName}',
                       maxLines: large ? null : 1,
                       overflow: large ? null : TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
-                        color: Color(0xFF00796B),
+                        color: c.accentTeal,
                       ),
                     ),
-                  ],
-                  if (dirToggle != null) ...[
-                    const SizedBox(height: 4),
-                    dirToggle,
                   ],
                 ],
               );
@@ -826,15 +844,20 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                 routeCode: route.routeCode,
                 compact: true,
               );
+              const fareText = '車費未提供';
               final etaChip = EtaStatusChip(
                 status: route.supportsLiveEta
                     ? EtaStatus.live
                     : EtaStatus.staticOnly,
-                labelOverride: route.supportsLiveEta ? 'ETA' : 'Static',
+                labelOverride: route.supportsLiveEta ? '即時' : '班次',
               );
               final boundText = Text(
-                route.boundLabel,
-                style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                fareText,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: c.textSecondary,
+                ),
               );
               if (large) {
                 return Column(

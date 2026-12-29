@@ -40,24 +40,178 @@ const List<String> kRequiredBasemapLayerIds = [
   'places_locality',
 ];
 
+/// Layer IDs whose Protomaps v4 `symbol` definitions are replaced with clean
+/// `ThemeReader`-parsed layers using `coalesce(name:zh-Hant, name:zh, name)`
+/// and system default font fallback (no missing `"Noto Sans Regular"`).
+const Set<String> _kReplacedLabelLayerIds = {
+  'roads_labels_minor',
+  'roads_labels_major',
+  'places_subplace',
+  'places_locality',
+  'places_region',
+  'places_country',
+  'water_label_ocean',
+  'water_label_lakes',
+  'water_waterway_label',
+};
+
+const List<Object> _kZhPrimaryTextField = <Object>[
+  'coalesce',
+  <String>['get', 'name:zh-Hant'],
+  <String>['get', 'name:zh'],
+  <String>['get', 'name'],
+];
+
+Theme _buildCleanLabelLayers({required bool isDark}) {
+  final roadText = isDark ? '#E5E7EB' : '#1F2937';
+  final roadHalo = isDark ? '#111827' : '#FFFFFF';
+  final placeText = isDark ? '#F3F4F6' : '#111827';
+  final placeHalo = isDark ? '#0F172A' : '#FFFFFF';
+  final subplaceText = isDark ? '#CBD5E1' : '#334155';
+  final waterText = isDark ? '#7DD3FC' : '#0369A1';
+  final waterHalo = isDark ? '#0F172A' : '#E0F2FE';
+
+  return ThemeReader().read(<String, dynamic>{
+    'version': 8,
+    'id': isDark ? 'hophk_labels_dark' : 'hophk_labels_light',
+    'sources': <String, dynamic>{},
+    'layers': <Map<String, dynamic>>[
+      <String, dynamic>{
+        'id': 'roads_labels_minor',
+        'type': 'symbol',
+        'source': 'protomaps',
+        'source-layer': 'roads',
+        'minzoom': 13,
+        'filter': <Object>['in', 'kind', 'minor_road', 'other', 'path'],
+        'layout': <String, dynamic>{
+          'symbol-placement': 'line',
+          'text-field': _kZhPrimaryTextField,
+          'text-size': 11,
+          'text-max-angle': 30,
+        },
+        'paint': <String, dynamic>{
+          'text-color': roadText,
+          'text-halo-color': roadHalo,
+          'text-halo-width': 1.5,
+        },
+      },
+      <String, dynamic>{
+        'id': 'roads_labels_major',
+        'type': 'symbol',
+        'source': 'protomaps',
+        'source-layer': 'roads',
+        'minzoom': 11,
+        'filter': <Object>['in', 'kind', 'highway', 'major_road'],
+        'layout': <String, dynamic>{
+          'symbol-placement': 'line',
+          'text-field': _kZhPrimaryTextField,
+          'text-size': 12,
+          'text-max-angle': 30,
+        },
+        'paint': <String, dynamic>{
+          'text-color': roadText,
+          'text-halo-color': roadHalo,
+          'text-halo-width': 1.8,
+        },
+      },
+      <String, dynamic>{
+        'id': 'water_label_ocean',
+        'type': 'symbol',
+        'source': 'protomaps',
+        'source-layer': 'water',
+        'minzoom': 10,
+        'filter': <Object>[
+          'in',
+          'kind',
+          'ocean',
+          'sea',
+          'bay',
+          'strait',
+          'water',
+        ],
+        'layout': <String, dynamic>{
+          'text-field': _kZhPrimaryTextField,
+          'text-size': 12,
+        },
+        'paint': <String, dynamic>{
+          'text-color': waterText,
+          'text-halo-color': waterHalo,
+          'text-halo-width': 1.2,
+        },
+      },
+      <String, dynamic>{
+        'id': 'places_subplace',
+        'type': 'symbol',
+        'source': 'protomaps',
+        'source-layer': 'places',
+        'minzoom': 11,
+        'filter': <Object>[
+          'in',
+          'kind',
+          'neighbourhood',
+          'suburb',
+          'quarter',
+          'hamlet',
+          'village',
+        ],
+        'layout': <String, dynamic>{
+          'text-field': _kZhPrimaryTextField,
+          'text-size': 12,
+        },
+        'paint': <String, dynamic>{
+          'text-color': subplaceText,
+          'text-halo-color': placeHalo,
+          'text-halo-width': 1.6,
+        },
+      },
+      <String, dynamic>{
+        'id': 'places_locality',
+        'type': 'symbol',
+        'source': 'protomaps',
+        'source-layer': 'places',
+        'minzoom': 10,
+        'filter': <Object>['in', 'kind', 'locality', 'town', 'city'],
+        'layout': <String, dynamic>{
+          'text-field': _kZhPrimaryTextField,
+          'text-size': 14,
+        },
+        'paint': <String, dynamic>{
+          'text-color': placeText,
+          'text-halo-color': placeHalo,
+          'text-halo-width': 2.0,
+        },
+      },
+    ],
+  });
+}
+
 /// Builds a decluttered Protomaps v4 vector style [Theme] with ONLY shop &
 /// commercial POI layers (`pois`) removed, preserving land, water, parks,
 /// buildings, roads, and street/district/place labels clearly in both light
 /// and dark mode.
+///
+/// Road, water, and place symbol layers are rebuilt via [ThemeReader] using
+/// `coalesce(name:zh-Hant, name:zh, name)` and system font fallback so
+/// `vector_tile_renderer` 6.1.0 renders Traditional Chinese labels on Android
+/// Skia instead of dropping Protomaps v4's `pgf:name` / `"Noto Sans Regular"`
+/// symbol layers.
 Theme buildDeclutteredProtomapsTheme({
   Theme? baseTheme,
   Brightness brightness = Brightness.light,
 }) {
+  final isDark = brightness == Brightness.dark;
   final base = baseTheme ??
-      (brightness == Brightness.dark
-          ? ProtomapsThemes.darkV4()
-          : ProtomapsThemes.lightV4());
+      (isDark ? ProtomapsThemes.darkV4() : ProtomapsThemes.lightV4());
   final filtered = base.layers
-      .where((layer) => !isExcludedPoiLayerId(layer.id))
-      .toList(growable: false);
+      .where((layer) =>
+          !isExcludedPoiLayerId(layer.id) &&
+          !_kReplacedLabelLayerIds.contains(layer.id))
+      .toList(growable: true);
+  filtered.addAll(_buildCleanLabelLayers(isDark: isDark).layers);
   return Theme(
     id: '${base.id}_no_pois',
     version: base.version,
-    layers: filtered,
+    layers: List.unmodifiable(filtered),
   );
 }
+

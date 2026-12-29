@@ -274,6 +274,9 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
     final unselectedFg = _contrastTextColor(widget.lineColor);
 
     final markers = <Marker>[];
+    final regularMarkers = <Marker>[];
+    final priorityMarkers = <Marker>[];
+    final placedPoints = <LatLng>[];
     if (widget.stops.isNotEmpty) {
       for (final entry in widget.stops) {
         final isBoarding = widget.boardingStopUid != null &&
@@ -310,11 +313,25 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
                 ? '落 ${entry.seq}'
                 : '${entry.seq}';
 
-        markers.add(
-          Marker(
-            point: LatLng(entry.stop.lat, entry.stop.lon),
-            width: width,
-            height: height,
+        // A10: Prevent overlapping terminus / circular start-end collisions.
+        var point = LatLng(entry.stop.lat, entry.stop.lon);
+        var overlapCount = 0;
+        for (final prev in placedPoints) {
+          if ((prev.latitude - point.latitude).abs() < 0.00025 &&
+              (prev.longitude - point.longitude).abs() < 0.00025) {
+            overlapCount++;
+          }
+        }
+        placedPoints.add(point);
+        final dx = overlapCount == 0 ? 0.0 : (overlapCount.isOdd ? 14.0 : -14.0);
+        final dy = overlapCount == 0 ? 0.0 : -10.0;
+
+        final marker = Marker(
+          point: point,
+          width: width,
+          height: height,
+          child: Transform.translate(
+            offset: Offset(dx, dy),
             child: GestureDetector(
               key: Key('route_map_stop_marker_${entry.seq}'),
               onTap: () => widget.onStopSelected?.call(entry.seq),
@@ -353,7 +370,15 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
             ),
           ),
         );
+        if (isSelected || isSpecial) {
+          priorityMarkers.add(marker);
+        } else {
+          regularMarkers.add(marker);
+        }
       }
+      markers
+        ..addAll(regularMarkers)
+        ..addAll(priorityMarkers);
     } else {
       markers.addAll([
         Marker(

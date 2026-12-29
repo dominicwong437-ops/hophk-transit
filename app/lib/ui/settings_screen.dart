@@ -15,7 +15,7 @@ import 'theme/hophk_theme.dart';
 /// Unified Settings Hub (UI Stage 3 / 4 / 4b).
 ///
 /// iOS-style grouped cards containing:
-/// 1. 通知與提醒 — 提醒管理 (Reminders), 通知權限, 精準鬧鐘權限.
+/// 1. 通知與提醒 — 提醒管理 (Reminders), 通知權限.
 /// 2. 離線地圖及資料 — 自動更新資料, PMTiles z10–z15 & SQLite Schema v3 updater.
 /// 3. 步行與顯示 — 開啟 GPS 定位, 步行速度, 字體大小, 外觀主題, 還原規劃預設值.
 /// 4. 關於與授權 — CSDI TNC cl.3, OpenStreetMap/Protomaps ODbL, open-data notices.
@@ -291,59 +291,6 @@ class _SettingsScreenState extends State<SettingsScreen>
                     ),
                   ),
                 ),
-                const SizedBox(height: 8),
-                Card(
-                  key: const Key('settings_exact_alarm_card'),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(Icons.alarm_outlined),
-                            const SizedBox(width: 10),
-                            const Expanded(
-                              child: Text(
-                                '精準鬧鐘權限',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                            ),
-                            Text(
-                              _exactAlarmGranted ? 'Allowed' : 'Not allowed',
-                              key: const Key('settings_exact_alarm_status'),
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: _exactAlarmGranted
-                                    ? const Color(0xFF15803D)
-                                    : const Color(0xFFB45309),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          _exactAlarmGranted
-                              ? '出門提醒可於準確時間觸發。'
-                              : '未授權時將改用約略時間排程。',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: HopHkColors.of(context).textSecondary,
-                          ),
-                        ),
-                        if (!_exactAlarmGranted) ...[
-                          const SizedBox(height: 10),
-                          OutlinedButton.icon(
-                            key: const Key('settings_exact_alarm_open_button'),
-                            onPressed: _openExactAlarmSettings,
-                            icon: const Icon(Icons.settings_outlined),
-                            label: const Text('開啟鬧鐘設定'),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
                 const SizedBox(height: 20),
                 const _SectionHeader('離線地圖及資料'),
                 Card(
@@ -352,10 +299,16 @@ class _SettingsScreenState extends State<SettingsScreen>
                     children: [
                       ListTile(
                         key: const Key('settings_offline_map_data_tile'),
-                        leading: const Icon(Icons.download_for_offline_outlined),
-                        title: const Text(
+                        leading: Icon(
+                          Icons.download_for_offline_outlined,
+                          color: HopHkColors.of(context).accentTeal,
+                        ),
+                        title: Text(
                           '離線地圖及資料',
-                          style: TextStyle(fontWeight: FontWeight.w600),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: HopHkColors.of(context).textPrimary,
+                          ),
                         ),
                         subtitle: Text(
                           ver != null
@@ -366,7 +319,10 @@ class _SettingsScreenState extends State<SettingsScreen>
                             color: HopHkColors.of(context).textSecondary,
                           ),
                         ),
-                        trailing: const Icon(Icons.chevron_right_rounded),
+                        trailing: Icon(
+                          Icons.chevron_right_rounded,
+                          color: HopHkColors.of(context).textSecondary,
+                        ),
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) => OfflineMapDataScreen(

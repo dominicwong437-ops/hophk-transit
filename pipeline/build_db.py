@@ -824,6 +824,8 @@ def evaluate_gates(
     gz_max_bytes: int = GZ_MAX_BYTES,
     max_cluster_diam_m: float = CLUSTER_DIAMETER_MAX_M,
     rail_coord_coverage_below_threshold: list[dict[str, Any]] | None = None,
+    waypoints_gate_status: dict[str, Any] | None = None,
+    fare_gate_status: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Run all fail-closed T9 quality gates and return structured results."""
     gates: list[dict[str, Any]] = []
@@ -1138,6 +1140,22 @@ def evaluate_gates(
         {"below_threshold": below},
     )
 
+    # 17. waypoints_shape_integrity (DATA-4: fail-closed on missing/corrupt seed or count mismatch)
+    if waypoints_gate_status is not None:
+        record(
+            "waypoints_shape_integrity",
+            bool(waypoints_gate_status.get("passed", False)),
+            waypoints_gate_status,
+        )
+
+    # 18. td_gtfs_fares_populated (DATA-4: fail-closed when inserted_rows == 0 on live-shaped input)
+    if fare_gate_status is not None:
+        record(
+            "td_gtfs_fares_populated",
+            bool(fare_gate_status.get("passed", False)),
+            fare_gate_status,
+        )
+
     return gates
 
 
@@ -1202,6 +1220,7 @@ def build_database(
     route_shape_seed_path: Path | None = None,
     csdi_fb_geojson_path: Path | None = None,
     csdi_gmb_geojson_path: Path | None = None,
+    waypoints_seed_path: Path | None = None,
 ) -> dict[str, Any]:
     """Build SQLite DB atomically, run gates, write gzip + manifest (dry-run by default; prod via prod=True)."""
     if prod and allow_quarantine:
@@ -1320,6 +1339,21 @@ def build_database(
         gtfs_en_dir = fixtures_dir / "gtfs_en"
         fare_rep = apply_td_gtfs_fares_to_sqlite(conn, gtfs_en_dir)
         fare_rows_inserted = int(fare_rep.get("inserted_rows", 0))
+        fare_parse_stats = fare_rep.get("parse_stats") or {}
+        fare_rules_ok = int(fare_parse_stats.get("fare_rules_ok", 0))
+        fare_gate_passed = True
+        fare_gate_error: str | None = None
+        if (prod or fare_rules_ok > 0) and fare_rows_inserted == 0:
+            fare_gate_passed = False
+            fare_gate_error = "zero_inserted_on_live_shaped_input"
+        fare_gate_status: dict[str, Any] = {
+            "passed": fare_gate_passed,
+            "inserted_rows": fare_rows_inserted,
+            "fare_rules_ok": fare_rules_ok,
+            "exceptions_count": sum(len(v) for v in (fare_rep.get("exceptions") or {}).values()),
+            "prod": bool(prod),
+            **({"error": fare_gate_error} if fare_gate_error else {}),
+        }
         conn.execute(
             """
             INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
@@ -1329,7 +1363,7 @@ def build_database(
         )
         print(
             f"[build_db] td_gtfs_fares inserted_rows={fare_rows_inserted} "
-            f"exceptions={sum(len(v) for v in (fare_rep.get('exceptions') or {}).values())}",
+            f"exceptions={fare_gate_status['exceptions_count']}",
             flush=True,
         )
 
@@ -1603,19 +1637,36 @@ def build_database(
                         ("route_shape_degraded", dv, built_at, 0),
                     )
 
-        # DATA-3 Item 3: Overlay fit-guarded hkbus/route-waypoints seed
+        # DATA-3/DATA-4: Overlay fit-guarded hkbus/route-waypoints seed
         # (Doll GPL-2.0 exception 2026-12-29) onto schematic/missing rows ONLY;
-        # never overrides genuine CSDI polylines.
-        wp_seed_path = REPO_ROOT / "pipeline" / "data" / "waypoints_shape_seed.json"
-        if wp_seed_path.is_file():
+        # never overrides genuine CSDI polylines. FAIL-CLOSED build gate!
+        wp_seed_path = (
+            Path(waypoints_seed_path)
+            if waypoints_seed_path is not None
+            else (REPO_ROOT / "pipeline" / "data" / "waypoints_shape_seed.json")
+        )
+        waypoints_gate_status: dict[str, Any] = {
+            "passed": False,
+            "path": str(wp_seed_path),
+            "expected_active": 0,
+            "applied": 0,
+        }
+        if not wp_seed_path.is_file():
+            waypoints_gate_status["error"] = "missing_seed"
+        else:
             try:
                 wp_payload = json.loads(wp_seed_path.read_text(encoding="utf-8"))
-                wp_rows = wp_payload.get("rows") or []
-                wp_applied = 0
+                if not isinstance(wp_payload, dict) or not isinstance(wp_payload.get("rows"), list):
+                    raise ValueError("corrupt_seed_structure")
+                wp_rows = wp_payload["rows"]
                 active_uids = {
                     row[0] for row in conn.execute("SELECT route_uid FROM route WHERE active = 1").fetchall()
                 }
+                expected_active = 0
+                wp_applied = 0
                 for item in wp_rows:
+                    if not isinstance(item, dict):
+                        raise ValueError("corrupt_seed_row")
                     uid = item.get("route_uid")
                     if not uid or uid not in active_uids:
                         continue
@@ -1625,6 +1676,7 @@ def build_database(
                     ).fetchone()
                     if cur_st is not None and cur_st[0] == "csdi":
                         continue
+                    expected_active += 1
                     conn.execute(
                         """
                         INSERT OR REPLACE INTO route_shape (route_uid, polyline, source_type, point_count, length_m)
@@ -1645,13 +1697,21 @@ def build_database(
                     """,
                     ("waypoints_shape", dv, built_at, wp_applied),
                 )
+                waypoints_gate_status.update({
+                    "passed": wp_applied == expected_active,
+                    "expected_active": expected_active,
+                    "applied": wp_applied,
+                })
+                if wp_applied != expected_active:
+                    waypoints_gate_status["error"] = "applied_count_mismatch"
                 print(
-                    f"[build_db] waypoints_shape source=hkbus/route-waypoints applied={wp_applied}",
+                    f"[build_db] waypoints_shape source=hkbus/route-waypoints applied={wp_applied} expected={expected_active}",
                     file=sys.stderr,
                 )
             except Exception as exc:
+                waypoints_gate_status["error"] = f"corrupt_seed:{str(exc)[:200]}"
                 print(
-                    f"[build_db] WARNING: waypoints_shape supplement degraded: {str(exc)[:200]}",
+                    f"[build_db] ERROR: waypoints_shape gate failed: {waypoints_gate_status['error']}",
                     file=sys.stderr,
                 )
         rebuild_search_and_spatial_indexes(conn)
@@ -1684,6 +1744,8 @@ def build_database(
                 raw_max_bytes=raw_max_bytes,
                 gz_max_bytes=gz_max_bytes,
                 rail_coord_coverage_below_threshold=rail_coord_coverage_below_threshold,
+                waypoints_gate_status=waypoints_gate_status,
+                fare_gate_status=fare_gate_status,
             )
             table_counts = _collect_table_counts(check_conn)
             op_route_counts = dict(

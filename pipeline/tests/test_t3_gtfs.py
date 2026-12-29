@@ -59,7 +59,9 @@ def test_gtfs_etl_allowlist_joint_and_quarantine() -> None:
     assert report["table_counts"]["fare_stage"] == 0
     assert "KMB" in report["fare_stage_summary"]
     assert report["fare_stage_summary"]["KMB"]["routes_with_fare_rules"] == 1
-    assert report["fare_stage_summary"]["CTB"]["routes_missing_fare_rules"] == 1
+    assert report["fare_stage_summary"]["CTB"]["routes_with_fare_rules"] == 1
+    assert report["fare_stage_summary"]["CTB"]["routes_missing_fare_rules"] == 0
+    assert report["fare_stage_summary"]["LRTFeeder"]["routes_missing_fare_rules"] == 1
 
     conn.close()
 

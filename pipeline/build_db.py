@@ -1364,6 +1364,7 @@ def build_database(
         print(
             f"[build_db] td_gtfs_fares inserted_rows={fare_rows_inserted} "
             f"exceptions={fare_gate_status['exceptions_count']}",
+            file=sys.stderr,
             flush=True,
         )
 

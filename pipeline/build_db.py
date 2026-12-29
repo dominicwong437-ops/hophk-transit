@@ -1602,6 +1602,58 @@ def build_database(
                         """,
                         ("route_shape_degraded", dv, built_at, 0),
                     )
+
+        # DATA-3 Item 3: Overlay fit-guarded hkbus/route-waypoints seed
+        # (Doll GPL-2.0 exception 2026-12-29) onto schematic/missing rows ONLY;
+        # never overrides genuine CSDI polylines.
+        wp_seed_path = REPO_ROOT / "pipeline" / "data" / "waypoints_shape_seed.json"
+        if wp_seed_path.is_file():
+            try:
+                wp_payload = json.loads(wp_seed_path.read_text(encoding="utf-8"))
+                wp_rows = wp_payload.get("rows") or []
+                wp_applied = 0
+                active_uids = {
+                    row[0] for row in conn.execute("SELECT route_uid FROM route WHERE active = 1").fetchall()
+                }
+                for item in wp_rows:
+                    uid = item.get("route_uid")
+                    if not uid or uid not in active_uids:
+                        continue
+                    cur_st = conn.execute(
+                        "SELECT source_type FROM route_shape WHERE route_uid = ?",
+                        (uid,),
+                    ).fetchone()
+                    if cur_st is not None and cur_st[0] == "csdi":
+                        continue
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO route_shape (route_uid, polyline, source_type, point_count, length_m)
+                        VALUES (?, ?, 'waypoints', ?, ?)
+                        """,
+                        (
+                            uid,
+                            item["polyline"],
+                            int(item["point_count"]),
+                            float(item["length_m"]) if item.get("length_m") is not None else None,
+                        ),
+                    )
+                    wp_applied += 1
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+                    VALUES (?, ?, ?, ?, 0)
+                    """,
+                    ("waypoints_shape", dv, built_at, wp_applied),
+                )
+                print(
+                    f"[build_db] waypoints_shape source=hkbus/route-waypoints applied={wp_applied}",
+                    file=sys.stderr,
+                )
+            except Exception as exc:
+                print(
+                    f"[build_db] WARNING: waypoints_shape supplement degraded: {str(exc)[:200]}",
+                    file=sys.stderr,
+                )
         rebuild_search_and_spatial_indexes(conn)
         conn.execute("PRAGMA journal_mode = DELETE;")
         conn.commit()

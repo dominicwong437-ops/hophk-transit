@@ -1,0 +1,1144 @@
+{
+  "schema_version": 1,
+  "upstream_repo": "hkbus/route-waypoints",
+  "pinned_commit": "62c6fb7b081ce02ba11d7c15eaad57d05a7703db",
+  "licence": "GPL-2.0 (Doll exception approved 2026-12-29)",
+  "fit_guard": {
+    "max_median_m": 60.0,
+    "max_p95_m": 250.0
+  },
+  "row_count": 72,
+  "source_file_count": 55,
+  "stats_by_operator": {
+    "MTR": {
+      "total": 22,
+      "accepted": 22,
+      "rejected_fit": 0,
+      "missing_upstream": 0
+    },
+    "AEL": {
+      "total": 2,
+      "accepted": 2,
+      "rejected_fit": 0,
+      "missing_upstream": 0
+    },
+    "LRT": {
+      "total": 22,
+      "accepted": 22,
+      "rejected_fit": 0,
+      "missing_upstream": 0
+    },
+    "TRAM": {
+      "total": 12,
+      "accepted": 0,
+      "rejected_fit": 0,
+      "missing_upstream": 12
+    },
+    "FERRY": {
+      "total": 104,
+      "accepted": 26,
+      "rejected_fit": 0,
+      "missing_upstream": 78
+    },
+    "LRTFeeder": {
+      "total": 35,
+      "accepted": 0,
+      "rejected_fit": 0,
+      "missing_upstream": 35
+    },
+    "MTR_BUS": {
+      "total": 58,
+      "accepted": 0,
+      "rejected_fit": 0,
+      "missing_upstream": 58
+    }
+  },
+  "sources": {
+    "ael.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/ael.json",
+      "sha256": "55ed4d75e0c19a08a6b6d63e16d4414ee578c41efa7198d02f4cf18e7401ddaa"
+    },
+    "7000004-I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7000004-I.json",
+      "sha256": "5bc0ebf10f180e9b3b3d2d274d400c432618d36e2183cf015b5356d074a7389d"
+    },
+    "7000004-O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7000004-O.json",
+      "sha256": "215aee57eb24b99250312e68ea8e76f46c7e3c899757153280dc574cc0145695"
+    },
+    "7000009-I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7000009-I.json",
+      "sha256": "3f50236469360527580ec805539709b7b64d477019ccc2b7cc24defcbe879dea"
+    },
+    "7000010-O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7000010-O.json",
+      "sha256": "ae758d5b073509c2d0018e9a0dac51fb27f974e8fb885dfa55b963da7e70900f"
+    },
+    "7005-I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7005-I.json",
+      "sha256": "36557d02dfe9e09a6341aba59ba5348732408f0c7e9102edad4795ae5b92b461"
+    },
+    "7005-O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7005-O.json",
+      "sha256": "012d2642b5d82bb307d822ce0d9bb7c45fb4a9223066376a5087cc41edff4705"
+    },
+    "7006-I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7006-I.json",
+      "sha256": "7bc166218a0dc0e4449937f54a771cd9de024f4c181f3dd712b5b34cb1197a35"
+    },
+    "7006-O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7006-O.json",
+      "sha256": "a5470bb2642e67e088adae289b2be2334c0f0b77ca420f8e925a81aa24c5ed6d"
+    },
+    "7007-I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7007-I.json",
+      "sha256": "2d497afa73872699d41f76110fae905c26eba900dd899c4db009a670b26b63b3"
+    },
+    "7007-O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7007-O.json",
+      "sha256": "8da1efe3f5fb96750f5f4e897964e2bbd2895871405816651d7860dccedc02b3"
+    },
+    "7008-I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7008-I.json",
+      "sha256": "298e4b5f5feb2f1cc012030d32b462eaea18df55d25ab63539408d0ace4a9f97"
+    },
+    "7008-O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7008-O.json",
+      "sha256": "903a62b3ebf91bcfb87c1fb51491b5fcf921529547d929b40b1ba8057aa045d5"
+    },
+    "7009-I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7009-I.json",
+      "sha256": "787b823c0d81ea443fcdcd37e9092f6539be049440987e7c3fe01e03ff710035"
+    },
+    "7009-O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7009-O.json",
+      "sha256": "06a2e9d5e33d53465530697d5e1c4401c0b7c2ea9986055fd655ef6ecd0ad76a"
+    },
+    "7019-I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7019-I.json",
+      "sha256": "3a748d1cb6f71cf72b4e9c3dea5e20185547dcab0fb0b9f0323acd2c140a1943"
+    },
+    "7019-O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7019-O.json",
+      "sha256": "26c5d5791217634f37a64ab1e233ce5676df6066b6975a2beb23c2e482053ab1"
+    },
+    "7020-I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7020-I.json",
+      "sha256": "c7183e82016705d4a90a216de604f692f3e60e3c48f69c168aef47cf15c163b5"
+    },
+    "7020-O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7020-O.json",
+      "sha256": "4fa599418aff8b22709c724637ca055d1801dc48cedd70461dd4cd424ec3ea7a"
+    },
+    "7021-I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7021-I.json",
+      "sha256": "dd2b3c1177e288923d8c235878fc0f829ccda4825cf51688fd70b7acf3103a30"
+    },
+    "7021-O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7021-O.json",
+      "sha256": "526724d156ff3eaf611212b8f9fff4eb5eef0997b9af16a18c3c6e5384796b6c"
+    },
+    "7025-I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7025-I.json",
+      "sha256": "4a2812c141a09476923e5d66c189ca8edc3bcf94df1908a71dff0e6aab751027"
+    },
+    "7025-O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7025-O.json",
+      "sha256": "4bea1cb9ae57f28ae64715fe5e4567c8a3c595e6cefa7c7c54b9d6426479aa22"
+    },
+    "7056-I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7056-I.json",
+      "sha256": "b715fcebb4f8d96c29d26caf85b00f930834078ef62a5f66b3e490b5169e37e1"
+    },
+    "7056-O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7056-O.json",
+      "sha256": "dcbe9f3e8eb0930b8e85107be61b0e13cdab0b5d5ca0fe1facbe4fbdb0d4616a"
+    },
+    "7059-I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7059-I.json",
+      "sha256": "11f52023d216415bad7f0536728270f941935d69f5528c6576d076e37b706351"
+    },
+    "7059-O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/7059-O.json",
+      "sha256": "c69ce526b2c9f779ee1cf2b6fc8001f99fc855f8bde02afdefa0004b47638c23"
+    },
+    "505_I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/505_I.json",
+      "sha256": "6de8d8be60587639f64eec1e48760209d3e342be049bcc12e4503614e54462f2"
+    },
+    "505_O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/505_O.json",
+      "sha256": "a28d3beed67838ec3cd7d856e5bcc05ba119b75f9cc5e17ba88d92185eae783c"
+    },
+    "507_I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/507_I.json",
+      "sha256": "4ebb9485de688c8b3f291f3e7284ef97994e9ee6d3ba7239b79b3db7dbe0ef04"
+    },
+    "507_O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/507_O.json",
+      "sha256": "feede93ab870921297d363a83cb429f67c1d371a35c0bf4c1d6091c10eeae9a4"
+    },
+    "610_I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/610_I.json",
+      "sha256": "c5308a5b765db7ced651ad450cf0ed8fd417a0b220a6f8f526b045bf981110db"
+    },
+    "610_O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/610_O.json",
+      "sha256": "177b2937ac64a1734ccde071250c91b7dc7320bcd0e859b8459011c5470d4dad"
+    },
+    "614_I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/614_I.json",
+      "sha256": "15d359e7e3ee2c5d794bb21ca38b256bde68aea6b9b8a3382e680b6f47a02862"
+    },
+    "614_O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/614_O.json",
+      "sha256": "b6162d2a96c26330e795f86ed5b56605c74138efafed788aa36a5819229c6f7c"
+    },
+    "614P_I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/614P_I.json",
+      "sha256": "5fe17953db6536971aecd945a74ff638c5ad36afec4a7d9f84c4fa597c7f6a76"
+    },
+    "614P_O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/614P_O.json",
+      "sha256": "a6f17afda16dac9584014ff3179bbf5363895b67e3c3ffd4abf390e7954dc23d"
+    },
+    "615_I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/615_I.json",
+      "sha256": "7f87f84b4b11b266eed81c9b8fedbdeab84a1b08688dece511c6d2ad2f2a314b"
+    },
+    "615_O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/615_O.json",
+      "sha256": "1d6cd9b9693316c42b07bef73fea39c46b63f00a2cf3f937822898e8f4b9c811"
+    },
+    "615P_I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/615P_I.json",
+      "sha256": "891c3dab79799f2707c2948ba57720c5a14d1bcc9d3da4c543792f4273d2e50d"
+    },
+    "615P_O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/615P_O.json",
+      "sha256": "c0b3e711c3344a72a0e179b7223457781799eddd63b4fffc591598d5610181cc"
+    },
+    "705.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/705.json",
+      "sha256": "482e4cbe33e0bcbd877bb71aa66bc97f6dc45b31c6aab3e16a9284bb98d131bc"
+    },
+    "706.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/706.json",
+      "sha256": "482e4cbe33e0bcbd877bb71aa66bc97f6dc45b31c6aab3e16a9284bb98d131bc"
+    },
+    "751_I.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/751_I.json",
+      "sha256": "8727a2a93bbd41ac1ee6d1ed928e78841f8c7edc2f37f898ca77d2b8d4db9dd5"
+    },
+    "751_O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/751_O.json",
+      "sha256": "283fe83fe792acef9ac5c4fbdcd17fb03cfcdfad46a3bf5ca514867c64670e5a"
+    },
+    "761P_O.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/761P_O.json",
+      "sha256": "51ffb4c9ab116a435af81a2baf9a7d6a395a063b3a5663d6e6fa693f0d292c33"
+    },
+    "drl.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/drl.json",
+      "sha256": "aa79c1370e803c08be53250c75d850e960d42284f744bf57387c6b9d22834f6c"
+    },
+    "eal.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/eal.json",
+      "sha256": "628a7ea3cbfc8a9eb10b0a4f1b431b7646f5fb014aee4b62499d4062f6cc67fa"
+    },
+    "isl.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/isl.json",
+      "sha256": "06aaa4ac78dd358a34c19b31abb2d8c83b3b5dd3c197be3106e692fca319d4b7"
+    },
+    "ktl.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/ktl.json",
+      "sha256": "0e59f92f9f435312a62aa473761f889ab519a7aeca9959b4cef0ab3f91631e46"
+    },
+    "sil.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/sil.json",
+      "sha256": "31b5104190059d69ed7ecd6a3d9bde52064484918f37fb986d29a7f1c4d415ad"
+    },
+    "tcl.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/tcl.json",
+      "sha256": "7489ccec9bf0e1fd74fa60c408bae1809d15a0d91cb13b3d72d2411b8e4441b1"
+    },
+    "tkl.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/tkl.json",
+      "sha256": "571a6aecee9ed34f2117d2e2331accba9af541067e80afefcd2fa3031710bc4d"
+    },
+    "tml.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/tml.json",
+      "sha256": "6591303210d383be3c076943b51e4a997c31b99da7c074b974abc9ff87c790b9"
+    },
+    "twl.json": {
+      "url": "https://raw.githubusercontent.com/hkbus/route-waypoints/62c6fb7b081ce02ba11d7c15eaad57d05a7703db/twl.json",
+      "sha256": "d5f11bfb9071ab96225e608b9639a5fbbccd3d1530b2af3175287ec1a614bf60"
+    }
+  },
+  "rows": [
+    {
+      "route_uid": "AEL:AEL:I:1",
+      "polyline": "ayfgCcqmvTbGlc@fCfEjFfCjFBzc@kLtLmAjO|@l]zIvGf@dJQ|KwA~J_D`HyDrIeIbDkF~CiIzAwKHcLoAoJmDyJgEuGwPiReGwLyDaNoQyhAmB{Fcb@a~@ef@yaAkI{I}[eUwCmDiFcK{T}o@wBaJqAiQf@{WUwGkAmIoDkKqGqJkZkX_TwWySud@gCcNaAqb@{BqNwc@ox@qFuOac@}_C{a@sqBYuGn@gP~DqZnOcl@~Tqg@lGoHvM_Jrj@_[pV{JvHqG`G_J~AaE|XubA`FuN`OoVxIeJjQsNbMmH~g@uPjLmBtKFdHhAf]dMr[pVzHpE~L`F`If@hOyAlP{FdEoFfGoM",
+      "source_type": "waypoints",
+      "point_count": 82,
+      "length_m": 35160.6,
+      "source_file": "ael.json",
+      "source_sha256": "55ed4d75e0c19a08a6b6d63e16d4414ee578c41efa7198d02f4cf18e7401ddaa",
+      "reversed": true,
+      "median_m": 1.0,
+      "p95_m": 46.6
+    },
+    {
+      "route_uid": "AEL:AEL:O:1",
+      "polyline": "}l_gCawwwTgGnMeEnFmPzFiOxAaIg@_MaF{HqEs[qVg]eMeHiAuKGkLlB_h@tPcMlHkQrNyIdJaOnVaFtN}XtbA_B`EaG~IwHpGqVzJsj@~ZwM~ImGnH_Upg@oObl@_EpZo@fPXtGza@rqB`c@|_CpFtOvc@nx@zBpN`Apb@fCbNxStd@~SvWjZjXpGpJnDjKjAlITvGg@zWpAhQvB`JzT|o@hFbKvClD|[dUjIzIdf@xaAbb@`~@lBzFnQxhAxD`NdGvLvPhRfEtGlDxJnAnJIbL{AvK_DhIcDjFsIdIaHxD_K~C}KvAeJPwGg@m]{IkO}@uLlA{c@jLkFCkFgCgCgEcGmc@",
+      "source_type": "waypoints",
+      "point_count": 82,
+      "length_m": 35160.6,
+      "source_file": "ael.json",
+      "source_sha256": "55ed4d75e0c19a08a6b6d63e16d4414ee578c41efa7198d02f4cf18e7401ddaa",
+      "reversed": false,
+      "median_m": 1.0,
+      "p95_m": 46.6
+    },
+    {
+      "route_uid": "FERRY:7000004:I:1",
+      "polyline": "qeyfCan}uToAbJJpHzE`TPlD]rGqAzC_DxBoFv@}Ha@{IgEeNmP{_CwlEwJcK_FkA{UkBsDiBmCwCcTkb@eBmG{DwVEcJgAyAa@qBe@{JNsMvDcShAs_@bAmJnFwXrN{k@j@{LmAaGyAeDiK{FyLwNsCUs@m@Y_Ed@iBfBUx@fA",
+      "source_type": "waypoints",
+      "point_count": 42,
+      "length_m": 12990.8,
+      "source_file": "7000004-I.json",
+      "source_sha256": "5bc0ebf10f180e9b3b3d2d274d400c432618d36e2183cf015b5356d074a7389d",
+      "reversed": false,
+      "median_m": 18.4,
+      "p95_m": 36.7
+    },
+    {
+      "route_uid": "FERRY:7000004:O:1",
+      "polyline": "uhagCg_mvTy@gAgBTe@hBX~Dr@l@rCTxLvNhKzFxAdDlA`Gk@zLsNzk@oFvXcAlJiAr_@wDbSOrMd@zJ`@pBfAxADbJzDvVdBlGbTjb@lCvCrDhBzUjB~EjAvJbKz_CvlEdNlPzIfE|H`@nFw@~CyBpA{C\\sGQmD{EaTKqHnAcJ",
+      "source_type": "waypoints",
+      "point_count": 42,
+      "length_m": 12990.8,
+      "source_file": "7000004-O.json",
+      "source_sha256": "215aee57eb24b99250312e68ea8e76f46c7e3c899757153280dc574cc0145695",
+      "reversed": false,
+      "median_m": 18.4,
+      "p95_m": 36.7
+    },
+    {
+      "route_uid": "FERRY:7000009:O:1",
+      "polyline": "gs{fCibyvTdLuc@nHgPxGqJ`LwLfUoNfTaJfl@cNnTsBl]y@rc@rAzxAtL|JMtM}BrF{C~@uAfAwGp@e^",
+      "source_type": "waypoints",
+      "point_count": 18,
+      "length_m": 7840.5,
+      "source_file": "7000009-I.json",
+      "source_sha256": "3f50236469360527580ec805539709b7b64d477019ccc2b7cc24defcbe879dea",
+      "reversed": true,
+      "median_m": 16.6,
+      "p95_m": 31.4
+    },
+    {
+      "route_uid": "FERRY:7000010:O:1",
+      "polyline": "_m_gCc{_wTnlBpw@vL`HhEdFbFvMpBvJrArJRlMWjLaBhPoNlp@mAjJ",
+      "source_type": "waypoints",
+      "point_count": 12,
+      "length_m": 5084.0,
+      "source_file": "7000010-O.json",
+      "source_sha256": "ae758d5b073509c2d0018e9a0dac51fb27f974e8fb885dfa55b963da7e70900f",
+      "reversed": false,
+      "median_m": 5.6,
+      "p95_m": 30.4
+    },
+    {
+      "route_uid": "FERRY:7005:I:1",
+      "polyline": "kspfCgd~vTsB~c@mBhDgE`CcCf@gO~@w[mBcJ{BmGiCaPiKmHyKg|@cpBwEmI_NmRymA{yAg_@gf@_S_\\oQ{\\}mB{nEw|@_jB_Qu~AWgJvKqy@hB{GxCiFtBcB~LV",
+      "source_type": "waypoints",
+      "point_count": 27,
+      "length_m": 19075.1,
+      "source_file": "7005-I.json",
+      "source_sha256": "36557d02dfe9e09a6341aba59ba5348732408f0c7e9102edad4795ae5b92b461",
+      "reversed": false,
+      "median_m": 15.9,
+      "p95_m": 15.9
+    },
+    {
+      "route_uid": "FERRY:7005:O:1",
+      "polyline": "ia`gCivwwT_MWuBbByChFiBzGwKpy@VfJ~Pt~Av|@~iB|mBznEnQz\\~R~[f_@ff@xmAzyA~MlRvElIf|@bpBlHxK`PhKlGhCbJzBv[lBfO_AbCg@fEaClBiDrB_d@",
+      "source_type": "waypoints",
+      "point_count": 27,
+      "length_m": 19075.1,
+      "source_file": "7005-O.json",
+      "source_sha256": "012d2642b5d82bb307d822ce0d9bb7c45fb4a9223066376a5087cc41edff4705",
+      "reversed": false,
+      "median_m": 15.9,
+      "p95_m": 15.9
+    },
+    {
+      "route_uid": "FERRY:7006:I:1",
+      "polyline": "st{fC_byvToA}AMgDzLse@jEuXh@qLYmUoCsOuVas@uC_LqXwtAseBizI}BaRmEgj@cHamByPc_B[mIxLq~@tEaOvBqD`E_CvGVhCbB",
+      "source_type": "waypoints",
+      "point_count": 23,
+      "length_m": 17323.3,
+      "source_file": "7006-I.json",
+      "source_sha256": "7bc166218a0dc0e4449937f54a771cd9de024f4c181f3dd712b5b34cb1197a35",
+      "reversed": false,
+      "median_m": 16.4,
+      "p95_m": 32.0
+    },
+    {
+      "route_uid": "FERRY:7006:O:1",
+      "polyline": "u~_gCo}wwTiCcBwGWaE~BwBpDuE`OyLp~@ZlIxPb_BbH`mBlEfj@|B`RreBhzIpXvtAtC~KtV`s@nCrOXlUi@pLkEtX{Lre@LfDnA|A",
+      "source_type": "waypoints",
+      "point_count": 23,
+      "length_m": 17323.3,
+      "source_file": "7006-O.json",
+      "source_sha256": "a5470bb2642e67e088adae289b2be2334c0f0b77ca420f8e925a81aa24c5ed6d",
+      "reversed": false,
+      "median_m": 16.4,
+      "p95_m": 32.0
+    },
+    {
+      "route_uid": "FERRY:7007:I:1",
+      "polyline": "_m_gCc{_wThQpBxLZbIi@~HcCfGgF~DoGxCeKfCyTXeOeByTkzAcrHaFm^{Eyi@gH}kBqPq}A[eLjL}{@jBoGdBwDzDeEhCa@nJJ",
+      "source_type": "waypoints",
+      "point_count": 23,
+      "length_m": 14417.9,
+      "source_file": "7007-I.json",
+      "source_sha256": "2d497afa73872699d41f76110fae905c26eba900dd899c4db009a670b26b63b3",
+      "reversed": false,
+      "median_m": 5.6,
+      "p95_m": 17.2
+    },
+    {
+      "route_uid": "FERRY:7007:O:1",
+      "polyline": "e_`gC_|wwToJKiC`@{DdEeBvDkBnGkL|{@ZdLpPp}AfH|kBzExi@`Fl^jzAbrHdBxTYdOgCxTyCdK_EnGgGfF_IbCcIh@yL[iQqB",
+      "source_type": "waypoints",
+      "point_count": 23,
+      "length_m": 14417.9,
+      "source_file": "7007-O.json",
+      "source_sha256": "8da1efe3f5fb96750f5f4e897964e2bbd2895871405816651d7860dccedc02b3",
+      "reversed": false,
+      "median_m": 5.6,
+      "p95_m": 17.2
+    },
+    {
+      "route_uid": "FERRY:7008:I:1",
+      "polyline": "cepfCifrwT{BhCkCj@qCe@_DeBwBqCsJoU_CsD}DgEkFgDkGcCyLcAwPOoLT}TfC{J`CyLxFeLrHaOpOgd@nm@qRhRkJ|Fik@dWisAfq@iPbE}T?yHgBaHsCgGeFcR}Sy}@}fB_PczAi@iPfJwt@|@qDbEcFrBiAtJW",
+      "source_type": "waypoints",
+      "point_count": 38,
+      "length_m": 15233.0,
+      "source_file": "7008-I.json",
+      "source_sha256": "298e4b5f5feb2f1cc012030d32b462eaea18df55d25ab63539408d0ace4a9f97",
+      "reversed": false,
+      "median_m": 10.0,
+      "p95_m": 13.6
+    },
+    {
+      "route_uid": "FERRY:7008:O:1",
+      "polyline": "wb`gCopwwTuJVsBhAcEbF}@pDgJvt@h@hP~ObzAx}@|fBbR|SfGdF`HrCxHfB|T?hPcEhsAgq@hk@eWjJ}FpRiRfd@om@`OqOdLsHxLyFzJaC|TgCnLUvPNxLbAjGbCjFfD|DfE~BrDrJnUvBpC~CdBpCd@jCk@zBiC",
+      "source_type": "waypoints",
+      "point_count": 38,
+      "length_m": 15233.0,
+      "source_file": "7008-O.json",
+      "source_sha256": "903a62b3ebf91bcfb87c1fb51491b5fcf921529547d929b40b1ba8057aa045d5",
+      "reversed": false,
+      "median_m": 10.0,
+      "p95_m": 13.6
+    },
+    {
+      "route_uid": "FERRY:7009:I:1",
+      "polyline": "c`tfCqxmwTJrCkAtF{HzL{NlJmGzAcKh@{HKiJiBcNyFebAuj@cIeDuNuCuIS}QhAmIxCyd@fUgM|BqOZyIa@aGeAsIqEcHoGwPgSi|@ohBoQ}cBCsDtLc}@rBmE|F_FjFIvBvA",
+      "source_type": "waypoints",
+      "point_count": 32,
+      "length_m": 12471.8,
+      "source_file": "7009-I.json",
+      "source_sha256": "787b823c0d81ea443fcdcd37e9092f6539be049440987e7c3fe01e03ff710035",
+      "reversed": false,
+      "median_m": 12.4,
+      "p95_m": 51.9
+    },
+    {
+      "route_uid": "FERRY:7009:O:1",
+      "polyline": "kb`gC_rwwTwBwAkFH}F~EsBlEuLb}@BrDnQ|cBh|@nhBvPfSbHnGrIpE`GdAxI`@pO[fM}Bxd@gUlIyC|QiAtIRtNtCbIdDdbAtj@bNxFhJhBzHJbKi@lG{AzNmJzH{LjAuFKsC",
+      "source_type": "waypoints",
+      "point_count": 32,
+      "length_m": 12471.8,
+      "source_file": "7009-O.json",
+      "source_sha256": "06a2e9d5e33d53465530697d5e1c4401c0b7c2ea9986055fd655ef6ecd0ad76a",
+      "reversed": false,
+      "median_m": 12.4,
+      "p95_m": 51.9
+    },
+    {
+      "route_uid": "FERRY:7019:I:1",
+      "polyline": "utbgCyx}wTtAo@fB_CdZwo@zAcBnDqAr@J",
+      "source_type": "waypoints",
+      "point_count": 7,
+      "length_m": 1287.1,
+      "source_file": "7019-I.json",
+      "source_sha256": "3a748d1cb6f71cf72b4e9c3dea5e20185547dcab0fb0b9f0323acd2c140a1943",
+      "reversed": false,
+      "median_m": 13.6,
+      "p95_m": 39.2
+    },
+    {
+      "route_uid": "FERRY:7019:O:1",
+      "polyline": "qiagCkt_xTs@KoDpA{AbBeZvo@gB~BuAn@",
+      "source_type": "waypoints",
+      "point_count": 7,
+      "length_m": 1287.1,
+      "source_file": "7019-O.json",
+      "source_sha256": "26c5d5791217634f37a64ab1e233ce5676df6066b6975a2beb23c2e482053ab1",
+      "reversed": false,
+      "median_m": 13.6,
+      "p95_m": 39.2
+    },
+    {
+      "route_uid": "FERRY:7020:I:1",
+      "polyline": "_{egC}s~wTl@}@z@KjPrEfIUngBoa@lGmAn@Z",
+      "source_type": "waypoints",
+      "point_count": 8,
+      "length_m": 2715.0,
+      "source_file": "7020-I.json",
+      "source_sha256": "c7183e82016705d4a90a216de604f692f3e60e3c48f69c168aef47cf15c163b5",
+      "reversed": false,
+      "median_m": 40.3,
+      "p95_m": 65.9
+    },
+    {
+      "route_uid": "FERRY:7020:O:1",
+      "polyline": "siagCkt_xTo@[mGlAogBna@gITkPsE{@Jm@|@",
+      "source_type": "waypoints",
+      "point_count": 8,
+      "length_m": 2715.0,
+      "source_file": "7020-O.json",
+      "source_sha256": "4fa599418aff8b22709c724637ca055d1801dc48cedd70461dd4cd424ec3ea7a",
+      "reversed": false,
+      "median_m": 40.3,
+      "p95_m": 65.9
+    },
+    {
+      "route_uid": "FERRY:7021:I:1",
+      "polyline": "qkdgCsfbxTmAu@EcBxUm\\jAqPz[rb@|XzjAhExGtJrF",
+      "source_type": "waypoints",
+      "point_count": 9,
+      "length_m": 3565.3,
+      "source_file": "7021-I.json",
+      "source_sha256": "dd2b3c1177e288923d8c235878fc0f829ccda4825cf51688fd70b7acf3103a30",
+      "reversed": false,
+      "median_m": 10.6,
+      "p95_m": 44.7
+    },
+    {
+      "route_uid": "FERRY:7021:O:1",
+      "polyline": "elagCoz_xTuJsFiEyG}X{jA{[sb@kApPyUl\\DbBlAt@",
+      "source_type": "waypoints",
+      "point_count": 9,
+      "length_m": 3565.3,
+      "source_file": "7021-O.json",
+      "source_sha256": "526724d156ff3eaf611212b8f9fff4eb5eef0997b9af16a18c3c6e5384796b6c",
+      "reversed": false,
+      "median_m": 10.6,
+      "p95_m": 44.7
+    },
+    {
+      "route_uid": "FERRY:7025:I:1",
+      "polyline": "qeyfCan}uToAbJJpHzE`TPlD]rGqAzC_DxBoFv@}Ha@{IgEeNmP{_CwlEwJcK_FkA{UkBsDiBmCwCqP}[wE{M{CcRu@oHNgE{AmC_@aEOiPf@iHzC{NhAs_@bAmJnFwXrN{k@n@oH_@mGsAkEmBmCsIgEyLwNsCUs@m@Y_Ed@iBfBUz@hAgAuCugAuyAcYg\\gE_DwQaG__@gDsJWobDdRoSIeTgBu`@uHsTsFeg@}PiGQ_Bj@q@bB",
+      "source_type": "waypoints",
+      "point_count": 60,
+      "length_m": 22738.8,
+      "source_file": "7025-I.json",
+      "source_sha256": "4a2812c141a09476923e5d66c189ca8edc3bcf94df1908a71dff0e6aab751027",
+      "reversed": false,
+      "median_m": 36.7,
+      "p95_m": 82.7
+    },
+    {
+      "route_uid": "FERRY:7025:O:1",
+      "polyline": "{kpgCq~qvTp@cB~Ak@hGPdg@|PrTrFt`@tHdTfBnSHnbDeRrJV~^fDvQ`GfE~CbYf\\tgAtyAfAtC{@iAgBTe@hBX~Dr@l@rCTxLvNrIfElBlCrAjE^lGo@nHsNzk@oFvXcAlJiAr_@{CzNg@hHNhP^`EzAlCOfEt@nHzCbRvEzMpP|[lCvCrDhBzUjB~EjAvJbKz_CvlEdNlPzIfE|H`@nFw@~CyBpA{C\\sGQmD{EaTKqHnAcJ",
+      "source_type": "waypoints",
+      "point_count": 60,
+      "length_m": 22738.8,
+      "source_file": "7025-O.json",
+      "source_sha256": "4bea1cb9ae57f28ae64715fe5e4567c8a3c595e6cefa7c7c54b9d6426479aa22",
+      "reversed": false,
+      "median_m": 36.7,
+      "p95_m": 82.7
+    },
+    {
+      "route_uid": "FERRY:7056:I:1",
+      "polyline": "_ucgCmzcxT|[tb@zXxjAjEzGrJpF",
+      "source_type": "waypoints",
+      "point_count": 5,
+      "length_m": 2537.6,
+      "source_file": "7056-I.json",
+      "source_sha256": "b715fcebb4f8d96c29d26caf85b00f930834078ef62a5f66b3e490b5169e37e1",
+      "reversed": false,
+      "median_m": 10.6,
+      "p95_m": 44.6
+    },
+    {
+      "route_uid": "FERRY:7056:O:1",
+      "polyline": "elagCoz_xTsJqFkE{G{XyjA}[ub@",
+      "source_type": "waypoints",
+      "point_count": 5,
+      "length_m": 2537.6,
+      "source_file": "7056-O.json",
+      "source_sha256": "dcbe9f3e8eb0930b8e85107be61b0e13cdab0b5d5ca0fe1facbe4fbdb0d4616a",
+      "reversed": false,
+      "median_m": 10.6,
+      "p95_m": 44.6
+    },
+    {
+      "route_uid": "FERRY:7059:I:1",
+      "polyline": "uobgCwq}wT|QlFbEbCpFvH|HdQpHdTnJh^xBrPhDhp@~BjG`BjA~BR",
+      "source_type": "waypoints",
+      "point_count": 12,
+      "length_m": 3396.0,
+      "source_file": "7059-I.json",
+      "source_sha256": "11f52023d216415bad7f0536728270f941935d69f5528c6576d076e37b706351",
+      "reversed": false,
+      "median_m": 10.3,
+      "p95_m": 25.5
+    },
+    {
+      "route_uid": "FERRY:7059:O:1",
+      "polyline": "{{_gCmgxwT_CSaBkA_CkGiDip@yBsPoJi^qHeT}HeQqFwHcEcC}QmF",
+      "source_type": "waypoints",
+      "point_count": 12,
+      "length_m": 3396.0,
+      "source_file": "7059-O.json",
+      "source_sha256": "c69ce526b2c9f779ee1cf2b6fc8001f99fc855f8bde02afdefa0004b47638c23",
+      "reversed": false,
+      "median_m": 10.3,
+      "p95_m": 25.5
+    },
+    {
+      "route_uid": "LRT:505:I:1",
+      "polyline": "shxgC_jtvT~AQhKjCi@fGfFnEdCnF`FzXwD|Ow@hIz@dEpDpDhBx@rASj@s@j@iGnCgGpDoDtDcBpEa@lSlBbQo@rE{[vAwAl@}E_@cCTs@fF_BrJNvNi@l`@f@tAi@Zw@eBkG",
+      "source_type": "waypoints",
+      "point_count": 33,
+      "length_m": 5620.6,
+      "source_file": "505_I.json",
+      "source_sha256": "6de8d8be60587639f64eec1e48760209d3e342be049bcc12e4503614e54462f2",
+      "reversed": false,
+      "median_m": 2.5,
+      "p95_m": 17.1
+    },
+    {
+      "route_uid": "LRT:505:O:1",
+      "polyline": "usrgCcbtvTdBjG[v@uAh@m`@g@wNh@sJOgF~AUr@^bCm@|EaBxByDbZ}Bp@M`FuDRgEeBsFKsB{CkNy@kG|BqDnDoCfGk@hGk@r@sARiBy@qDqD{@eEv@iIvD}OaF{XeCoFiFcEuD}@eJ?UmAl@{DdAeA",
+      "source_type": "waypoints",
+      "point_count": 39,
+      "length_m": 5849.3,
+      "source_file": "505_O.json",
+      "source_sha256": "a28d3beed67838ec3cd7d856e5bcc05ba119b75f9cc5e17ba88d92185eae783c",
+      "reversed": false,
+      "median_m": 2.6,
+      "p95_m": 17.1
+    },
+    {
+      "route_uid": "LRT:507:I:1",
+      "polyline": "unwgCuarvT]zEz@dEbFvElC?t@uA^eFpB_GZ_EMcFgAcGrLyKBsMpAaG|@e@vCt@|NzI~YnFpAw@l@_FUkDlEeBxKHxNi@n]h@^t@WpXxRnAnAjAxHzNzJtClBK`OgHhDW~@pAwAtH",
+      "source_type": "waypoints",
+      "point_count": 36,
+      "length_m": 6356.1,
+      "source_file": "507_I.json",
+      "source_sha256": "4ebb9485de688c8b3f291f3e7284ef97994e9ee6d3ba7239b79b3db7dbe0ef04",
+      "reversed": false,
+      "median_m": 2.9,
+      "p95_m": 19.1
+    },
+    {
+      "route_uid": "LRT:507:O:1",
+      "polyline": "srpgCa`rvTvAuH_AqAiDVaOfHmBJ{JuCyH{NoAkAyRoAVqX_@u@o]i@yNh@yKImEdBTjDm@~EqAv@_ZoF}N{IwCu@}@d@qA`GCrMsLxKfAbGLbF[~DqB~F_@dFu@tAmC?cFwE{@eE\\{E",
+      "source_type": "waypoints",
+      "point_count": 36,
+      "length_m": 6356.1,
+      "source_file": "507_O.json",
+      "source_sha256": "feede93ab870921297d363a83cb429f67c1d371a35c0bf4c1d6091c10eeae9a4",
+      "reversed": false,
+      "median_m": 2.9,
+      "p95_m": 19.1
+    },
+    {
+      "route_uid": "LRT:610:I:1",
+      "polyline": "c|~gCwn_wTKbJxFxGWpcAdB~RCzE`ClRbGvRz_@ns@h`@`n@`MhPtz@xw@pFpD~VjKdFxDpdArSNhAiAhF@dN}L`LnAfGVxHzHcEhDm@dUlBrUs@pTH`SdHdJpAvX|KjOnCfTnNdNiLjEg[",
+      "source_type": "waypoints",
+      "point_count": 34,
+      "length_m": 13744.7,
+      "source_file": "610_I.json",
+      "source_sha256": "c5308a5b765db7ced651ad450cf0ed8fd417a0b220a6f8f526b045bf981110db",
+      "reversed": false,
+      "median_m": 2.2,
+      "p95_m": 24.6
+    },
+    {
+      "route_uid": "LRT:610:O:1",
+      "polyline": "stpgCodrvTkEf[eNhLgToNkOoCwX}KeJqAaSeHqTIsUr@eUmBiDl@{HbEWyHoAgG|LaLAeNhAiFOiAqdAsSeFyD_WkKqFqDuz@yw@aMiPi`@an@{_@os@cGwRaCmRB{EeB_SVqcAyFyGJcJ",
+      "source_type": "waypoints",
+      "point_count": 34,
+      "length_m": 13744.7,
+      "source_file": "610_O.json",
+      "source_sha256": "177b2937ac64a1734ccde071250c91b7dc7320bcd0e859b8459011c5470d4dad",
+      "reversed": false,
+      "median_m": 2.2,
+      "p95_m": 24.6
+    },
+    {
+      "route_uid": "LRT:614:I:1",
+      "polyline": "}{~gCql_wTO~GfFjFPx@YrcA`BnQHfIjBxN`EhOva@jw@n`@ln@lMtP~w@hu@pHtFnWtKhF|DvWbFbDMtEgF|If@|GcDvCYp]|LnEHxOgAn@p@pE|PnFsAtJNbFe@df@d@^t@WpXxRnAnAjAxHzNzJtClBK`OgHhDW~@pAwAtH",
+      "source_type": "waypoints",
+      "point_count": 42,
+      "length_m": 13034.0,
+      "source_file": "614_I.json",
+      "source_sha256": "15d359e7e3ee2c5d794bb21ca38b256bde68aea6b9b8a3382e680b6f47a02862",
+      "reversed": false,
+      "median_m": 2.5,
+      "p95_m": 17.3
+    },
+    {
+      "route_uid": "LRT:614:O:1",
+      "polyline": "srpgCa`rvTvAuH_AqAiDVaOfHmBJ{JuCyH{NoAkAyRoAVqX_@u@ef@e@cFd@uJOoFrAqE}Po@q@yOfAoEIq]}LwCX}GbD}Ig@uEfFcDLwWcFiF}DoWuKqHuF_x@iu@mMuPo`@mn@wa@kw@aEiOkByNIgIaBoQXscAQy@gFkFN_H",
+      "source_type": "waypoints",
+      "point_count": 42,
+      "length_m": 13034.0,
+      "source_file": "614_O.json",
+      "source_sha256": "b6162d2a96c26330e795f86ed5b56605c74138efafed788aa36a5819229c6f7c",
+      "reversed": false,
+      "median_m": 2.5,
+      "p95_m": 17.3
+    },
+    {
+      "route_uid": "LRT:614P:I:1",
+      "polyline": "ukxgCwltvTxRlDxAe@`EyE|If@|GcDvCYp]|LnEHxOgAn@p@pE|PnFsAtJNbFe@df@d@^t@WpXxRnAnAjAxHzNzJtClBK`OgHhDW~@pAwAtH",
+      "source_type": "waypoints",
+      "point_count": 27,
+      "length_m": 5679.1,
+      "source_file": "614P_I.json",
+      "source_sha256": "5fe17953db6536971aecd945a74ff638c5ad36afec4a7d9f84c4fa597c7f6a76",
+      "reversed": false,
+      "median_m": 2.9,
+      "p95_m": 17.3
+    },
+    {
+      "route_uid": "LRT:614P:O:1",
+      "polyline": "srpgCa`rvTvAuH_AqAiDVaOfHmBJ{JuCyH{NoAkAyRoAVqX_@u@ef@e@cFd@uJOoFrAqE}Po@q@yOfAoEIq]}LwCX}GbD}Ig@aExEyAd@yRmD",
+      "source_type": "waypoints",
+      "point_count": 27,
+      "length_m": 5679.1,
+      "source_file": "614P_O.json",
+      "source_sha256": "a6f17afda16dac9584014ff3179bbf5363895b67e3c3ffd4abf390e7954dc23d",
+      "reversed": false,
+      "median_m": 2.9,
+      "p95_m": 17.3
+    },
+    {
+      "route_uid": "LRT:615:I:1",
+      "polyline": "c|~gCwn_wTKbJxFxGWpcAdB~RCzE`ClRbGvRbe@h{@`[ff@`MhPv_Av{@dYxLnF~DjYxF]jHhDnC~BvDlGtZ?zAiFjVf@vFnBdCzCzBbCSj@mAb@mF`BeExEiF|FyBlDGbRhBrUs@nSBbTjHdJpAvX|KjOnCfTnNdNiLjEg[",
+      "source_type": "waypoints",
+      "point_count": 41,
+      "length_m": 13982.6,
+      "source_file": "615_I.json",
+      "source_sha256": "7f87f84b4b11b266eed81c9b8fedbdeab84a1b08688dece511c6d2ad2f2a314b",
+      "reversed": false,
+      "median_m": 2.2,
+      "p95_m": 17.4
+    },
+    {
+      "route_uid": "LRT:615:O:1",
+      "polyline": "stpgCodrvTkEf[eNhLgToNkOoCwX}KeJqAcTkHoSCsUr@cRiBmDF}FxByEhFaBdEc@lFk@lAcCR{C{BoBeCg@wFhFkV?{AmGuZ_CwDiDoC\\kHkYyFoF_EeYyLw_Aw{@aMiPa[gf@ce@i{@cGwRaCmRB{EeB_SVqcAyFyGJcJ",
+      "source_type": "waypoints",
+      "point_count": 41,
+      "length_m": 13982.6,
+      "source_file": "615_O.json",
+      "source_sha256": "1d6cd9b9693316c42b07bef73fea39c46b63f00a2cf3f937822898e8f4b9c811",
+      "reversed": false,
+      "median_m": 2.2,
+      "p95_m": 17.4
+    },
+    {
+      "route_uid": "LRT:615P:I:1",
+      "polyline": "ihxgCejtvTiAx@s@rEN`AnKJzDlAlE`EjCrGlEfW_ExPo@lHpAzE~FpEzBs@x@eHpCeGhDiD|FyBlDGbRhBrUs@nSBbTjHdJpAvX|KjOnCfTnNdNiLjEg[",
+      "source_type": "waypoints",
+      "point_count": 29,
+      "length_m": 6607.7,
+      "source_file": "615P_I.json",
+      "source_sha256": "891c3dab79799f2707c2948ba57720c5a14d1bcc9d3da4c543792f4273d2e50d",
+      "reversed": false,
+      "median_m": 2.7,
+      "p95_m": 29.6
+    },
+    {
+      "route_uid": "LRT:615P:O:1",
+      "polyline": "stpgCodrvTkEf[eNhLgToNkOoCwX}KeJqAcTkHoSCsUr@cRiBmDF}FxBiDhDqCdGy@dH{Br@_GqEqA{En@mH~DyPmEgWkCsGmEaE{DmAoKKOaAr@sEhAy@",
+      "source_type": "waypoints",
+      "point_count": 29,
+      "length_m": 6607.7,
+      "source_file": "615P_O.json",
+      "source_sha256": "c0b3e711c3344a72a0e179b7223457781799eddd63b4fffc591598d5610181cc",
+      "reversed": false,
+      "median_m": 2.7,
+      "p95_m": 29.6
+    },
+    {
+      "route_uid": "LRT:705:I:1",
+      "polyline": "mz_hCs_zvTdN~MTbCsZjNeGdEgi@nVuFN_DoAyJkAaJiC{PgJsDaD{BiDp@yB|JyBpFmCjL~DzFpD~KNhOwG~MqPnCWnInBtAAhQmInAD",
+      "source_type": "waypoints",
+      "point_count": 26,
+      "length_m": 5831.2,
+      "source_file": "705.json",
+      "source_sha256": "482e4cbe33e0bcbd877bb71aa66bc97f6dc45b31c6aab3e16a9284bb98d131bc",
+      "reversed": false,
+      "median_m": 2.6,
+      "p95_m": 28.8
+    },
+    {
+      "route_uid": "LRT:705:O:1",
+      "polyline": "mz_hCs_zvTdN~MTbCsZjNeGdEgi@nVuFN_DoAyJkAaJiC{PgJsDaD{BiDp@yB|JyBpFmCjL~DzFpD~KNhOwG~MqPnCWnInBtAAhQmInAD",
+      "source_type": "waypoints",
+      "point_count": 26,
+      "length_m": 5831.2,
+      "source_file": "705.json",
+      "source_sha256": "482e4cbe33e0bcbd877bb71aa66bc97f6dc45b31c6aab3e16a9284bb98d131bc",
+      "reversed": false,
+      "median_m": 3.0,
+      "p95_m": 28.8
+    },
+    {
+      "route_uid": "LRT:706:I:1",
+      "polyline": "mz_hCs_zvTdN~MTbCsZjNeGdEgi@nVuFN_DoAyJkAaJiC{PgJsDaD{BiDp@yB|JyBpFmCjL~DzFpD~KNhOwG~MqPnCWnInBtAAhQmInAD",
+      "source_type": "waypoints",
+      "point_count": 26,
+      "length_m": 5831.2,
+      "source_file": "706.json",
+      "source_sha256": "482e4cbe33e0bcbd877bb71aa66bc97f6dc45b31c6aab3e16a9284bb98d131bc",
+      "reversed": false,
+      "median_m": 3.0,
+      "p95_m": 28.8
+    },
+    {
+      "route_uid": "LRT:706:O:1",
+      "polyline": "mz_hCs_zvTdN~MTbCsZjNeGdEgi@nVuFN_DoAyJkAaJiC{PgJsDaD{BiDp@yB|JyBpFmCjL~DzFpD~KNhOwG~MqPnCWnInBtAAhQmInAD",
+      "source_type": "waypoints",
+      "point_count": 26,
+      "length_m": 5831.2,
+      "source_file": "706.json",
+      "source_sha256": "482e4cbe33e0bcbd877bb71aa66bc97f6dc45b31c6aab3e16a9284bb98d131bc",
+      "reversed": false,
+      "median_m": 2.6,
+      "p95_m": 28.8
+    },
+    {
+      "route_uid": "LRT:751:I:1",
+      "polyline": "q`chC_oxvTlBxA^xBnGnBpMfB|ClApHk@rE{BP}@kJwVDcAlJ}EhM}OrCS|HjBbBA|QqIbBn@hOnOtSgI`Z|HhIb@hi@`{@lMtP~y@fw@jGhEpVbKnF~DtjAdU|OlJ|YlFtAw@l@eFWaDjEgBhX[p@tLjIFb@c@F}A",
+      "source_type": "waypoints",
+      "point_count": 40,
+      "length_m": 11758.1,
+      "source_file": "751_I.json",
+      "source_sha256": "8727a2a93bbd41ac1ee6d1ed928e78841f8c7edc2f37f898ca77d2b8d4db9dd5",
+      "reversed": false,
+      "median_m": 2.5,
+      "p95_m": 27.9
+    },
+    {
+      "route_uid": "LRT:751:O:1",
+      "polyline": "qksgC}msvT@sG[a@yd@TgE`BRfDk@bF{Ax@{YmF}P{JsiAwToF_EqVcKkGiE_z@gw@mMuPii@a{@iIc@aZ}HuSfIiOoOcBo@}QpIcB@}HkBsCRiM|OmJ|EEbAjJvVQ|@sEzBqHj@}CmAcQoC}IuD",
+      "source_type": "waypoints",
+      "point_count": 36,
+      "length_m": 11636.3,
+      "source_file": "751_O.json",
+      "source_sha256": "283fe83fe792acef9ac5c4fbdcd17fb03cfcdfad46a3bf5ca514867c64670e5a",
+      "reversed": false,
+      "median_m": 3.0,
+      "p95_m": 29.3
+    },
+    {
+      "route_uid": "LRT:761P:I:1",
+      "polyline": "}{~gCql_wTO~GfFjFPx@YrcA`BnQHfItA`LzFhTbWdf@Ez@qHMuXwHsABqm@fXgIjFug@|UyB`@qD@uCkA{ReDcBu@q@uCmBiA",
+      "source_type": "waypoints",
+      "point_count": 24,
+      "length_m": 6869.8,
+      "source_file": "761P_O.json",
+      "source_sha256": "51ffb4c9ab116a435af81a2baf9a7d6a395a063b3a5663d6e6fa693f0d292c33",
+      "reversed": true,
+      "median_m": 2.7,
+      "p95_m": 29.5
+    },
+    {
+      "route_uid": "LRT:761P:O:1",
+      "polyline": "_achCeoxvTlBhAp@tCbBt@zRdDtCjApDAxBa@tg@}UfIkFpm@gXrACtXvHpHLD{@cWef@{FiTuAaLIgIaBoQXscAQy@gFkFN_H",
+      "source_type": "waypoints",
+      "point_count": 24,
+      "length_m": 6869.8,
+      "source_file": "761P_O.json",
+      "source_sha256": "51ffb4c9ab116a435af81a2baf9a7d6a395a063b3a5663d6e6fa693f0d292c33",
+      "reversed": false,
+      "median_m": 2.6,
+      "p95_m": 3.4
+    },
+    {
+      "route_uid": "MTR:DRL:I:1",
+      "polyline": "yphgC_e~vTyFwGsAcH|@}G`FyHrE{CtDk@dZzA~Lm@rYqIhGqGvGeSz@sI@cN",
+      "source_type": "waypoints",
+      "point_count": 14,
+      "length_m": 3198.3,
+      "source_file": "drl.json",
+      "source_sha256": "aa79c1370e803c08be53250c75d850e960d42284f744bf57387c6b9d22834f6c",
+      "reversed": false,
+      "median_m": 16.5,
+      "p95_m": 30.4
+    },
+    {
+      "route_uid": "MTR:DRL:O:1",
+      "polyline": "coegCooawTAbN{@rIwGdSiGpGsYpI_Ml@eZ{AuDj@sEzCaFxH}@|GrAbHxFvG",
+      "source_type": "waypoints",
+      "point_count": 14,
+      "length_m": 3198.3,
+      "source_file": "drl.json",
+      "source_sha256": "aa79c1370e803c08be53250c75d850e960d42284f744bf57387c6b9d22834f6c",
+      "reversed": true,
+      "median_m": 16.5,
+      "p95_m": 30.4
+    },
+    {
+      "route_uid": "MTR:EAL:I:1",
+      "polyline": "wilhCcdewTmAkj@`@kFfBkF|B}CbF}Ch[gI`GsClGkHtCoKPkIy@oPwQ_lAYocCl@sGvAeDdX{\\pdR{vN|DzFlDxCni@pZdKtMlLfIevYpdOpMaArW}KhJcCdIa@xXhApHQfK{BjIqEbzBwnCnFaNdEka@zB}I|HgMhLuHxJ_CpMMzz@rJll@bLzGp@bFDdIaAnE_B`FgDxGoJpHiVvEeJnE}Eh]oYdFoJtAmHp@aa@nBkOzEuPx]qw@pCwQnBg_@hB}G|AaCtDsCdS_F`I_F~I{Mb[}j@fEcEzFsCbIsAbLf@hEhBrKvKvE|AtF?|Q{EhET|ErBhDnEbHtPjQtXdq@f_@tPpKb_@p`@fg@|[dW~Sb_@vk@pEbFb\\lQtE|ApGt@~GKhxB}TvFuAfYoMhOkB`IR`JbB|h@fTtFp@`FK|EaAxi@sQdCaB~\\a^hDuAjNgBfe@fBpmAmOjEj@pFnCnCnBrDrFl@nGs@|k@jAhOvEtNvRfS",
+      "source_type": "waypoints",
+      "point_count": 118,
+      "length_m": 77872.0,
+      "source_file": "eal.json",
+      "source_sha256": "628a7ea3cbfc8a9eb10b0a4f1b431b7646f5fb014aee4b62499d4062f6cc67fa",
+      "reversed": true,
+      "median_m": 4.3,
+      "p95_m": 12.3
+    },
+    {
+      "route_uid": "MTR:EAL:I:LMC",
+      "polyline": "wilhCcdewTmAkj@`@kFfBkF|B}CbF}Ch[gI`GsClGkHtCoKPkIy@oPwQ_lAYocCl@sGvAeDdX{\\pdR{vN|DzFlDxCni@pZdKtMlLfIevYpdOpMaArW}KhJcCdIa@xXhApHQfK{BjIqEbzBwnCnFaNdEka@zB}I|HgMhLuHxJ_CpMMzz@rJll@bLzGp@bFDdIaAnE_B`FgDxGoJpHiVvEeJnE}Eh]oYdFoJtAmHp@aa@nBkOzEuPx]qw@pCwQnBg_@hB}G|AaCtDsCdS_F`I_F~I{Mb[}j@fEcEzFsCbIsAbLf@hEhBrKvKvE|AtF?|Q{EhET|ErBhDnEbHtPjQtXdq@f_@tPpKb_@p`@fg@|[dW~Sb_@vk@pEbFb\\lQtE|ApGt@~GKhxB}TvFuAfYoMhOkB`IR`JbB|h@fTtFp@`FK|EaAxi@sQdCaB~\\a^hDuAjNgBfe@fBpmAmOjEj@pFnCnCnBrDrFl@nGs@|k@jAhOvEtNvRfS",
+      "source_type": "waypoints",
+      "point_count": 118,
+      "length_m": 77872.0,
+      "source_file": "eal.json",
+      "source_sha256": "628a7ea3cbfc8a9eb10b0a4f1b431b7646f5fb014aee4b62499d4062f6cc67fa",
+      "reversed": true,
+      "median_m": 4.3,
+      "p95_m": 12.3
+    },
+    {
+      "route_uid": "MTR:EAL:O:1",
+      "polyline": "__~fCgyxwTwRgSwEuNkAiOr@}k@m@oGsDsFoCoBqFoCkEk@qmAlOge@gBkNfBiDtA_]`^eC`Byi@rQ}E`AaFJuFq@}h@gTaJcBaISiOjBgYnMwFtAixB|T_HJqGu@uE}Ac\\mQqEcFc_@wk@eW_Tgg@}[c_@q`@uPqKeq@g_@kQuXcHuPiDoE}EsBiEU}QzEuF?wE}AsKwKiEiBcLg@cIrA{FrCgEbEc[|j@_JzMaI~EeS~EuDrC}A`CiB|GoBf_@qCvQy]pw@{EtPoBjOq@`a@uAlHeFnJi]nYoE|EwEdJqHhVyGnJaFfDoE~AeI`AcFE{Gq@ml@cL{z@sJqMLyJ~BiLtH}HfM{B|IeEja@oF`NczBvnCkIpEgKzBqHPyXiAeI`@iJbCsW|KqM`AdvYqdOmLgIeKuMoi@qZmDyC}D{FqdRzvNeXz\\wAdDm@rGXncCvQ~kAx@nPQjIuCnKmGjHaGrCi[fIcF|C}B|CgBjFa@jFlAjj@",
+      "source_type": "waypoints",
+      "point_count": 118,
+      "length_m": 77872.0,
+      "source_file": "eal.json",
+      "source_sha256": "628a7ea3cbfc8a9eb10b0a4f1b431b7646f5fb014aee4b62499d4062f6cc67fa",
+      "reversed": false,
+      "median_m": 4.3,
+      "p95_m": 12.3
+    },
+    {
+      "route_uid": "MTR:EAL:O:LMC",
+      "polyline": "__~fCgyxwTwRgSwEuNkAiOr@}k@m@oGsDsFoCoBqFoCkEk@qmAlOge@gBkNfBiDtA_]`^eC`Byi@rQ}E`AaFJuFq@}h@gTaJcBaISiOjBgYnMwFtAixB|T_HJqGu@uE}Ac\\mQqEcFc_@wk@eW_Tgg@}[c_@q`@uPqKeq@g_@kQuXcHuPiDoE}EsBiEU}QzEuF?wE}AsKwKiEiBcLg@cIrA{FrCgEbEc[|j@_JzMaI~EeS~EuDrC}A`CiB|GoBf_@qCvQy]pw@{EtPoBjOq@`a@uAlHeFnJi]nYoE|EwEdJqHhVyGnJaFfDoE~AeI`AcFE{Gq@ml@cL{z@sJqMLyJ~BiLtH}HfM{B|IeEja@oF`NczBvnCkIpEgKzBqHPyXiAeI`@iJbCsW|KqM`AdvYqdOmLgIeKuMoi@qZmDyC}D{FqdRzvNeXz\\wAdDm@rGXncCvQ~kAx@nPQjIuCnKmGjHaGrCi[fIcF|C}B|CgBjFa@jFlAjj@",
+      "source_type": "waypoints",
+      "point_count": 118,
+      "length_m": 77872.0,
+      "source_file": "eal.json",
+      "source_sha256": "628a7ea3cbfc8a9eb10b0a4f1b431b7646f5fb014aee4b62499d4062f6cc67fa",
+      "reversed": false,
+      "median_m": 4.3,
+      "p95_m": 12.3
+    },
+    {
+      "route_uid": "MTR:ISL:I:1",
+      "polyline": "{k{fCozfxTkr@uY_H}@eDPoFdB_VlSkAzDMhGdCbQ`@lHmC~WkDrNiD`IuOrLgAvCu@`HMn`@q@~DiD`Fi[pTgD~IeBpKTtJtDtZbC~K~G~FzDfB`SdBbJfCfGnIp@vDKfLnDxQN|G|GjWdCtNxArZqAn[_GpOkBdP{DvRmAxB_X~RuFlLqGx_@KbJ`AxFtBfDpO~OjA|DBxFqAhJz@~TvA~EnHpJrDrS",
+      "source_type": "waypoints",
+      "point_count": 56,
+      "length_m": 15156.9,
+      "source_file": "isl.json",
+      "source_sha256": "06aaa4ac78dd358a34c19b31abb2d8c83b3b5dd3c197be3106e692fca319d4b7",
+      "reversed": false,
+      "median_m": 6.4,
+      "p95_m": 79.2
+    },
+    {
+      "route_uid": "MTR:ISL:O:1",
+      "polyline": "gw~fC{oqwTsDsSoHqJwA_F{@_UpAiJCyFkA}DqO_PuBgDaAyFJcJpGy_@tFmL~W_SlAyBzDwRjBeP~FqOpAo[yAsZeCuN}GkWO}GoDyQJgLq@wDgGoIcJgCaSeB{DgB_H_GcC_LuDuZUuJdBqKfD_Jh[qThDaFp@_ELo`@t@aHfAwCtOsLhDaIjDsNlC_Xa@mHeCcQLiGjA{D~UmSnFeBdDQ~G|@jr@tY",
+      "source_type": "waypoints",
+      "point_count": 56,
+      "length_m": 15156.9,
+      "source_file": "isl.json",
+      "source_sha256": "06aaa4ac78dd358a34c19b31abb2d8c83b3b5dd3c197be3106e692fca319d4b7",
+      "reversed": true,
+      "median_m": 6.4,
+      "p95_m": 79.2
+    },
+    {
+      "route_uid": "MTR:KTL:I:1",
+      "polyline": "ijcgCs_jxT~[j_@nQ`L|FbGnBfFf@bGYzGiAnEyD~EyOpKwJvCgXdFyXlSyTf`@sI`ZeDdHmGvU{D`FeFpCsFlAmOQkg@zCoJlBoE~A}E~CaXx]cW|e@qDdNMrSb@|PlCjEhHdFzB|CjJv`@V~H[|z@rAjHhCpD`FtCdGx@fRTzQfCdQ{@bxA}PtE{AdD}B~CiFn@{DKoEsAeDiJiHuBiDcAwFVqEpGsNd]wn@",
+      "source_type": "waypoints",
+      "point_count": 56,
+      "length_m": 17605.1,
+      "source_file": "ktl.json",
+      "source_sha256": "0e59f92f9f435312a62aa473761f889ab519a7aeca9959b4cef0ab3f91631e46",
+      "reversed": true,
+      "median_m": 5.4,
+      "p95_m": 21.6
+    },
+    {
+      "route_uid": "MTR:KTL:O:1",
+      "polyline": "_gcgCa}}wTe]vn@qGrNWpEbAvFtBhDhJhHrAdDJnEo@zD_DhFeD|BuEzAcxA|PeQz@{QgCgRUeGy@aFuCiCqDsAkHZ}z@W_IkJw`@{B}CiHeFmCkEc@}PLsSpDeNbW}e@`Xy]|E_DnE_BnJmBjg@{ClOPrFmAdFqCzDaFlGwUdDeHrIaZxTg`@xXmSfXeFvJwCxOqKxD_FhAoEX{Gg@cGoBgF}FcGoQaL_\\k_@",
+      "source_type": "waypoints",
+      "point_count": 56,
+      "length_m": 17605.1,
+      "source_file": "ktl.json",
+      "source_sha256": "0e59f92f9f435312a62aa473761f889ab519a7aeca9959b4cef0ab3f91631e46",
+      "reversed": false,
+      "median_m": 5.4,
+      "p95_m": 21.6
+    },
+    {
+      "route_uid": "MTR:SIL:I:1",
+      "polyline": "{gwfCquuwTrGyE|BgDlAwH@qH_AgCoJaLkIwGaCcF{LcOw@uEa@aQ}D_]XaQ_EwJmHuGqFw@iFfAq_CfsAaEBeEcAqUoT",
+      "source_type": "waypoints",
+      "point_count": 22,
+      "length_m": 7098.5,
+      "source_file": "sil.json",
+      "source_sha256": "31b5104190059d69ed7ecd6a3d9bde52064484918f37fb986d29a7f1c4d415ad",
+      "reversed": true,
+      "median_m": 21.1,
+      "p95_m": 60.5
+    },
+    {
+      "route_uid": "MTR:SIL:O:1",
+      "polyline": "gl~fCgfywTpUnTdEbA`ECp_CgsAhFgApFv@lHtG~DvJY`Q|D~\\`@`Qv@tEzLbO`CbFjIvGnJ`L~@fCApHmAvH}BfDsGxE",
+      "source_type": "waypoints",
+      "point_count": 22,
+      "length_m": 7098.5,
+      "source_file": "sil.json",
+      "source_sha256": "31b5104190059d69ed7ecd6a3d9bde52064484918f37fb986d29a7f1c4d415ad",
+      "reversed": false,
+      "median_m": 21.1,
+      "p95_m": 60.5
+    },
+    {
+      "route_uid": "MTR:TCL:I:1",
+      "polyline": "ug`gCk`mvTcPcVsBuEkCq^iAuFiDkI{LuTwFaQuAsIo@cKqFs^eDkRaCeHkeAe{BeFgHsEiE}[eUoHsKmQ}f@wH_XqAiQf@{WUwGkAmIkBkG{CmGyDcFkZkX_TwWySud@gCcNaAqb@sA_K_B_F_b@au@qFuOac@}_Ci`@{kBkAmMn@gP~DqZhQup@dS_c@lGoHvM_Jrj@_[pV{JvHqG`G_J~AaE|XubA`FuN`OoVxIeJjQsNbMmH~g@uPjLmBtKFdHhAf]dMr[pVzHpE~L`F`If@hOyAlP{FdEoFfGoM",
+      "source_type": "waypoints",
+      "point_count": 69,
+      "length_m": 30950.5,
+      "source_file": "tcl.json",
+      "source_sha256": "7489ccec9bf0e1fd74fa60c408bae1809d15a0d91cb13b3d72d2411b8e4441b1",
+      "reversed": true,
+      "median_m": 2.9,
+      "p95_m": 46.6
+    },
+    {
+      "route_uid": "MTR:TCL:O:1",
+      "polyline": "}l_gCawwwTgGnMeEnFmPzFiOxAaIg@_MaF{HqEs[qVg]eMeHiAuKGkLlB_h@tPcMlHkQrNyIdJaOnVaFtN}XtbA_B`EaG~IwHpGqVzJsj@~ZwM~ImGnHeS~b@iQtp@_EpZo@fPjAlMh`@zkB`c@|_CpFtO~a@`u@~A~ErA~J`Apb@fCbNxStd@~SvWjZjXxDbFzClGjBjGjAlITvGg@zWpAhQvH~WlQ|f@nHrK|[dUrEhEdFfHjeAd{B`CdHdDjRpFr^n@bKtArIvF`QzLtThDjIhAtFjCp^rBtEbPbV",
+      "source_type": "waypoints",
+      "point_count": 69,
+      "length_m": 30950.5,
+      "source_file": "tcl.json",
+      "source_sha256": "7489ccec9bf0e1fd74fa60c408bae1809d15a0d91cb13b3d72d2411b8e4441b1",
+      "reversed": false,
+      "median_m": 2.9,
+      "p95_m": 46.6
+    },
+    {
+      "route_uid": "MTR:TKL:I:1",
+      "polyline": "_lagCszlxTyKqO{DgIcCuBqQmHcGw@wKp@eH|CcOxMcFtGuA`F[zGhAhI~IfQ_}Av\\`X}QfMsQlLoH~JcBlIrAtLxItBdCzP`r@tB~Eh^db@dTbNhErFrA~Df@fFI~E{@`FoExGyMhJmDpDaB`FH~GpBnHddAzcCx@pPMjEoAdDmH|H_CbG@nDtBlP",
+      "source_type": "waypoints",
+      "point_count": 45,
+      "length_m": 14504.7,
+      "source_file": "tkl.json",
+      "source_sha256": "571a6aecee9ed34f2117d2e2331accba9af541067e80afefcd2fa3031710bc4d",
+      "reversed": true,
+      "median_m": 1.1,
+      "p95_m": 53.1
+    },
+    {
+      "route_uid": "MTR:TKL:I:LHP",
+      "polyline": "_lagCszlxTyKqO{DgIcCuBqQmHcGw@wKp@eH|CcOxMcFtGuA`F[zGhAhI~IfQ_}Av\\`X}QfMsQlLoH~JcBlIrAtLxItBdCzP`r@tB~Eh^db@dTbNhErFrA~Df@fFI~E{@`FoExGyMhJmDpDaB`FH~GpBnHddAzcCx@pPMjEoAdDmH|H_CbG@nDtBlP",
+      "source_type": "waypoints",
+      "point_count": 45,
+      "length_m": 14504.7,
+      "source_file": "tkl.json",
+      "source_sha256": "571a6aecee9ed34f2117d2e2331accba9af541067e80afefcd2fa3031710bc4d",
+      "reversed": true,
+      "median_m": 0.3,
+      "p95_m": 1.0
+    },
+    {
+      "route_uid": "MTR:TKL:O:1",
+      "polyline": "{o`gCao_xTuBmPAoD~BcGlH}HnAeDLkEy@qPedA{cCqBoHI_H`BaFlDqDxMiJnEyGz@aFH_Fg@gFsA_EiEsFeTcNi^eb@uB_F{Par@uBeCuLyImIsA_KbBmLnHgMrQaX|Q~|Aw\\_JgQiAiIZ{GtAaFbFuGbOyMdH}CvKq@bGv@pQlHbCtBzDfIxKpO",
+      "source_type": "waypoints",
+      "point_count": 45,
+      "length_m": 14504.7,
+      "source_file": "tkl.json",
+      "source_sha256": "571a6aecee9ed34f2117d2e2331accba9af541067e80afefcd2fa3031710bc4d",
+      "reversed": false,
+      "median_m": 1.1,
+      "p95_m": 53.1
+    },
+    {
+      "route_uid": "MTR:TKL:O:LHP",
+      "polyline": "{o`gCao_xTuBmPAoD~BcGlH}HnAeDLkEy@qPedA{cCqBoHI_H`BaFlDqDxMiJnEyGz@aFH_Fg@gFsA_EiEsFeTcNi^eb@uB_F{Par@uBeCuLyImIsA_KbBmLnHgMrQaX|Q~|Aw\\_JgQiAiIZ{GtAaFbFuGbOyMdH}CvKq@bGv@pQlHbCtBzDfIxKpO",
+      "source_type": "waypoints",
+      "point_count": 45,
+      "length_m": 14504.7,
+      "source_file": "tkl.json",
+      "source_sha256": "571a6aecee9ed34f2117d2e2331accba9af541067e80afefcd2fa3031710bc4d",
+      "reversed": false,
+      "median_m": 0.3,
+      "p95_m": 1.0
+    },
+    {
+      "route_uid": "MTR:TML:I:1",
+      "polyline": "o|tgCejsvT{T}D}WqIsb@sIwJuDk`@{Iir@oZc}A}k@wJyGcFoFgGaKyPsb@q[g\\yBeDeCiJMeLz@wFtQqr@z@yMLqa@l@qExEwMj@wE@ge@iCay@tCg]zBsHdDcGrE{EpqAsx@jtAoX|WmJ`LcGpkFqeEx]__@pl@yr@|FuJtGeTp]o]bjAcl@n]aBnC{@rCsBjCkFd\\idAnJ}QhRqTlPaLzLsGxqAkc@tWkLlg@{HdCiBj@sA@{McCoKmGkPkNeQqI}GuBi@}Qy@wRjBoDaAqRyJ{IwNqDaD_Fc@ef@EeOcFqFwHoTmm@i^y_@yCsBeEm@qKhBqCtB_UzZeD`G{BlN]vZuDzImyAjdBkI|FaGxAuE]uO_EuToLkC}BeIsLqJ_ScA}Cu@kIoCgGk@yCf@e`@i@cFoG}RcSaZuGgQ}DaG{S_UeXoV{F_AoLvAcIW{MgDkMqGyQwPiEwGqKkU_FkG}GqFyOyGqOw@kz@aVwEoC_DcFeEiSwAoJcAiRm@aDkAqC_LcP{CqQ",
+      "source_type": "waypoints",
+      "point_count": 124,
+      "length_m": 56367.7,
+      "source_file": "tml.json",
+      "source_sha256": "6591303210d383be3c076943b51e4a997c31b99da7c074b974abc9ff87c790b9",
+      "reversed": true,
+      "median_m": 2.6,
+      "p95_m": 45.9
+    },
+    {
+      "route_uid": "MTR:TML:O:1",
+      "polyline": "mv{gCgmhxTzCpQ~KbPjApCl@`DbAhRvAnJdEhS~CbFvEnCjz@`VpOv@xOxG|GpF~EjGpKjUhEvGxQvPjMpGzMfDbIVnLwAzF~@dXnVzS~T|D`GtGfQbS`ZnG|Rh@bFg@d`@j@xCnCfGt@jIbA|CpJ~RdIrLjC|BtTnLtO~DtE\\`GyAjI}FlyAkdBtD{I\\wZzBmNdDaG~T{ZpCuBpKiBdEl@xCrBh^x_@nTlm@pFvHdObFdf@D~Eb@pD`DzIvNpRxJnD`AvRkB|Qx@tBh@pI|GjNdQlGjPbCnKAzMk@rAeChBmg@zHuWjLyqAjc@{LrGmP`LiRpToJ|Qe\\hdAkCjFsCrBoCz@o]`BcjAbl@q]n]uGdT}FtJql@xr@y]~^qkFpeEaLbG}WlJktAnXqqArx@sEzEeDbG{BrHuCf]hC`y@Afe@k@vEyEvMm@pEMpa@{@xMuQpr@{@vFLdLdChJxBdDp[f\\xPrb@fG`KbFnFvJxGb}A|k@hr@nZj`@zIvJtDrb@rI|WpIzT|D",
+      "source_type": "waypoints",
+      "point_count": 124,
+      "length_m": 56367.7,
+      "source_file": "tml.json",
+      "source_sha256": "6591303210d383be3c076943b51e4a997c31b99da7c074b974abc9ff87c790b9",
+      "reversed": false,
+      "median_m": 2.6,
+      "p95_m": 45.9
+    },
+    {
+      "route_uid": "MTR:TWL:I:1",
+      "polyline": "i}pgCwlowTdHqRvFmGbC}G?kXbAmHbDaHvGaFxEcAjLQvZ~@zDpBvIxIbYzRxC|AvG~@fGu@lEiC`W{QxI_IbY{a@zK}[`DiMl@qFGiGwIca@EiGb@{BrCyFvo@k~@rNyRlCmBdToDj`AiL`_@cC|sAiEbYFdRjB`QbDvN|EbDtCxBvEn@jJSvGgBrIeEdH{DfU",
+      "source_type": "waypoints",
+      "point_count": 47,
+      "length_m": 15855.3,
+      "source_file": "twl.json",
+      "source_sha256": "d5f11bfb9071ab96225e608b9639a5fbbccd3d1530b2af3175287ec1a614bf60",
+      "reversed": true,
+      "median_m": 7.5,
+      "p95_m": 36.0
+    },
+    {
+      "route_uid": "MTR:TWL:O:1",
+      "polyline": "k|~fCuowwTzDgUdEeHfBsIRwGo@kJyBwEcDuCwN}EaQcDeRkBcYG}sAhEa_@bCk`AhLeTnDmClBsNxRwo@j~@sCxFc@zBDhGvIba@FhGm@pFaDhM{K|[cYza@yI~HaWzQmEhCgGt@wG_AyC}AcY{RwIyI{DqBwZ_AkLPyEbAwG`FcD`HcAlH?jXcC|GwFlGeHpR",
+      "source_type": "waypoints",
+      "point_count": 47,
+      "length_m": 15855.3,
+      "source_file": "twl.json",
+      "source_sha256": "d5f11bfb9071ab96225e608b9639a5fbbccd3d1530b2af3175287ec1a614bf60",
+      "reversed": false,
+      "median_m": 7.5,
+      "p95_m": 36.0
+    }
+  ]
+}

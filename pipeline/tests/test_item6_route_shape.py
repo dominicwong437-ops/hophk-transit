@@ -124,7 +124,7 @@ def test_build_route_shapes_csdi_orientation_and_schematic_fallback():
 def test_ddl_and_sqlite_loader_enforce_source_type_check(tmp_path: Path):
     ddl = DDL_PATH.read_text(encoding="utf-8")
     assert "CREATE TABLE IF NOT EXISTS route_shape" in ddl
-    assert "CHECK (source_type IN ('csdi', 'schematic'))" in ddl
+    assert "CHECK (source_type IN ('csdi', 'waypoints', 'schematic'))" in ddl
 
     seed_path = tmp_path / "seed.json"
     seed_path.write_text(

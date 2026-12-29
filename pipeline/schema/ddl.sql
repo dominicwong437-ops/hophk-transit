@@ -325,7 +325,7 @@ CREATE TABLE IF NOT EXISTS walk_penalty (
 CREATE TABLE IF NOT EXISTS route_shape (
     route_uid TEXT PRIMARY KEY,
     polyline TEXT NOT NULL,
-    source_type TEXT NOT NULL CHECK (source_type IN ('csdi', 'schematic')),
+    source_type TEXT NOT NULL CHECK (source_type IN ('csdi', 'waypoints', 'schematic')),
     point_count INT NOT NULL CHECK (point_count >= 2),
     length_m REAL
 );

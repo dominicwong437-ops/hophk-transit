@@ -359,6 +359,11 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 kRouteShapeAttribution,
                 key: Key('planner_route_shape_attribution'),
               ),
+              SizedBox(height: 6),
+              Text(
+                kWaypointsAttributionZh,
+                key: Key('planner_waypoints_attribution'),
+              ),
               SizedBox(height: 12),
               Text(
                 '步行路線',

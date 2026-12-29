@@ -11,6 +11,8 @@ import 'package:sqflite/sqflite.dart';
 
 const String kRouteShapeAttribution =
     'Route geometry: Government of HKSAR / CSDI Portal / Transport Department';
+const String kWaypointsAttributionZh =
+    '部分鐵路及渡輪路線幾何：hkbus/route-waypoints（GPL-2.0）';
 const String kRouteShapeSchematicBadgeEn = 'Schematic';
 const String kRouteShapeSchematicBadgeZh = '示意路線';
 
@@ -33,13 +35,16 @@ class RouteShape {
   final double? lengthM;
 
   bool get isCsdi => sourceType == 'csdi';
+  bool get isWaypoints => sourceType == 'waypoints';
   bool get isSchematic => sourceType == 'schematic';
 
   factory RouteShape.fromRow(Map<String, Object?> row) {
     final routeUid = row['route_uid'] as String;
     final polyline = row['polyline'] as String;
     final sourceType = row['source_type'] as String;
-    if (sourceType != 'csdi' && sourceType != 'schematic') {
+    if (sourceType != 'csdi' &&
+        sourceType != 'waypoints' &&
+        sourceType != 'schematic') {
       throw FormatException('Invalid route_shape.source_type: $sourceType');
     }
     final decoded = decodePolyline5(polyline);

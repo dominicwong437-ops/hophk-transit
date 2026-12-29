@@ -80,21 +80,26 @@ void main() {
     });
   });
 
-  group('Batch D Item 3: High-zoom building labels in light basemap', () {
-    test('buildings_labels layer configured for z17+ zh-Hant collision ON', () {
+  group('Batch D Item 3: High-zoom building & landmark labels in light basemap', () {
+    test('buildings_labels & landmarks_pois_labels configured for z16+ zh-Hant collision ON', () {
       final style = buildHopHkLightStyleJson();
       final layers =
           (style['layers'] as List<Object?>).cast<Map<String, Object?>>();
-      final layer = layers.firstWhere((l) => l['id'] == 'buildings_labels');
-      expect(layer['type'], 'symbol');
-      expect(layer['source-layer'], 'buildings');
-      expect(layer['minzoom'] as int, greaterThanOrEqualTo(17));
-      final layout = layer['layout'] as Map<String, Object?>;
-      expect(layout['text-allow-overlap'], isFalse);
-      expect(layout['text-rotation-alignment'], 'viewport');
-      expect(layout['text-field'].toString(), contains('name:zh-Hant'));
-      final paint = layer['paint'] as Map<String, Object?>;
-      expect(paint['text-halo-blur'], 0);
+      for (final spec in [
+        ('buildings_labels', 'buildings'),
+        ('landmarks_pois_labels', 'pois'),
+      ]) {
+        final layer = layers.firstWhere((l) => l['id'] == spec.$1);
+        expect(layer['type'], 'symbol');
+        expect(layer['source-layer'], spec.$2);
+        expect(layer['minzoom'] as int, greaterThanOrEqualTo(16));
+        final layout = layer['layout'] as Map<String, Object?>;
+        expect(layout['text-allow-overlap'], isFalse);
+        expect(layout['text-rotation-alignment'], 'viewport');
+        expect(layout['text-field'].toString(), contains('name:zh-Hant'));
+        final paint = layer['paint'] as Map<String, Object?>;
+        expect(paint['text-halo-blur'], 0);
+      }
     });
   });
 

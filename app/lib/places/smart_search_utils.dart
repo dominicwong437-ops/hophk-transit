@@ -262,14 +262,16 @@ String simplifyTransitDisplayName(String raw) {
   var s = raw.trim();
   if (s.isEmpty) return s;
 
-  if (s.contains('|')) {
+  // Collapse pipe- or slash-duplicated names (e.g.
+  // "屯門站公共運輸交匯處 / 港鐵屯門站小巴") to ONE concise display name.
+  if (s.contains('|') || s.contains(' / ')) {
     final parts = s
-        .split('|')
+        .split(RegExp(r'\s*(?:\||/)\s*'))
         .map((p) => p.trim())
         .where((p) => p.isNotEmpty)
         .toList();
     if (parts.isNotEmpty) {
-      s = parts.join(' / ');
+      s = parts.first;
     }
   }
 

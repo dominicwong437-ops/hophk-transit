@@ -603,13 +603,6 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
               ),
               const SizedBox(height: 4),
               _MapControlButton(
-                key: const Key('route_map_locate_btn'),
-                tooltip: '定位目前位置',
-                icon: Icons.my_location_rounded,
-                onPressed: _locateUser,
-              ),
-              const SizedBox(height: 4),
-              _MapControlButton(
                 key: const Key('route_map_zoom_in_btn'),
                 tooltip: '放大',
                 icon: Icons.add_rounded,

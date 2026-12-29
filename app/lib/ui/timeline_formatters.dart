@@ -96,21 +96,37 @@ String formatTransitLegFareLabel({
   return 'HK\$${(fareCents / 100.0).toStringAsFixed(1)}';
 }
 
-/// Strips GMB region prefixes (`HK-`, `NT-`, `KLN-`) for display only.
+/// Strips GMB region prefixes (`HKI-`, `HK-`, `NT-`, `KLN-`) for display only.
 /// NEVER mutates `route_uid`, DB keys, or underlying route data.
 String stripGmbRegionPrefix(String operatorCode, String routeCode) {
   final code = routeCode.trim();
   if (operatorCode.trim().toUpperCase() != 'GMB') return code;
   return code.replaceFirst(
-    RegExp(r'^(?:HK|NT|KLN)-', caseSensitive: false),
+    RegExp(r'^(?:HKI|HK|NT|KLN)-', caseSensitive: false),
     '',
   );
 }
 
-/// Strips concession parenthetical text such as `（持有樂悠卡…）` / `(持有樂悠卡…)`
-/// from destination lines (A1).
-String stripConcessionParenthetical(String raw) {
+/// Known Hong Kong transit operator tags that may prefix dirty stop names.
+const String kKnownOperatorPrefixPattern =
+    r'^\s*\[(?:CTB|KMB|NWFB|LWB|NLB|GMB|MTR|AEL|LRT|TRAM|FERRY)\]\s*';
+
+/// Strips a leading `[OPERATOR]` tag (e.g. `[CTB] 歷山大廈` -> `歷山大廈`) for
+/// display only. Does NOT mutate DB/graph stop IDs or raw stored fields, and
+/// leaves non-operator bracketed text untouched.
+String stripOperatorPrefix(String raw) {
   return raw
+      .replaceFirst(
+        RegExp(kKnownOperatorPrefixPattern, caseSensitive: false),
+        '',
+      )
+      .trim();
+}
+
+/// Strips concession parenthetical text such as `（持有樂悠卡…）` / `(持有樂悠卡…)`
+/// from destination lines (A1) and leading `[OPERATOR]` prefixes from stop names.
+String stripConcessionParenthetical(String raw) {
+  return stripOperatorPrefix(raw)
       .replaceAll(RegExp(r'[（(][^）)]*樂悠卡[^）)]*[）)]'), '')
       .replaceAll(RegExp(r'\s{2,}'), ' ')
       .trim();

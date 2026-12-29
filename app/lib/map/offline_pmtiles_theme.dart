@@ -210,6 +210,27 @@ Map<String, Object?> buildHopHkLightStyleJson() {
         },
       },
       // Labels ordered lowest -> highest priority for screen-space collision.
+      // Building labels strictly at z17–z18 overzoom ONLY.
+      <String, Object?>{
+        'id': 'buildings_labels',
+        'type': 'symbol',
+        'source': 'protomaps',
+        'source-layer': 'buildings',
+        'minzoom': 17,
+        'layout': <String, Object?>{
+          'text-field': _kZhHantPrimaryTextField,
+          'text-size': 10.0,
+          'text-padding': 12,
+          'text-rotation-alignment': 'viewport',
+          'text-allow-overlap': false,
+        },
+        'paint': <String, Object?>{
+          'text-color': '#475569',
+          'text-halo-color': '#FFFFFF',
+          'text-halo-width': 0.75,
+          'text-halo-blur': 0,
+        },
+      },
       // Minor street labels strictly at z17+ overzoom ONLY.
       <String, Object?>{
         'id': 'roads_labels_minor',

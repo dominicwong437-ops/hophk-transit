@@ -92,8 +92,14 @@ class HomeMapFirstScreen extends StatefulWidget {
 }
 
 class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
+  static const double _kSearchThisAreaThresholdMeters = 150.0;
+
   final MapController _mapController = MapController();
   late LatLng _center;
+  late LatLng _lastSearchedCenter;
+  LatLng? _userLocation;
+  bool _showSearchThisArea = false;
+  bool _hasSearchedCustomArea = false;
   List<TransitStop> _nearbyStops = const [];
   List<NearbyDepartureRow> _departures = const [];
   bool _loading = true;
@@ -104,6 +110,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
   void initState() {
     super.initState();
     _center = HomeMapFirstScreen.lastViewedCenter ?? kDefaultCentralFallback;
+    _lastSearchedCenter = _center;
     widget.offlineMapManager?.addListener(_syncPmTiles);
     _syncPmTiles();
     if (widget.initialDepartures != null) {
@@ -182,14 +189,22 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
     return 2 * r * math.asin(math.min(1.0, math.sqrt(h)));
   }
 
-  Future<void> _loadNearby() async {
-    setState(() => _loading = true);
+  Future<void> _loadNearby({bool isCustomAreaSearch = false}) async {
+    final targetCenter = _center;
+    setState(() {
+      _loading = true;
+      _lastSearchedCenter = targetCenter;
+      _showSearchThisArea = false;
+      if (isCustomAreaSearch) {
+        _hasSearchedCustomArea = true;
+      }
+    });
     try {
       final prefs = AppPreferencesScope.maybeOf(context);
       final walkSpeed = prefs?.walkSpeedMps ?? 1.2;
       final nearby = await widget.repository.findNearbyStops(
-        lat: _center.latitude,
-        lon: _center.longitude,
+        lat: targetCenter.latitude,
+        lon: targetCenter.longitude,
         radiusMeters: 600,
         limit: 12,
         includeRoutes: true,
@@ -230,6 +245,11 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
     final c = event.camera.center;
     HomeMapFirstScreen.lastViewedCenter = c;
     _center = c;
+    final moved =
+        _approxDistanceM(c, _lastSearchedCenter) >= _kSearchThisAreaThresholdMeters;
+    if (moved != _showSearchThisArea && mounted) {
+      setState(() => _showSearchThisArea = moved);
+    }
   }
 
   Future<void> _locateUser() async {
@@ -253,6 +273,8 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
     final pos = LatLng(res.lat!, res.lon!);
     HomeMapFirstScreen.lastViewedCenter = pos;
     _center = pos;
+    _userLocation = pos;
+    _hasSearchedCustomArea = false;
     try {
       _mapController.move(pos, 15.0);
     } catch (_) {
@@ -294,29 +316,78 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
               else
                 _OfflineNeutralGridLayer(isDark: isDark),
               MarkerLayer(
-                markers: _nearbyStops
-                    .take(20)
-                    .map(
-                      (s) => Marker(
-                        point: LatLng(s.lat, s.lon),
-                        width: 14,
-                        height: 14,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: HopHkTheme.operatorColor(s.operatorCode),
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 2),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color(0x33000000),
-                                blurRadius: 4,
-                              ),
-                            ],
+                markers: [
+                  ..._nearbyStops.take(20).map(
+                        (s) => Marker(
+                          point: LatLng(s.lat, s.lon),
+                          width: 14,
+                          height: 14,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: HopHkTheme.operatorColor(s.operatorCode),
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white, width: 2),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color(0x33000000),
+                                  blurRadius: 4,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    )
-                    .toList(growable: false),
+                  if (_hasSearchedCustomArea &&
+                      (_userLocation == null ||
+                          _approxDistanceM(_lastSearchedCenter, _userLocation!) >=
+                              30.0))
+                    Marker(
+                      key: const Key('home_search_center_marker'),
+                      point: _lastSearchedCenter,
+                      width: 28,
+                      height: 28,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF59E0B),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2.5),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x40000000),
+                              blurRadius: 6,
+                              offset: Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.location_searching_rounded,
+                          size: 14,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  if (_userLocation != null)
+                    Marker(
+                      key: const Key('home_user_location_dot'),
+                      point: _userLocation!,
+                      width: 20,
+                      height: 20,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF2563EB),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 3),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x4D2563EB),
+                              blurRadius: 8,
+                              spreadRadius: 2,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ],
           ),
@@ -441,6 +512,52 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
                                   color: colors.accentTeal,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (_showSearchThisArea) ...[
+                    const SizedBox(height: 10),
+                    Material(
+                      key: const Key('home_search_this_area_button'),
+                      color: colors.cardSurface.withValues(alpha: 0.96),
+                      elevation: 3,
+                      shadowColor: HopHkTheme.glassShadow,
+                      borderRadius: BorderRadius.circular(24),
+                      child: InkWell(
+                        onTap: () => _loadNearby(isCustomAreaSearch: true),
+                        borderRadius: BorderRadius.circular(24),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(
+                              color: colors.accentTeal,
+                              width: 1.2,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.refresh_rounded,
+                                size: 16,
+                                color: colors.accentTeal,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '搜尋此區域',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.textPrimary,
                                 ),
                               ),
                             ],

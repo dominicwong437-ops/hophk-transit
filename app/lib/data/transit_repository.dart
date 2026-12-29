@@ -4,6 +4,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../map/route_shape.dart' as route_shape;
 import '../places/smart_search_utils.dart';
+import '../routing/bbi_query.dart';
 import '../routing/walk_model.dart';
 import 'database_manager.dart';
 import 'models.dart';
@@ -35,6 +36,18 @@ class TransitRepository {
   final DatabaseManager _databaseManager;
 
   Database get _db => _databaseManager.database;
+
+  /// Queries live DDL v3 `bbi_rule` rows joined with `bbi_source_meta` and
+  /// `bbi_text` in both outbound (`轉出`) and inbound (`轉入`) directions.
+  Future<BbiQueryResult> queryBbiForRoute({
+    required String operatorCode,
+    required String routeCode,
+  }) =>
+      loadBbiQueryForRoute(
+        _db,
+        operatorCode: operatorCode,
+        routeCode: routeCode,
+      );
 
   static const Map<String, String> _enAbbrevMap = {
     'rd': 'road',

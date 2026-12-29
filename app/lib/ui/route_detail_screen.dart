@@ -163,7 +163,7 @@ class RouteDetailScreen extends StatefulWidget {
     this.locationProvider,
     this.onSetPlannerOrigin,
     this.onSetPlannerDestination,
-    this.bbiEntries = const [],
+    this.bbiEntries,
   });
 
   final String initialRouteUid;
@@ -188,9 +188,10 @@ class RouteDetailScreen extends StatefulWidget {
   final ValueChanged<TransitStop>? onSetPlannerOrigin;
   final ValueChanged<TransitStop>? onSetPlannerDestination;
 
-  /// Verified BBI entries passed to [BbiQuerySheet]. Empty in production when
-  /// live `bbi_rule == 0`; test/preview callers may inject fixture entries.
-  final List<BbiQueryEntry> bbiEntries;
+  /// Optional BBI fixture injection for tests/previews. When `null` (production
+  /// default), [BbiQuerySheet] loads live `bbi_rule` rows asynchronously from
+  /// [repository].
+  final List<BbiQueryEntry>? bbiEntries;
 
   @override
   State<RouteDetailScreen> createState() => _RouteDetailScreenState();
@@ -1020,7 +1021,15 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
                         context,
                         routeCode: route.routeCode,
                         operatorCode: route.operatorCode,
-                        entries: widget.bbiEntries,
+                        entries: widget.bbiEntries ?? const [],
+                        loadEntries: widget.bbiEntries != null
+                            ? null
+                            : () async => (await widget.repository
+                                    .queryBbiForRoute(
+                                  operatorCode: route.operatorCode,
+                                  routeCode: route.routeCode,
+                                ))
+                                .entries,
                         offlineMapManager: widget.offlineMapManager,
                         offlinePedGraphManager: widget.offlinePedGraphManager,
                       ),
@@ -1047,8 +1056,8 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
                           const SizedBox(width: 4),
                           Flexible(
                             child: Text(
-                              widget.bbiEntries.isNotEmpty
-                                  ? '轉乘 · ${widget.bbiEntries.length}'
+                              (widget.bbiEntries?.isNotEmpty ?? false)
+                                  ? '轉乘 · ${widget.bbiEntries!.length}'
                                   : '轉乘優惠',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,

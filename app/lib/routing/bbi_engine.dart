@@ -63,6 +63,8 @@ enum BbiConfidence {
 enum BbiMatchMethod {
   exactStopCode,
   stopGroup,
+  routeNameMatch,
+  legacyCodeMap,
   nameMatch,
   anyStop,
   unresolvedName;
@@ -71,6 +73,8 @@ enum BbiMatchMethod {
     return switch ((raw ?? '').trim().toLowerCase()) {
       'exact_stop_code' => BbiMatchMethod.exactStopCode,
       'stop_group' => BbiMatchMethod.stopGroup,
+      'route_name_match' => BbiMatchMethod.routeNameMatch,
+      'legacy_code_map' => BbiMatchMethod.legacyCodeMap,
       'name_match' => BbiMatchMethod.nameMatch,
       'any_stop' => BbiMatchMethod.anyStop,
       'unresolved_name' => BbiMatchMethod.unresolvedName,
@@ -311,6 +315,8 @@ bool matchesBbiInterchange({
     case BbiMatchMethod.anyStop:
       return true;
     case BbiMatchMethod.exactStopCode:
+    case BbiMatchMethod.routeNameMatch:
+    case BbiMatchMethod.legacyCodeMap:
       final target = rule.interchangeStopUid;
       if (target == null || target.isEmpty) return false;
       if (matchesStopUid(target, nextBoardStop)) return true;

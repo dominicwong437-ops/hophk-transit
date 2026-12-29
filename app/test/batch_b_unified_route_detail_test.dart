@@ -421,6 +421,7 @@ void main() {
             initialRouteUid: noFareRoute.routeUid,
             repository: _FakeUnifiedRepo(db, details: const {}),
             etaCoordinator: _StubEtaCoordinator(const {}),
+            bbiEntries: const [],
             initialDetail: const RouteDetail(
               route: noFareRoute,
               stops: [

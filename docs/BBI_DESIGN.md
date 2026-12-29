@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS bbi_rule (
     interchange_stop_uid TEXT,        -- nullable; set when exact pole resolved
     interchange_group_id TEXT,        -- nullable; set when stop_group resolved
     interchange_name TEXT,            -- display/raw interchange stop name
-    match_method TEXT NOT NULL,       -- 'exact_stop_code' | 'stop_group' | 'name_match' | 'any_stop' | 'unresolved_name'
+    match_method TEXT NOT NULL,       -- 'exact_stop_code' | 'stop_group' | 'route_name_match' | 'legacy_code_map' | 'name_match' | 'any_stop' | 'unresolved_name'
     window_min INTEGER NOT NULL,      -- minutes from first-leg tap-on
     discount_type TEXT NOT NULL CHECK (
         discount_type IN ('free', 'fixed_off', 'second_cap', 'combined_cap', 'pay_difference', 'rebate')
@@ -102,8 +102,11 @@ CREATE TABLE IF NOT EXISTS bbi_rule (
 6. **Interchange location:**
    - `exact_stop_code`: matches exact pole `interchange_stop_uid` (e.g. KMB `(YT562)` → `KMB:YT562` or stop code suffix).
    - `stop_group`: matches any pole in `interchange_group_id`.
-   - `any_stop`: valid at any shared/connecting stop (`KMB` `"任何能接駁第二程路線的巴士站"`).
-   - `name_match` / `unresolved_name`: matched conservatively or surfaced as estimated/caution only; **never** apply blindly across unrelated districts.
+   - `route_name_match`: deterministic single-pole match produced by `_match_route_poles()` in `pipeline/etl/bbi.py` against canonical stops of `(from_op, from_route, eff_bound)`. Emitted only when `len(hits) == 1`; `interchange_stop_uid` holds the resolved pole and `interchange_name` is cleared to `NULL`. Matched in Dart by `interchange_stop_uid`.
+   - `legacy_code_map`: consensus mapping from a legacy KMB stop code whose `route_name_match` hits resolve unanimously (`len(cnt) == 1`) or with strong majority (`top_n >= 3` and `top_n / total_n >= 0.85`). `interchange_stop_uid` holds the resolved canonical pole and `interchange_name` is cleared to `NULL`. Matched in Dart by `interchange_stop_uid`.
+   - `any_stop`: valid at any shared/connecting stop (`KMB` `"任何能接駁第二程路線的巴士站"`, displayed in UI as `任何車站`).
+   - `name_match`: matched conservatively by `interchange_stop_uid` or normalized stop name.
+   - `unresolved_name`: stop name could not be deterministically resolved during ETL (`interchange_stop_uid` and `interchange_group_id` remain `NULL`, raw `interchange_name` preserved for audit). **Excluded from `BbiQuerySheet` display and never applied in routing.**
 7. **Second-leg section fare basis:** Compute BBI discounts against the resolved **second-leg** fare (respecting one-way vs two-way section fare rules from `docs/ROUTING_RULES.md`):
    - `free`: leg 2 = `0`
    - `fixed_off`: leg 2 = `max(0, leg2 - amount_cents)`

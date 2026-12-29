@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../map/offline_map_manager.dart';
 import '../../map/offline_ped_graph_manager.dart';
+import '../../routing/bbi_engine.dart';
+import '../../routing/bbi_query.dart';
 import '../theme/hophk_theme.dart';
 import 'operator_badge.dart';
 import 'ui_state_views.dart';
@@ -30,6 +32,8 @@ class BbiQueryEntry {
     required this.counterpartDestZh,
     required this.transferStopNameZh,
     required this.isFreeSecondLeg,
+    this.discountType,
+    this.discountAmountCents,
     this.discountCents,
     this.discountedFareCents,
     this.windowMinutes,
@@ -49,6 +53,10 @@ class BbiQueryEntry {
   final String counterpartDestZh;
   final String transferStopNameZh;
   final bool isFreeSecondLeg;
+  final BbiDiscountType? discountType;
+
+  /// Raw `amount_cents` from `bbi_rule` for exact display across all 6 types.
+  final int? discountAmountCents;
 
   /// Discount amount in cents when [isFreeSecondLeg] is `false`.
   final int? discountCents;
@@ -59,7 +67,7 @@ class BbiQueryEntry {
   /// Allowed interchange time window in minutes when known.
   final int? windowMinutes;
 
-  /// Optional condition pills (e.g. `八達通限定`, `限同一方向`).
+  /// Optional condition pills (e.g. `150 分鐘內`, `成人八達通`).
   final List<String> conditionLabels;
 
   /// Official source attribution string (shown verbatim inside detail card).
@@ -74,6 +82,12 @@ class BbiQueryEntry {
   final String? walkHint;
 
   String get bucketLabel {
+    if (discountType != null) {
+      return formatBbiDiscountBucketLabel(
+        discountType: discountType!,
+        amountCents: discountAmountCents ?? discountCents ?? discountedFareCents,
+      );
+    }
     if (isFreeSecondLeg) return '次程免費';
     if (discountCents != null && discountCents! > 0) {
       return '減 \$${(discountCents! / 100).toStringAsFixed(1)}';
@@ -101,17 +115,18 @@ class BbiQueryEntry {
 /// Written Traditional Chinese `轉乘優惠` bottom sheet.
 ///
 /// Strict fake-display rule:
-/// - When [entries] is empty (e.g. production live DB with `bbi_rule == 0`),
-///   displays [HopHkUnverifiedDataNotice] (`暫未有已核實資料`) and NEVER says
+/// - When loaded entries are empty (e.g. `bbi_rule == 0`), displays
+///   [HopHkUnverifiedDataNotice] (`暫未有已核實資料`) and NEVER says
 ///   「沒有優惠」 or fabricates counts/discounts.
-/// - Populated state is driven strictly by caller-injected [entries]
-///   (test/preview fixture injection only when live table is unverified).
+/// - When entries exist but none match the searched keyword or direction,
+///   displays [HopHkEmptyView] (`找不到符合條件的路線`), distinct from unverified.
 class BbiQuerySheet extends StatefulWidget {
   const BbiQuerySheet({
     super.key,
     required this.routeCode,
     required this.operatorCode,
     this.entries = const [],
+    this.loadEntries,
     this.isLoading = false,
     this.errorMessage,
     this.onRetry,
@@ -123,6 +138,7 @@ class BbiQuerySheet extends StatefulWidget {
   final String routeCode;
   final String operatorCode;
   final List<BbiQueryEntry> entries;
+  final Future<List<BbiQueryEntry>> Function()? loadEntries;
   final bool isLoading;
   final String? errorMessage;
   final VoidCallback? onRetry;
@@ -135,6 +151,7 @@ class BbiQuerySheet extends StatefulWidget {
     required String routeCode,
     required String operatorCode,
     List<BbiQueryEntry> entries = const [],
+    Future<List<BbiQueryEntry>> Function()? loadEntries,
     OfflineMapManager? offlineMapManager,
     OfflinePedGraphManager? offlinePedGraphManager,
   }) {
@@ -146,6 +163,7 @@ class BbiQuerySheet extends StatefulWidget {
         routeCode: routeCode,
         operatorCode: operatorCode,
         entries: entries,
+        loadEntries: loadEntries,
         offlineMapManager: offlineMapManager,
         offlinePedGraphManager: offlinePedGraphManager,
       ),
@@ -161,6 +179,9 @@ class _BbiQuerySheetState extends State<BbiQuerySheet> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
   String? _expandedKey;
+  List<BbiQueryEntry>? _loadedEntries;
+  bool _asyncLoading = false;
+  String? _asyncError;
 
   @override
   void initState() {
@@ -172,6 +193,32 @@ class _BbiQuerySheetState extends State<BbiQuerySheet> {
         setState(() => _query = next);
       }
     });
+    if (widget.loadEntries != null) {
+      _triggerAsyncLoad();
+    }
+  }
+
+  Future<void> _triggerAsyncLoad() async {
+    final loader = widget.loadEntries;
+    if (loader == null) return;
+    setState(() {
+      _asyncLoading = true;
+      _asyncError = null;
+    });
+    try {
+      final res = await loader();
+      if (!mounted) return;
+      setState(() {
+        _loadedEntries = res;
+        _asyncLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _asyncError = '載入轉乘資料時發生錯誤';
+        _asyncLoading = false;
+      });
+    }
   }
 
   @override
@@ -187,8 +234,9 @@ class _BbiQuerySheetState extends State<BbiQuerySheet> {
   Widget build(BuildContext context) {
     final colors = HopHkColors.of(context);
     final maxHeight = MediaQuery.of(context).size.height * 0.85;
+    final effectiveEntries = _loadedEntries ?? widget.entries;
 
-    final directionEntries = widget.entries
+    final directionEntries = effectiveEntries
         .where((e) => e.direction == _direction)
         .toList(growable: false);
     final normalizedQuery = _query.toLowerCase();
@@ -323,7 +371,7 @@ class _BbiQuerySheetState extends State<BbiQuerySheet> {
               ),
               const SizedBox(height: 12),
               Flexible(
-                child: _buildContent(colors, buckets),
+                child: _buildContent(colors, buckets, effectiveEntries),
               ),
             ],
           ),
@@ -398,23 +446,25 @@ class _BbiQuerySheetState extends State<BbiQuerySheet> {
   Widget _buildContent(
     HopHkColors colors,
     Map<String, List<BbiQueryEntry>> buckets,
+    List<BbiQueryEntry> effectiveEntries,
   ) {
-    if (widget.isLoading) {
+    if (widget.isLoading || _asyncLoading) {
       return const Padding(
         padding: EdgeInsets.only(bottom: 24),
         child: HopHkLoadingView(),
       );
     }
-    if (widget.errorMessage != null) {
+    final errMsg = _asyncError ?? widget.errorMessage;
+    if (errMsg != null) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 24),
         child: HopHkErrorView(
-          message: widget.errorMessage!,
-          onRetry: widget.onRetry,
+          message: errMsg,
+          onRetry: _asyncError != null ? _triggerAsyncLoad : widget.onRetry,
         ),
       );
     }
-    if (widget.entries.isEmpty) {
+    if (effectiveEntries.isEmpty) {
       return const Padding(
         padding: EdgeInsets.fromLTRB(16, 4, 16, 24),
         child: HopHkUnverifiedDataNotice(

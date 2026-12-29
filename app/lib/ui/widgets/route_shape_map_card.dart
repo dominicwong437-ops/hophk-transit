@@ -11,6 +11,7 @@ import '../../map/location_provider.dart';
 import '../../map/offline_map_manager.dart';
 import '../../map/offline_pmtiles_theme.dart';
 import '../../map/route_shape.dart';
+import '../theme/hophk_theme.dart';
 
 /// Compact route-shape preview map card for a single route/leg.
 ///
@@ -32,6 +33,10 @@ class RouteShapeMapCard extends StatefulWidget {
     this.onStopSelected,
     this.locationProvider,
     this.gpsEnabled = true,
+    this.boardingStopUid,
+    this.alightingStopUid,
+    this.fullscreenTitle,
+    this.isFullScreen = false,
   });
 
   final RouteShape shape;
@@ -43,6 +48,10 @@ class RouteShapeMapCard extends StatefulWidget {
   final ValueChanged<int>? onStopSelected;
   final LocationProvider? locationProvider;
   final bool gpsEnabled;
+  final String? boardingStopUid;
+  final String? alightingStopUid;
+  final String? fullscreenTitle;
+  final bool isFullScreen;
 
   @override
   State<RouteShapeMapCard> createState() => _RouteShapeMapCardState();
@@ -185,6 +194,51 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
         : Colors.white;
   }
 
+  void _openFullScreen() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (routeContext) {
+          final colors = HopHkColors.of(routeContext);
+          return Scaffold(
+            backgroundColor: colors.surfaceBg,
+            appBar: AppBar(
+              backgroundColor: colors.cardSurface,
+              foregroundColor: colors.textPrimary,
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+              title: Text(
+                widget.fullscreenTitle ?? '路線地圖',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: colors.textPrimary,
+                ),
+              ),
+            ),
+            body: SafeArea(
+              top: false,
+              child: RouteShapeMapCard(
+                shape: widget.shape,
+                lineColor: widget.lineColor,
+                offlineMapManager: widget.offlineMapManager,
+                stops: widget.stops,
+                selectedStopSeq: widget.selectedStopSeq,
+                onStopSelected: widget.onStopSelected,
+                locationProvider: widget.locationProvider,
+                gpsEnabled: widget.gpsEnabled,
+                boardingStopUid: widget.boardingStopUid,
+                alightingStopUid: widget.alightingStopUid,
+                fullscreenTitle: widget.fullscreenTitle,
+                isFullScreen: true,
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pts = widget.shape.points;
@@ -192,7 +246,11 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
       return const SizedBox.shrink();
     }
 
+    final colors = HopHkColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final isSchematic = widget.shape.isSchematic;
+    final hasBoardingOrAlighting =
+        widget.boardingStopUid != null || widget.alightingStopUid != null;
     final bounds = LatLngBounds.fromPoints(pts);
 
     final polylines = <Polyline>[
@@ -205,7 +263,7 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
         ),
       Polyline(
         points: pts,
-        color: isSchematic ? const Color(0xFF64748B) : widget.lineColor,
+        color: isSchematic ? colors.textMuted : widget.lineColor,
         strokeWidth: isSchematic ? 3.5 : 4.5,
         pattern: isSchematic
             ? StrokePattern.dashed(segments: const [10, 6])
@@ -218,13 +276,45 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
     final markers = <Marker>[];
     if (widget.stops.isNotEmpty) {
       for (final entry in widget.stops) {
+        final isBoarding = widget.boardingStopUid != null &&
+            entry.stop.stopUid == widget.boardingStopUid;
+        final isAlighting = widget.alightingStopUid != null &&
+            entry.stop.stopUid == widget.alightingStopUid;
         final isSelected = widget.selectedStopSeq == entry.seq;
-        final size = isSelected ? 30.0 : 22.0;
+
+        final bool isSpecial = isBoarding || isAlighting;
+        final double width = isSpecial
+            ? (isSelected ? 48.0 : 42.0)
+            : (isSelected ? 30.0 : 22.0);
+        final double height = isSpecial
+            ? (isSelected ? 28.0 : 24.0)
+            : (isSelected ? 30.0 : 22.0);
+
+        final Color bgColor = isBoarding
+            ? const Color(0xFF15803D)
+            : isAlighting
+                ? const Color(0xFF7E22CE)
+                : isSelected
+                    ? colors.cardSurface
+                    : widget.lineColor;
+        final Color fgColor = isSpecial
+            ? Colors.white
+            : isSelected
+                ? colors.accentTeal
+                : unselectedFg;
+        final Color borderColor =
+            isSelected ? colors.accentTeal : Colors.white;
+        final String label = isBoarding
+            ? '上 ${entry.seq}'
+            : isAlighting
+                ? '落 ${entry.seq}'
+                : '${entry.seq}';
+
         markers.add(
           Marker(
             point: LatLng(entry.stop.lat, entry.stop.lon),
-            width: size,
-            height: size,
+            width: width,
+            height: height,
             child: GestureDetector(
               key: Key('route_map_stop_marker_${entry.seq}'),
               onTap: () => widget.onStopSelected?.call(entry.seq),
@@ -232,12 +322,11 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
                 duration: const Duration(milliseconds: 160),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: isSelected ? Colors.white : widget.lineColor,
-                  shape: BoxShape.circle,
+                  color: bgColor,
+                  shape: isSpecial ? BoxShape.rectangle : BoxShape.circle,
+                  borderRadius: isSpecial ? BorderRadius.circular(12) : null,
                   border: Border.all(
-                    color: isSelected
-                        ? const Color(0xFF00796B)
-                        : Colors.white,
+                    color: borderColor,
                     width: isSelected ? 2.5 : 1.5,
                   ),
                   boxShadow: [
@@ -249,11 +338,13 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
                   ],
                 ),
                 child: Text(
-                  '${entry.seq}',
+                  label,
                   style: TextStyle(
-                    fontSize: isSelected ? 11.5 : 9.5,
+                    fontSize: isSpecial
+                        ? 10.5
+                        : (isSelected ? 11.5 : 9.5),
                     fontWeight: FontWeight.w800,
-                    color: isSelected ? const Color(0xFF00796B) : unselectedFg,
+                    color: fgColor,
                     height: 1.0,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
@@ -307,139 +398,247 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
       );
     }
 
+    final mapStack = Stack(
+      children: [
+        FlutterMap(
+          key: const Key('route_shape_flutter_map'),
+          mapController: _mapController,
+          options: MapOptions(
+            initialCameraFit: CameraFit.bounds(
+              bounds: bounds,
+              padding: const EdgeInsets.all(24),
+            ),
+            interactionOptions: const InteractionOptions(
+              flags: InteractiveFlag.all,
+            ),
+            backgroundColor: colors.etaStaleBg,
+          ),
+          children: [
+            if (_pmTilesProvider != null)
+              VectorTileLayer(
+                key: const Key('route_shape_pmtiles_layer'),
+                theme: buildDeclutteredProtomapsTheme(),
+                tileProviders: TileProviders({
+                  'protomaps': _pmTilesProvider!,
+                }),
+                maximumZoom: 18,
+              ),
+            PolylineLayer(
+              key: const Key('route_shape_polyline_layer'),
+              polylines: polylines,
+            ),
+            MarkerLayer(
+              key: const Key('route_shape_marker_layer'),
+              markers: markers,
+            ),
+          ],
+        ),
+        Positioned(
+          top: 8,
+          left: 8,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (hasBoardingOrAlighting)
+                Container(
+                  key: const Key('route_map_boarding_legend'),
+                  margin: const EdgeInsets.only(bottom: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.cardSurface.withValues(alpha: 0.92),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: colors.cardBorder),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.circle,
+                        size: 8,
+                        color: Color(0xFF15803D),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '上車站',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const Icon(
+                        Icons.circle,
+                        size: 8,
+                        color: Color(0xFF7E22CE),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '落車站',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (isSchematic)
+                Container(
+                  key: const Key('route_shape_schematic_badge'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.cardSurface.withValues(alpha: 0.92),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: colors.cardBorder),
+                  ),
+                  child: Text(
+                    '$kRouteShapeSchematicBadgeZh · $kRouteShapeSchematicBadgeEn',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (!widget.isFullScreen)
+          Positioned(
+            bottom: 8,
+            left: 8,
+            child: Material(
+              key: const Key('route_map_fullscreen_btn'),
+              color: colors.cardSurface.withValues(alpha: 0.92),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+                side: BorderSide(color: colors.cardBorder, width: 0.8),
+              ),
+              elevation: 1,
+              child: InkWell(
+                onTap: _openFullScreen,
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 5,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.open_in_full_rounded,
+                        size: 13,
+                        color: colors.textPrimary,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '全螢幕',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        Positioned(
+          top: 8,
+          right: 8,
+          bottom: 8,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _MapControlButton(
+                key: const Key('route_map_compass_btn'),
+                tooltip: '重設北向',
+                icon: Icons.explore_outlined,
+                onPressed: _resetCompass,
+              ),
+              const SizedBox(height: 4),
+              _MapControlButton(
+                key: const Key('route_map_locate_btn'),
+                tooltip: '定位目前位置',
+                icon: Icons.my_location_rounded,
+                onPressed: _locateUser,
+              ),
+              const SizedBox(height: 4),
+              _MapControlButton(
+                key: const Key('route_map_zoom_in_btn'),
+                tooltip: '放大',
+                icon: Icons.add_rounded,
+                onPressed: () => _zoomBy(1.0),
+              ),
+              const SizedBox(height: 4),
+              _MapControlButton(
+                key: const Key('route_map_zoom_out_btn'),
+                tooltip: '縮小',
+                icon: Icons.remove_rounded,
+                onPressed: () => _zoomBy(-1.0),
+              ),
+              const SizedBox(height: 4),
+              _MapControlButton(
+                key: const Key('route_map_fit_bounds_btn'),
+                tooltip: '檢視全線',
+                icon: Icons.fit_screen_rounded,
+                onPressed: () => _fitBounds(bounds),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    final attributionBar = Container(
+      color: colors.cardSurface,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      child: Text(
+        kRouteShapeAttribution,
+        key: const Key('route_shape_attribution'),
+        style: TextStyle(fontSize: 10, color: colors.textMuted),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+
+    if (widget.isFullScreen) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: mapStack),
+          attributionBar,
+        ],
+      );
+    }
+
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
       decoration: BoxDecoration(
-        color: const Color(0xFFF1F5F9),
+        color: colors.etaStaleBg,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFCBD5E1)),
+        border: Border.all(color: colors.cardBorder),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            height: widget.height,
-            child: Stack(
-              children: [
-                FlutterMap(
-                  key: const Key('route_shape_flutter_map'),
-                  mapController: _mapController,
-                  options: MapOptions(
-                    initialCameraFit: CameraFit.bounds(
-                      bounds: bounds,
-                      padding: const EdgeInsets.all(24),
-                    ),
-                    interactionOptions: const InteractionOptions(
-                      flags: InteractiveFlag.all,
-                    ),
-                    backgroundColor: const Color(0xFFF1F5F9),
-                  ),
-                  children: [
-                    if (_pmTilesProvider != null)
-                      VectorTileLayer(
-                        key: const Key('route_shape_pmtiles_layer'),
-                        theme: buildDeclutteredProtomapsTheme(),
-                        tileProviders: TileProviders({
-                          'protomaps': _pmTilesProvider!,
-                        }),
-                        maximumZoom: 18,
-                      ),
-                    PolylineLayer(
-                      key: const Key('route_shape_polyline_layer'),
-                      polylines: polylines,
-                    ),
-                    MarkerLayer(
-                      key: const Key('route_shape_marker_layer'),
-                      markers: markers,
-                    ),
-                  ],
-                ),
-                if (isSchematic)
-                  Positioned(
-                    top: 8,
-                    left: 8,
-                    child: Container(
-                      key: const Key('route_shape_schematic_badge'),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xE6FFFFFF),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: const Color(0xFF94A3B8)),
-                      ),
-                      child: const Text(
-                        '$kRouteShapeSchematicBadgeZh · $kRouteShapeSchematicBadgeEn',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF334155),
-                        ),
-                      ),
-                    ),
-                  ),
-                Positioned(
-                  top: 8,
-                  right: 8,
-                  bottom: 8,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      _MapControlButton(
-                        key: const Key('route_map_compass_btn'),
-                        tooltip: '重設北向',
-                        icon: Icons.explore_outlined,
-                        onPressed: _resetCompass,
-                      ),
-                      const SizedBox(height: 4),
-                      _MapControlButton(
-                        key: const Key('route_map_locate_btn'),
-                        tooltip: '定位目前位置',
-                        icon: Icons.my_location_rounded,
-                        onPressed: _locateUser,
-                      ),
-                      const SizedBox(height: 4),
-                      _MapControlButton(
-                        key: const Key('route_map_zoom_in_btn'),
-                        tooltip: '放大',
-                        icon: Icons.add_rounded,
-                        onPressed: () => _zoomBy(1.0),
-                      ),
-                      const SizedBox(height: 4),
-                      _MapControlButton(
-                        key: const Key('route_map_zoom_out_btn'),
-                        tooltip: '縮小',
-                        icon: Icons.remove_rounded,
-                        onPressed: () => _zoomBy(-1.0),
-                      ),
-                      const SizedBox(height: 4),
-                      _MapControlButton(
-                        key: const Key('route_map_fit_bounds_btn'),
-                        tooltip: '檢視全線',
-                        icon: Icons.fit_screen_rounded,
-                        onPressed: () => _fitBounds(bounds),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Container(
-            color: const Color(0xFFF8FAFC),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            child: const Text(
-              kRouteShapeAttribution,
-              key: Key('route_shape_attribution'),
-              style: TextStyle(fontSize: 10, color: Color(0xFF64748B)),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
+          SizedBox(height: widget.height, child: mapStack),
+          attributionBar,
         ],
       ),
     );
@@ -460,11 +659,12 @@ class _MapControlButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = HopHkColors.of(context);
     return Material(
-      color: const Color(0xEBFFFFFF),
+      color: colors.cardSurface.withValues(alpha: 0.92),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8),
-        side: const BorderSide(color: Color(0xFFCBD5E1), width: 0.8),
+        side: BorderSide(color: colors.cardBorder, width: 0.8),
       ),
       elevation: 1,
       child: InkWell(
@@ -478,7 +678,7 @@ class _MapControlButton extends StatelessWidget {
             child: Icon(
               icon,
               size: 16,
-              color: const Color(0xFF1E293B),
+              color: colors.textPrimary,
             ),
           ),
         ),

@@ -5,28 +5,30 @@ import '../data/app_preferences.dart';
 import '../data/models.dart';
 import '../data/transit_repository.dart';
 import '../eta/eta_coordinator.dart';
-import '../eta/eta_models.dart';
 import '../eta/tram_ferry_mappings.dart';
 import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
+import '../map/offline_ped_graph_manager.dart';
 import '../map/route_shape.dart';
 import 'route_service_status.dart';
 import 'stop_eta_screen.dart';
 import 'theme/hophk_theme.dart';
-import 'widgets/eta_status_chip.dart';
+import 'widgets/bbi_query_sheet.dart';
 import 'widgets/operator_badge.dart';
 import 'widgets/route_shape_map_card.dart';
+import 'widgets/ui_state_views.dart';
 
-/// Page 3: Route Detail (UI Stage 2).
+/// Page 3: Route Detail (UI-ALL-1).
 ///
 /// Locked rules by Doll:
 /// - Top row: back chevron, official operator/MTR line pill + `往 XX`,
 ///   favourite star ONLY (NO share button).
 /// - Second line: `ServiceStatusIndicator` + dynamic `營運日` copy computed
 ///   from SQLite `first_last` + `frequency` (zero forbidden status words).
-/// - Slim `全程車費` bar directly under `RouteShapeMapCard`.
-/// - Inline amber `分段收費起點 · $X.X` divider bar directly between the
-///   previous fare segment's last stop and the section-fare first stop.
+/// - Slim blue `全程車費 $X.X` bar + `往返切換` + neutral `轉乘優惠 ›` entry pill
+///   directly under `RouteShapeMapCard` (NO count when unverified/empty).
+/// - Section-fare ONE-marker rule: inline amber `分段收費起點 · $X.X` divider bar
+///   between fare sections alongside per-stop fare column (no row pill).
 /// - Boarding (`上車`, green) and alighting (`落車`, purple) stop highlights
 ///   when entered from Journey Planner (`planRoute`).
 class RouteDetailScreen extends StatefulWidget {
@@ -46,9 +48,11 @@ class RouteDetailScreen extends StatefulWidget {
     this.initialDetail,
     this.initialRouteShape,
     this.offlineMapManager,
+    this.offlinePedGraphManager,
     this.locationProvider,
     this.onSetPlannerOrigin,
     this.onSetPlannerDestination,
+    this.bbiEntries = const [],
   });
 
   final String initialRouteUid;
@@ -65,9 +69,14 @@ class RouteDetailScreen extends StatefulWidget {
   final RouteDetail? initialDetail;
   final RouteShape? initialRouteShape;
   final OfflineMapManager? offlineMapManager;
+  final OfflinePedGraphManager? offlinePedGraphManager;
   final LocationProvider? locationProvider;
   final ValueChanged<TransitStop>? onSetPlannerOrigin;
   final ValueChanged<TransitStop>? onSetPlannerDestination;
+
+  /// Verified BBI entries passed to [BbiQuerySheet]. Empty in production when
+  /// live `bbi_rule == 0`; test/preview callers may inject fixture entries.
+  final List<BbiQueryEntry> bbiEntries;
 
   @override
   State<RouteDetailScreen> createState() => _RouteDetailScreenState();
@@ -155,6 +164,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = HopHkColors.of(context);
     final detail = _detail;
     final prefs = AppPreferencesScope.maybeOf(context);
     final route = detail?.route;
@@ -165,14 +175,18 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
         : '往 ${route.destZh.isNotEmpty ? route.destZh : route.destEn}';
 
     return Scaffold(
+      backgroundColor: colors.surfaceBg,
       appBar: AppBar(
-        backgroundColor: HopHkTheme.cardSurface,
-        foregroundColor: HopHkTheme.textPrimary,
+        backgroundColor: colors.cardSurface,
+        foregroundColor: colors.textPrimary,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         titleSpacing: 0,
         title: route == null
-            ? const Text('路線詳情')
+            ? Text(
+                '路線詳情',
+                style: TextStyle(color: colors.textPrimary),
+              )
             : Row(
                 children: [
                   OperatorRouteBadge(
@@ -186,10 +200,10 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                       destText,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
-                        color: HopHkTheme.textPrimary,
+                        color: colors.textPrimary,
                       ),
                     ),
                   ),
@@ -211,28 +225,41 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
               ),
               icon: Icon(
                 isFav ? Icons.star_rounded : Icons.star_outline_rounded,
-                color: isFav
-                    ? const Color(0xFFF59E0B)
-                    : HopHkTheme.textSecondary,
+                color:
+                    isFav ? const Color(0xFFF59E0B) : colors.textSecondary,
               ),
             ),
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const HopHkLoadingView()
           : _error != null || detail == null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(_error ?? '路線資料暫時無法使用'),
-                  ),
+              ? HopHkErrorView(
+                  message: _error ?? '路線資料暫時無法使用',
+                  onRetry: _load,
                 )
-              : _buildBody(detail),
+              : _buildBody(detail, colors),
     );
   }
 
-  Widget _buildBody(RouteDetail detail) {
+  /// Resolves the active per-stop section fare in cents from [sectionFares],
+  /// returning `null` when no explicit fare covers [seq].
+  int? _fareForStopSeq(List<SectionFareInfo> sectionFares, int seq) {
+    if (sectionFares.isEmpty) return null;
+    int? best;
+    for (final sf in sectionFares) {
+      if (seq >= sf.fromSeq && seq <= sf.toSeq) {
+        if (best == null || sf.fareFullCents < best) {
+          best = sf.fareFullCents;
+        }
+      }
+    }
+    return best;
+  }
+
+  Widget _buildBody(RouteDetail detail, HopHkColors colors) {
     final route = detail.route;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final refTime = widget.entrySource == RouteDetailEntrySource.planRoute &&
             widget.estimatedBoardTime != null
         ? widget.estimatedBoardTime!
@@ -254,9 +281,8 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     final accentColor = _routeAccentColor(route);
     final sectionDividers = computeSectionFareDividers(detail.sectionFares);
     final fullFareCents = detail.maxFareCents ?? detail.minFareCents;
+    final hasAnySectionFares = detail.sectionFares.isNotEmpty;
 
-    // Build flattened stop + inline section-fare divider list so dividers sit
-    // strictly between previous fare segment's last stop and section-fare start stop.
     final listItems = <Widget>[];
     for (final entry in detail.stops) {
       final dividerFare = sectionDividers[entry.seq];
@@ -266,15 +292,42 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
           fareCents: dividerFare,
         ));
       }
-      listItems.add(_buildStopTile(detail, entry, accentColor));
+      final stopFareCents = hasAnySectionFares
+          ? _fareForStopSeq(detail.sectionFares, entry.seq)
+          : null;
+      listItems.add(
+        _buildStopTile(
+          detail,
+          entry,
+          accentColor,
+          colors,
+          stopFareCents: stopFareCents,
+        ),
+      );
     }
+
+    final destText = route.destZh.isNotEmpty ? route.destZh : route.destEn;
+    final infoBarBg =
+        isDark ? const Color(0xFF0C2A45) : const Color(0xFFE0F2FE);
+    final infoBarFg =
+        isDark ? const Color(0xFF7DD3FC) : const Color(0xFF0369A1);
+    final infoBarBorder =
+        isDark ? const Color(0xFF1E4976) : const Color(0xFFBAE6FD);
+
+    // Next sibling direction for quick one-tap 往返切換.
+    final nextSibling = detail.siblingDirections.length > 1
+        ? detail.siblingDirections.firstWhere(
+            (s) => s.routeUid != route.routeUid,
+            orElse: () => detail.siblingDirections.first,
+          )
+        : null;
 
     return ListView(
       padding: const EdgeInsets.only(bottom: 28),
       children: [
-        // Second line: 4-state indicator + dynamic service-day interval copy.
+        // Second line: 4-state indicator (dot-only) + dynamic service-day copy.
         Container(
-          color: HopHkTheme.cardSurface,
+          color: colors.cardSurface,
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
           child: Row(
             children: [
@@ -291,17 +344,18 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                   key: const Key('route_detail_status_copy'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w500,
-                    color: HopHkTheme.textSecondary,
+                    color: colors.textSecondary,
                   ),
                 ),
               ),
             ],
           ),
         ),
-        if (detail.siblingDirections.length > 1) _buildDirectionBar(detail),
+        if (detail.siblingDirections.length > 1)
+          _buildDirectionBar(detail, colors),
         if (_routeShape != null)
           RouteShapeMapCard(
             shape: _routeShape!,
@@ -311,42 +365,147 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
             selectedStopSeq: _selectedStopSeq,
             onStopSelected: (seq) => setState(() => _selectedStopSeq = seq),
             locationProvider: widget.locationProvider,
-            gpsEnabled: AppPreferencesScope.maybeOf(context)?.gpsEnabled ?? true,
+            gpsEnabled:
+                AppPreferencesScope.maybeOf(context)?.gpsEnabled ?? true,
+            boardingStopUid: widget.boardingStopUid,
+            alightingStopUid: widget.alightingStopUid,
+            fullscreenTitle: '${route.routeCode} · 往 $destText',
           ),
-        // Slim 全程車費 bar directly under the map card.
-        if (fullFareCents != null)
-          Container(
-            key: const Key('route_detail_full_fare_bar'),
-            margin: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: HopHkTheme.cardBorder),
-            ),
-            child: Row(
-              children: [
-                const Text(
-                  '全程車費',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: HopHkTheme.textSecondary,
+        // Below map: slim blue 全程車費 bar + 往返切換 + neutral 轉乘優惠 › pill.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (fullFareCents != null)
+                Container(
+                  key: const Key('route_detail_full_fare_bar'),
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: infoBarBg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: infoBarBorder),
+                  ),
+                  child: Row(
+                    children: [
+                      Text(
+                        '全程車費',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: infoBarFg,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        '\$${(fullFareCents / 100).toStringAsFixed(1)}',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: infoBarFg,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const Spacer(),
-                Text(
-                  '\$${(fullFareCents / 100).toStringAsFixed(1)}',
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: HopHkTheme.textPrimary,
-                    fontFeatures: [FontFeature.tabularFigures()],
+              Row(
+                children: [
+                  if (nextSibling != null) ...[
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const Key('route_detail_reverse_btn'),
+                        onPressed: () =>
+                            _switchDirection(nextSibling.routeUid),
+                        icon: Icon(
+                          Icons.swap_horiz_rounded,
+                          size: 16,
+                          color: colors.textPrimary,
+                        ),
+                        label: const Text(
+                          '往返切換',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: colors.textPrimary,
+                          side: BorderSide(color: colors.cardBorder),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius:
+                                BorderRadius.circular(HopHkTheme.radiusChip),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    child: OutlinedButton(
+                      key: const Key('route_detail_bbi_entry_btn'),
+                      onPressed: () => BbiQuerySheet.show(
+                        context,
+                        routeCode: route.routeCode,
+                        operatorCode: route.operatorCode,
+                        entries: widget.bbiEntries,
+                        offlineMapManager: widget.offlineMapManager,
+                        offlinePedGraphManager: widget.offlinePedGraphManager,
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: colors.textPrimary,
+                        side: BorderSide(color: colors.cardBorder),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius:
+                              BorderRadius.circular(HopHkTheme.radiusChip),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.confirmation_number_outlined,
+                            size: 15,
+                            color: colors.textSecondary,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            widget.bbiEntries.isNotEmpty
+                                ? '轉乘優惠 · ${widget.bbiEntries.length}'
+                                : '轉乘優惠',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: colors.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 16,
+                            color: colors.textMuted,
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              ),
+            ],
           ),
+        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
           child: Column(
@@ -357,15 +516,15 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     );
   }
 
-  Widget _buildDirectionBar(RouteDetail detail) {
+  Widget _buildDirectionBar(RouteDetail detail, HopHkColors colors) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: const BoxDecoration(
-        color: Color(0xFFF8FAFC),
+      decoration: BoxDecoration(
+        color: colors.surfaceBg,
         border: Border(
-          top: BorderSide(color: HopHkTheme.cardBorder),
-          bottom: BorderSide(color: HopHkTheme.cardBorder),
+          top: BorderSide(color: colors.cardBorder),
+          bottom: BorderSide(color: colors.cardBorder),
         ),
       ),
       child: SingleChildScrollView(
@@ -378,9 +537,19 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
               padding: const EdgeInsets.only(right: 8),
               child: ChoiceChip(
                 selected: selected,
+                showCheckmark: false,
+                selectedColor: colors.selectedBg,
+                backgroundColor: Colors.transparent,
+                side: BorderSide(
+                  color: selected ? colors.selectedBg : colors.cardBorder,
+                ),
                 label: Text(
                   '往 $dest',
-                  style: const TextStyle(fontSize: 12),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: selected ? colors.selectedFg : colors.textSecondary,
+                  ),
                 ),
                 onSelected: (_) => _switchDirection(sib.routeUid),
               ),
@@ -395,7 +564,10 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     RouteDetail detail,
     RouteStopEntry entry,
     Color accentColor,
-  ) {
+    HopHkColors colors, {
+    int? stopFareCents,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final stop = entry.stop;
     final op = detail.route.operatorCode;
     final hasLiveEta = op == 'TRAM'
@@ -417,31 +589,39 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     final isFavStop = prefs?.isFavouriteStop(stop.stopUid) ?? false;
 
     final Color bgColor = isBoarding
-        ? const Color(0xFFE6F4EA) // green tint for 上車
+        ? (isDark ? const Color(0xFF0A2E1A) : const Color(0xFFE6F4EA))
         : isAlighting
-            ? const Color(0xFFF3E8FF) // purple tint for 落車
+            ? (isDark ? const Color(0xFF28133D) : const Color(0xFFF3E8FF))
             : isSelected
-                ? const Color(0xFFF0FDFA) // subtle teal tint when selected
-                : HopHkTheme.cardSurface;
+                ? (isDark ? const Color(0xFF0D2B2A) : const Color(0xFFF0FDFA))
+                : colors.cardSurface;
     final Color borderColor = isSelected
-        ? HopHkTheme.accentTeal
+        ? colors.accentTeal
         : isBoarding
             ? const Color(0xFF15803D)
             : isAlighting
                 ? const Color(0xFF7E22CE)
-                : HopHkTheme.cardBorder;
+                : colors.cardBorder;
     final Color badgeColor = isBoarding
         ? const Color(0xFF15803D)
         : isAlighting
             ? const Color(0xFF7E22CE)
             : isSelected
-                ? HopHkTheme.accentTeal
+                ? colors.accentTeal
                 : accentColor;
+    final Color badgeFg = badgeColor.computeLuminance() > 0.5
+        ? const Color(0xFF0F172A)
+        : Colors.white;
+
+    final etaColors = HopHkTheme.etaChipColorsOf(
+      context,
+      hasLiveEta ? EtaTrustStyle.live : EtaTrustStyle.offline,
+    );
 
     final title = stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn;
     final subtitle = stop.nameEn.isNotEmpty && stop.nameEn != stop.nameZh
         ? stop.nameEn
-        : stop.stopCode;
+        : '';
 
     void openStopEta() {
       Navigator.of(context).push(
@@ -488,8 +668,8 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                       backgroundColor: badgeColor,
                       child: Text(
                         '${entry.seq}',
-                        style: const TextStyle(
-                          color: Colors.white,
+                        style: TextStyle(
+                          color: badgeFg,
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
                         ),
@@ -507,45 +687,58 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                                   title,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontWeight: FontWeight.w700,
                                     fontSize: 14,
-                                    color: HopHkTheme.textPrimary,
+                                    color: colors.textPrimary,
                                   ),
                                 ),
                               ),
                               if (isBoarding) ...[
                                 const SizedBox(width: 6),
-                                _StopRoleBadge(
-                                  key: const Key('route_detail_boarding_badge'),
+                                const _StopRoleBadge(
+                                  key: Key('route_detail_boarding_badge'),
                                   label: '上車',
-                                  color: const Color(0xFF15803D),
+                                  color: Color(0xFF15803D),
                                 ),
                               ],
                               if (isAlighting) ...[
                                 const SizedBox(width: 6),
-                                _StopRoleBadge(
-                                  key:
-                                      const Key('route_detail_alighting_badge'),
+                                const _StopRoleBadge(
+                                  key: Key('route_detail_alighting_badge'),
                                   label: '落車',
-                                  color: const Color(0xFF7E22CE),
+                                  color: Color(0xFF7E22CE),
                                 ),
                               ],
                             ],
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: HopHkTheme.textSecondary,
+                          if (subtitle.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: colors.textSecondary,
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                     ),
+                    if (stopFareCents != null) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        '\$${(stopFareCents / 100).toStringAsFixed(1)}',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: colors.textSecondary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                     const SizedBox(width: 6),
                     InkWell(
                       key: Key('route_detail_open_eta_${entry.seq}'),
@@ -559,16 +752,42 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            EtaStatusChip(
-                              status:
-                                  hasLiveEta ? EtaStatus.live : EtaStatus.staticOnly,
-                              labelOverride: hasLiveEta ? 'ETA' : '班次',
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: etaColors.background,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    hasLiveEta
+                                        ? Icons.sensors
+                                        : Icons.schedule_rounded,
+                                    size: 12,
+                                    color: etaColors.foreground,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    hasLiveEta ? '即時' : '班次',
+                                    style: TextStyle(
+                                      color: etaColors.foreground,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                             const SizedBox(width: 2),
-                            const Icon(
+                            Icon(
                               Icons.chevron_right_rounded,
                               size: 18,
-                              color: HopHkTheme.textSecondary,
+                              color: colors.textMuted,
                             ),
                           ],
                         ),
@@ -649,10 +868,10 @@ class _StopQuickActionChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fg = active ? const Color(0xFFB45309) : HopHkTheme.accentTeal;
-    final bg = active ? const Color(0xFFFEF3C7) : Colors.white;
-    final border =
-        active ? const Color(0xFFF59E0B) : const Color(0xFF99F6E4);
+    final colors = HopHkColors.of(context);
+    final fg = active ? colors.selectedFg : colors.accentTeal;
+    final bg = active ? colors.selectedBg : Colors.transparent;
+    final border = active ? colors.selectedBg : colors.cardBorder;
     return Material(
       color: bg,
       shape: RoundedRectangleBorder(
@@ -692,30 +911,34 @@ class _SectionFareDividerBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = HopHkColors.of(context);
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
-        color: const Color(0xFFFEF3C7),
+        color: colors.etaSchedBg,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFFF59E0B), width: 1),
+        border: Border.all(
+          color: colors.etaSchedFg.withValues(alpha: 0.45),
+          width: 1,
+        ),
       ),
       child: Row(
         children: [
-          const Icon(
+          Icon(
             Icons.payments_outlined,
             size: 15,
-            color: Color(0xFF92400E),
+            color: colors.etaSchedFg,
           ),
           const SizedBox(width: 6),
           Text(
             '分段收費起點 · \$${(fareCents / 100).toStringAsFixed(1)}',
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w700,
-              color: Color(0xFF92400E),
-              fontFeatures: [FontFeature.tabularFigures()],
+              color: colors.etaSchedFg,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
         ],

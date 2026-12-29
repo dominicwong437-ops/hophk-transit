@@ -286,7 +286,13 @@ void main() {
 
       expect(find.byKey(const Key('route_detail_full_fare_bar')), findsOneWidget);
       expect(find.text('全程車費'), findsOneWidget);
-      expect(find.text('\$9.9'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('route_detail_full_fare_bar')),
+          matching: find.text('\$9.9'),
+        ),
+        findsOneWidget,
+      );
 
       // Section-fare divider sits strictly between seq 2 (大圍站) and seq 3 (太子站).
       final stop2Y = tester.getTopLeft(find.text('大圍站')).dy;

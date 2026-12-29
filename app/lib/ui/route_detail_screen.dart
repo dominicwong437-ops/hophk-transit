@@ -796,8 +796,10 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
     final etaColors = HopHkTheme.etaChipColorsOf(context, etaTrustStyle);
     final etaBadgeLabel = inlineEtaText ?? (isLoadingEta ? '載入中…' : '班次未提供');
 
-    final title = stripConcessionParenthetical(
-      stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn,
+    final title = simplifyTransitDisplayName(
+      stripConcessionParenthetical(
+        stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn,
+      ),
     );
     final subtitle = stop.nameEn.isNotEmpty && stop.nameEn != stop.nameZh
         ? stripConcessionParenthetical(stop.nameEn)

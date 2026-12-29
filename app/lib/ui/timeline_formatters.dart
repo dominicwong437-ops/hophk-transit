@@ -26,7 +26,7 @@ String formatSectionFareNote({
 /// 1. Catchable live ETAs (non-custom departure, `minutes >= minEta`, up to 3):
 ///    `下個班次 X · Y · Z 分鐘`
 /// 2. Custom departure time:
-///    `自訂時間 · 預計候車約 X 分鐘`
+///    omitted (`null`) — never show estimated-wait text for custom departure.
 /// 3. Live ETAs exist but none catchable:
 ///    `約 X 分鐘（估算）` (or `超出預報範圍（抵站時班次尚未公佈）` if no headway)
 /// 4. ETA checked, empty result:
@@ -46,10 +46,9 @@ String? formatNextDeparturesLabel({
     return ferryScheduleNote.trim();
   }
 
-  // State 2: Custom departure suppresses live ETAs.
+  // State 2: Custom departure suppresses live ETAs and estimated-wait copy.
   if (isCustomDeparture) {
-    final wait = estimatedWaitMinutes < 0 ? 0 : estimatedWaitMinutes;
-    return '自訂時間 · 預計候車約 $wait 分鐘';
+    return null;
   }
 
   // State 1: Catchable live ETAs (up to 3).

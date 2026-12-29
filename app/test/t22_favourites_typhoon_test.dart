@@ -1,6 +1,6 @@
 // T22-fix1: Persisted favourites (exact stopUid pole binding, routes, Home shortcut),
 // Tier-A HKO warnsum (actionCode == CANCEL + unavailable-on-error), real-screen
-// StopEtaScreen/JourneyPlannerScreen integration, and T8+ typhoon return golden test.
+// RouteDetailScreen/JourneyPlannerScreen integration, and T8+ typhoon return golden test.
 
 import 'dart:io';
 
@@ -22,7 +22,6 @@ import 'package:hophk_transit/routing/routing.dart';
 import 'package:hophk_transit/ui/journey_planner_screen.dart';
 import 'package:hophk_transit/ui/route_detail_screen.dart';
 import 'package:hophk_transit/ui/route_search_screen.dart';
-import 'package:hophk_transit/ui/stop_eta_screen.dart';
 import 'package:hophk_transit/ui/theme.dart';
 
 JourneyItinerary _makeItinerary({
@@ -252,7 +251,7 @@ void main() {
       if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
     });
 
-    testWidgets('StopEtaScreen toggles exact-pole favourite star and Home shortcut', (tester) async {
+    testWidgets('RouteDetailScreen toggles exact-pole and route favourite stars', (tester) async {
       final prefs = AppPreferencesController(supportDirProvider: () async => tempDir);
       const route = TransitRoute(
         routeUid: 'FERRY:7007:O:1',
@@ -288,22 +287,29 @@ void main() {
           controller: prefs,
           child: MaterialApp(
             theme: HopHkTheme.lightTheme(),
-            home: StopEtaScreen(
-              route: route,
-              stopEntry: stopEntry,
+            home: RouteDetailScreen(
+              initialRouteUid: route.routeUid,
+              selectedStopUid: 'FERRY:PIER6',
+              repository: TransitRepository(DatabaseManager()),
               etaCoordinator: etaCoord,
+              initialDetail: const RouteDetail(
+                route: route,
+                stops: [stopEntry],
+                firstLast: [],
+                siblingDirections: [],
+              ),
             ),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('stop_eta_fav_button')));
-      await tester.tap(find.byKey(const Key('stop_eta_home_button')));
+      await tester.tap(find.byKey(const Key('route_detail_fav_stop_1')));
+      await tester.tap(find.byKey(const Key('route_detail_fav_button')));
       await tester.pumpAndSettle();
 
       expect(prefs.isFavouriteStop('FERRY:PIER6'), isTrue);
-      expect(prefs.homeStop?.stopUid, 'FERRY:PIER6');
+      expect(prefs.isFavouriteRoute('FERRY:7007:O:1'), isTrue);
     });
 
     testWidgets('JourneyPlannerScreen T8+ typhoon return: Home chip, banner, ferry demotion, last-sailing & golden', (tester) async {

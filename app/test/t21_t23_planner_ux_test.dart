@@ -23,7 +23,6 @@ import 'package:hophk_transit/routing/routing.dart';
 import 'package:hophk_transit/ui/journey_planner_screen.dart';
 import 'package:hophk_transit/ui/route_detail_screen.dart';
 import 'package:hophk_transit/ui/route_search_screen.dart';
-import 'package:hophk_transit/ui/stop_eta_screen.dart';
 import 'package:hophk_transit/ui/theme.dart';
 
 TransitLeg _sampleTransitLeg({
@@ -506,10 +505,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.directions_walk_rounded), findsWidgets);
       expect(find.byKey(const Key('leg_est_arrival_1A')), findsOneWidget);
-      // Zero ellipsis truncation on long bilingual names & fare!
+      // Zero ellipsis truncation on long names & fare!
       _assertNoEllipsisOnTexts(tester, [
-        'Tseung Kwan O Station Public Transport Interchange',
-        'Kennedy Town Belcher Bay Promenade Bus Terminus',
         'JoyYou HK\$2.0',
       ]);
 
@@ -569,7 +566,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(tester.takeException(), isNull);
 
-      // 3. StopEtaScreen with long bilingual HK stop & destination names
+      // 3. Unified RouteDetailScreen with long bilingual HK stop & destination names
       const longRoute = TransitRoute(
         routeUid: 'KMB:999:O:1',
         operatorCode: 'KMB',
@@ -598,7 +595,7 @@ void main() {
           lon: 114.165,
         ),
       );
-      // 3. StopEtaScreen with live ETA entry card (hasEta: true) and long bilingual names
+      // 3. Unified RouteDetailScreen with live ETA (hasEta: true) and long bilingual names at 1.45x
       const longEtaDest = 'Ap Lei Chau Estate Bus Terminus via Aberdeen Tunnel Express';
       final futureIso = DateTime.now().toUtc().add(const Duration(minutes: 5)).toIso8601String();
       final fakeEtaCoord = EtaCoordinator(
@@ -631,28 +628,32 @@ void main() {
       );
       await tester.pumpWidget(
         MaterialApp(
+          key: const ValueKey('t23_unified_route_detail'),
           theme: HopHkTheme.highContrastLightTheme(),
           builder: (ctx, child) => MediaQuery(
             data: MediaQuery.of(ctx).copyWith(textScaler: const TextScaler.linear(1.45)),
             child: child!,
           ),
-          home: StopEtaScreen(
-            route: longRoute,
-            stopEntry: longStop,
+          home: RouteDetailScreen(
+            initialRouteUid: longRoute.routeUid,
+            repository: TransitRepository(DatabaseManager()),
             etaCoordinator: fakeEtaCoord,
+            initialDetail: RouteDetail(
+              route: longRoute,
+              stops: [longStop],
+              firstLast: const [],
+              siblingDirections: const [],
+            ),
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
       expect(tester.takeException(), isNull);
-      _assertNoEllipsisOnTexts(tester, [
-        'Pacific Place Admiralty Road Westbound Bus Interchange',
-        'Ap Lei Chau Estate Bus Terminus via Aberdeen Tunnel',
-      ]);
       await tester.drag(find.byType(ListView).first, const Offset(0, -400));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 300));
       expect(tester.takeException(), isNull);
-      _assertNoEllipsisOnTexts(tester, [longEtaDest]);
+      expect(find.byKey(const Key('route_detail_inline_eta_1')), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 15));
     });

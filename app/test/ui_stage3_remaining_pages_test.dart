@@ -10,8 +10,8 @@ import 'package:hophk_transit/eta/eta_models.dart';
 import 'package:hophk_transit/map/route_shape.dart';
 import 'package:hophk_transit/reminders/journey_reminder_service.dart';
 import 'package:hophk_transit/ui/favourites_placeholder_screen.dart';
+import 'package:hophk_transit/ui/route_detail_screen.dart';
 import 'package:hophk_transit/ui/settings_screen.dart';
-import 'package:hophk_transit/ui/stop_eta_screen.dart';
 import 'package:hophk_transit/ui/theme/hophk_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -87,52 +87,60 @@ void main() {
         ],
       );
 
+      const route = TransitRoute(
+        routeUid: 'KMB:81:O:1',
+        operatorCode: 'KMB',
+        mode: 'bus',
+        routeCode: '81',
+        bound: 'O',
+        svcType: '1',
+        isJointOp: false,
+        origZh: '禾輋',
+        origEn: 'Wo Che',
+        destZh: '佐敦',
+        destEn: 'Jordan',
+        active: true,
+      );
+      const stopEntry = RouteStopEntry(
+        routeUid: 'KMB:81:O:1',
+        seq: 1,
+        hasEta: true,
+        stop: TransitStop(
+          stopUid: 'KMB:ST01',
+          operatorCode: 'KMB',
+          mode: 'bus',
+          stopCode: 'ST01',
+          nameZh: '沙田市中心',
+          nameEn: 'Sha Tin Central',
+          lat: 22.3820,
+          lon: 114.1880,
+        ),
+      );
+
       await tester.pumpWidget(
         MaterialApp(
           theme: HopHkTheme.lightTheme(),
-          home: StopEtaScreen(
-            route: const TransitRoute(
-              routeUid: 'KMB:81:O:1',
-              operatorCode: 'KMB',
-              mode: 'bus',
-              routeCode: '81',
-              bound: 'O',
-              svcType: '1',
-              isJointOp: false,
-              origZh: '禾輋',
-              origEn: 'Wo Che',
-              destZh: '佐敦',
-              destEn: 'Jordan',
-              active: true,
-            ),
-            stopEntry: const RouteStopEntry(
-              routeUid: 'KMB:81:O:1',
-              seq: 1,
-              hasEta: true,
-              stop: TransitStop(
-                stopUid: 'KMB:ST01',
-                operatorCode: 'KMB',
-                mode: 'bus',
-                stopCode: 'ST01',
-                nameZh: '沙田市中心',
-                nameEn: 'Sha Tin Central',
-                lat: 22.3820,
-                lon: 114.1880,
-              ),
-            ),
-            walkDistanceMeters: 180,
-            autoRefreshInterval: Duration.zero,
-            nowFn: () => now,
+          home: RouteDetailScreen(
+            initialRouteUid: route.routeUid,
+            selectedStopUid: 'KMB:ST01',
+            repository: TransitRepository(DatabaseManager()),
             etaCoordinator: _FakeEtaCoordinator(fakeRes),
+            nowFn: () => now,
+            initialDetail: const RouteDetail(
+              route: route,
+              stops: [stopEntry],
+              firstLast: [],
+              siblingDirections: [],
+            ),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('沙田市中心 · 180 米'), findsOneWidget);
+      expect(find.textContaining('沙田市中心'), findsOneWidget);
       expect(find.text('81'), findsOneWidget);
       expect(find.text('KMB'), findsNothing);
-      expect(find.byKey(const Key('stop_eta_multi_minutes')), findsOneWidget);
+      expect(find.byKey(const Key('route_detail_inline_eta_1')), findsOneWidget);
       expect(find.text('3 · 11 · 20 分'), findsOneWidget);
       expect(find.byType(ServiceStatusIndicator), findsOneWidget);
       expect(find.byIcon(Icons.share), findsNothing);

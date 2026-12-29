@@ -1,7 +1,7 @@
 // T20 offline fixture tests: HK Tramways (B_eta_exception, 117/117 poles) and
 // Sun Ferry (Tier-A DATA.GOV.HK, 8/104 directed routes) ETA adapters, host guards,
 // fail-closed unmapped static-only short-circuit, caching, staleness, fault isolation,
-// and StopEtaScreen source attribution rendering.
+// and unified RouteDetailScreen live tram inline ETA rendering.
 
 import 'dart:convert';
 
@@ -10,16 +10,23 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:hophk_transit/data/database_manager.dart';
 import 'package:hophk_transit/data/models.dart';
+import 'package:hophk_transit/data/transit_repository.dart';
 import 'package:hophk_transit/eta/adapters/tram_eta_adapter.dart';
 import 'package:hophk_transit/eta/eta_adapter.dart';
 import 'package:hophk_transit/eta/eta_coordinator.dart';
 import 'package:hophk_transit/eta/eta_models.dart';
 import 'package:hophk_transit/eta/tram_ferry_mappings.dart';
-import 'package:hophk_transit/ui/stop_eta_screen.dart';
+import 'package:hophk_transit/ui/route_detail_screen.dart';
 import 'package:hophk_transit/ui/theme.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  });
   final baseNowUtc = DateTime.utc(2026, 12, 26, 21, 55, 0); // 2026-12-27 05:55 HKT
 
   group('Tram & Ferry mapping tables', () {
@@ -351,8 +358,8 @@ void main() {
     });
   });
 
-  group('StopEtaScreen attribution widget test', () {
-    testWidgets('shows HK Tramways operator-web attribution on live tram stop', (tester) async {
+  group('RouteDetailScreen tram inline ETA widget test', () {
+    testWidgets('shows live HK Tramways inline ETA on unified RouteDetailScreen', (tester) async {
       final client = MockClient((_) async {
         return http.Response(
           jsonEncode({
@@ -409,19 +416,23 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: HopHkTheme.lightTheme(),
-          home: StopEtaScreen(
-            route: route,
-            stopEntry: stopEntry,
+          home: RouteDetailScreen(
+            initialRouteUid: route.routeUid,
+            repository: TransitRepository(DatabaseManager()),
             etaCoordinator: coord,
+            initialDetail: const RouteDetail(
+              route: route,
+              stops: [stopEntry],
+              firstLast: [],
+              siblingDirections: [],
+            ),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('4'), findsOneWidget);
-      expect(find.text('分鐘'), findsOneWidget);
-      expect(find.byKey(const Key('stop_eta_attribution')), findsOneWidget);
-      expect(find.textContaining('HK Tramways (operator web'), findsOneWidget);
+      expect(find.byKey(const Key('route_detail_inline_eta_1')), findsOneWidget);
+      expect(find.text('4 分'), findsOneWidget);
     });
   });
 }

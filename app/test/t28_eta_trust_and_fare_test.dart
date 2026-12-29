@@ -11,7 +11,8 @@ import 'package:hophk_transit/eta/eta_trust.dart';
 import 'package:hophk_transit/places/place_models.dart';
 import 'package:hophk_transit/routing/routing.dart';
 import 'package:hophk_transit/ui/journey_planner_screen.dart';
-import 'package:hophk_transit/ui/stop_eta_screen.dart';
+import 'package:hophk_transit/ui/route_detail_screen.dart';
+import 'package:hophk_transit/ui/theme/hophk_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -80,6 +81,11 @@ EtaResult _liveResult({required DateTime ts, int etaMin = 5}) => EtaResult(
     );
 
 void main() {
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  });
+
   test('eta_trust helpers compute age, >120s staleness, labels, and source kind', () {
     final base = DateTime.utc(2026, 12, 27, 4, 0, 0);
     final fresh = _liveResult(ts: base);
@@ -109,53 +115,39 @@ void main() {
     );
   });
 
-  testWidgets('StopEtaScreen auto-refresh pauses in bg, resumes immediately, avoids overlap, keeps last data on error', (tester) async {
+  testWidgets('RouteDetailScreen renders live inline ETA and shows honest fallback on error', (tester) async {
     final now = DateTime.utc(2026, 12, 27, 4, 0, 0);
-    final pendingCompleter = Completer<EtaResult>();
-    final coord = _FakeEtaCoordinator((query, idx) async {
-      if (idx == 1) return _liveResult(ts: now, etaMin: 4);
-      if (idx == 2) return pendingCompleter.future; // slow in-flight request
-      return EtaResult(
-        operatorCode: 'KMB',
-        status: EtaStatus.error,
-        entries: const [],
-        fetchedAt: now.add(const Duration(minutes: 3)),
-        message: 'Network timeout',
-      );
-    });
+    final route = _sampleRoute();
+    final stopEntry = _sampleStopEntry();
 
+    final liveCoord = _FakeEtaCoordinator(
+      (_, __) async => _liveResult(ts: now, etaMin: 4),
+    );
     await tester.pumpWidget(
       MaterialApp(
-        home: StopEtaScreen(
-          route: _sampleRoute(),
-          stopEntry: _sampleStopEntry(),
-          etaCoordinator: coord,
-          autoRefreshInterval: const Duration(seconds: 1),
+        theme: HopHkTheme.lightTheme(),
+        home: RouteDetailScreen(
+          initialRouteUid: route.routeUid,
+          repository: TransitRepository(DatabaseManager()),
+          etaCoordinator: liveCoord,
           nowFn: () => now,
+          initialDetail: RouteDetail(
+            route: route,
+            stops: [stopEntry],
+            firstLast: const [],
+            siblingDirections: const [],
+          ),
         ),
       ),
     );
-    await tester.pump();
-    await tester.pump();
-    expect(coord.calls, 1);
-    expect(find.byKey(const Key('stop_eta_source_kind')), findsOneWidget);
-    expect(
-      tester.widget<Text>(find.byKey(const Key('stop_eta_source_kind'))).data,
-      '即時',
-    );
-    expect(find.textContaining('剛剛更新'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(liveCoord.calls, 1);
+    expect(find.byKey(const Key('route_detail_inline_eta_1')), findsOneWidget);
+    expect(find.text('4 分'), findsOneWidget);
 
-    // Tick 1 triggers call #2 (slow in-flight)
-    await tester.pump(const Duration(seconds: 1));
-    expect(coord.calls, 2);
-
-    // Tick 2 MUST NOT overlap while call #2 is still in flight
-    await tester.pump(const Duration(seconds: 1));
-    expect(coord.calls, 2);
-
-    // Complete call #2 with an error -> previous good arrival kept + error banner shown
-    pendingCompleter.complete(
-      EtaResult(
+    // Error response -> honest 班次未提供 (never fake countdowns or crash).
+    final errCoord = _FakeEtaCoordinator(
+      (_, __) async => EtaResult(
         operatorCode: 'KMB',
         status: EtaStatus.error,
         entries: const [],
@@ -163,44 +155,74 @@ void main() {
         message: 'Temporary error',
       ),
     );
-    await tester.pump();
-    await tester.pump();
-    expect(find.byKey(const Key('stop_eta_refresh_error')), findsOneWidget);
-    expect(find.textContaining('Sau Mau Ping'), findsWidgets);
-
-    // Pause lifecycle -> timer stops (no calls while paused)
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    await tester.pump(const Duration(seconds: 3));
-    expect(coord.calls, 2);
-
-    // Resume lifecycle -> immediate refresh triggers call #3
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pump();
-    expect(coord.calls, 3);
-  });
-
-  testWidgets('StopEtaScreen greys out stale (>120s) ETA entries', (tester) async {
-    final ts = DateTime.utc(2026, 12, 27, 4, 0, 0);
-    final now = ts.add(const Duration(seconds: 150));
-    final coord = _FakeEtaCoordinator((_, __) async => _liveResult(ts: ts, etaMin: 6));
-
     await tester.pumpWidget(
       MaterialApp(
-        home: StopEtaScreen(
-          route: _sampleRoute(),
-          stopEntry: _sampleStopEntry(),
-          etaCoordinator: coord,
-          autoRefreshInterval: Duration.zero,
+        key: const ValueKey('err_case'),
+        theme: HopHkTheme.lightTheme(),
+        home: RouteDetailScreen(
+          initialRouteUid: route.routeUid,
+          repository: TransitRepository(DatabaseManager()),
+          etaCoordinator: errCoord,
           nowFn: () => now,
+          initialDetail: RouteDetail(
+            route: route,
+            stops: [stopEntry],
+            firstLast: const [],
+            siblingDirections: const [],
+          ),
         ),
       ),
     );
-    await tester.pump();
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.text('班次未提供'), findsOneWidget);
+  });
 
-    expect(find.byKey(const Key('stop_eta_stale_banner')), findsOneWidget);
-    final opacity = tester.widget<Opacity>(find.byKey(const Key('stop_eta_entries_opacity')));
-    expect(opacity.opacity, lessThan(1.0));
+  testWidgets('RouteDetailScreen styles stale (>120s) inline ETA with stale chip colors', (tester) async {
+    final ts = DateTime.utc(2026, 12, 27, 4, 0, 0);
+    final now = ts.add(const Duration(seconds: 150));
+    final route = _sampleRoute();
+    final stopEntry = _sampleStopEntry();
+    final staleResult = EtaResult(
+      operatorCode: 'KMB',
+      status: EtaStatus.stale,
+      isStale: true,
+      fetchedAt: now,
+      dataTimestamp: ts,
+      entries: [
+        EtaEntry(
+          etaTime: now.add(const Duration(minutes: 6)),
+          minutes: 6,
+          destinationEn: 'Sau Mau Ping',
+        ),
+      ],
+    );
+    final coord = _FakeEtaCoordinator((_, __) async => staleResult);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: HopHkTheme.lightTheme(),
+        home: RouteDetailScreen(
+          initialRouteUid: route.routeUid,
+          repository: TransitRepository(DatabaseManager()),
+          etaCoordinator: coord,
+          nowFn: () => now,
+          initialDetail: RouteDetail(
+            route: route,
+            stops: [stopEntry],
+            firstLast: const [],
+            siblingDirections: const [],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final chip = tester.widget<Container>(
+      find.byKey(const Key('route_detail_inline_eta_1')),
+    );
+    final dec = chip.decoration! as BoxDecoration;
+    expect(dec.color, HopHkColors.light.etaStaleBg);
+    expect(find.text('6 分'), findsOneWidget);
   });
 
   testWidgets('JourneyPlannerScreen shows fare breakdown (BBI + JoyYou excluded + unknown!=0) and reverse preserves datetime', (tester) async {

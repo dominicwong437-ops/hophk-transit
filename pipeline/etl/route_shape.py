@@ -344,6 +344,58 @@ def _compute_stop_offsets(
     }
 
 
+def _percentile(values: list[float], p: float) -> float:
+    if not values:
+        return 0.0
+    s = sorted(values)
+    idx = min(len(s) - 1, int(round((len(s) - 1) * p)))
+    return s[idx]
+
+
+def _score_polyline_fit(
+    stops: list[tuple[float, float]],
+    coords: list[tuple[float, float]],
+) -> tuple[float, float, float]:
+    """Return (median_m, p95_m, max_m) stop-to-polyline distance metrics."""
+    if not stops or not coords:
+        return (-1.0, -1.0, -1.0)
+    dists = [point_to_polyline_min_dist_m(s, coords) for s in stops]
+    return (_percentile(dists, 0.50), _percentile(dists, 0.95), max(dists))
+
+
+def _orient_with_guard(
+    orig: list[tuple[float, float]],
+    stops: list[tuple[float, float]],
+) -> tuple[list[tuple[float, float]], bool]:
+    coords, was_reversed = orient_polyline(orig, stops)
+    if was_reversed and len(stops) >= 2:
+        fwd_sum = haversine_m(stops[0][0], stops[0][1], orig[0][0], orig[0][1]) + haversine_m(
+            stops[-1][0], stops[-1][1], orig[-1][0], orig[-1][1]
+        )
+        rev_sum = haversine_m(stops[0][0], stops[0][1], orig[-1][0], orig[-1][1]) + haversine_m(
+            stops[-1][0], stops[-1][1], orig[0][0], orig[0][1]
+        )
+        if not (rev_sum + 500.0 < fwd_sum):
+            return orig, False
+    return coords, was_reversed
+
+
+def _alt_seq_strictly_better(
+    cur_fit: tuple[float, float, float],
+    alt_fit: tuple[float, float, float],
+    *,
+    min_med_gain_m: float = 10.0,
+    max_p95_regress_m: float = 10.0,
+    min_p95_gain_m: float = 150.0,
+    max_med_regress_m: float = 15.0,
+) -> bool:
+    cmed, cp95, _ = cur_fit
+    amed, ap95, _ = alt_fit
+    return (amed + min_med_gain_m < cmed and ap95 <= cp95 + max_p95_regress_m) or (
+        ap95 + min_p95_gain_m < cp95 and amed <= cmed + max_med_regress_m
+    )
+
+
 def build_route_shapes(
     *,
     routes: list[dict[str, Any]],
@@ -356,8 +408,10 @@ def build_route_shapes(
     """Build deterministic `route_shape` rows and coverage/gap statistics.
 
     Every route with >= 2 canonical stops receives a row:
-    - Bus/GMB matching CSDI (exact or conservative alt_seq): `source_type = 'csdi'`
+    - Bus/GMB matching CSDI (exact or best-fitting seq/sibling): `source_type = 'csdi'`
     - All other / unmatched routes: `source_type = 'schematic'`
+    ZERO fake/interpolated geometry: every `csdi` reassignment uses a real
+    CSDI polyline matching the route's stops strictly better.
     """
     csdi_index: dict[tuple[str, str], list[tuple[float, float]]] = {}
     csdi_by_id: dict[str, set[str]] = defaultdict(set)
@@ -382,10 +436,16 @@ def build_route_shapes(
     raw_vertex_total = 0
     simp_vertex_total = 0
     reversed_count = 0
+    alt_fit_swapped_count = 0
+    sibling_reassigned_count = 0
     row_offsets: dict[str, dict[str, Any]] = {}
+    route_by_uid: dict[str, dict[str, Any]] = {}
+    raw_csdi_by_uid: dict[str, list[tuple[float, float]]] = {}
+    row_idx_by_uid: dict[str, int] = {}
 
     for r in sorted(routes, key=lambda x: x["route_uid"]):
         uid = r["route_uid"]
+        route_by_uid[uid] = r
         op = r["operator"]
         bound = r.get("bound") or ""
         gid = str(r["gtfs_id"]) if r.get("gtfs_id") is not None else None
@@ -399,22 +459,23 @@ def build_route_shapes(
         if op in BUS_GMB_OPERATORS:
             want_seq = _seq_for_bound(bound)
             if gid and want_seq and (gid, want_seq) in csdi_index:
-                coords = csdi_index[(gid, want_seq)]
-                coords, was_reversed = orient_polyline(coords, stops)
-                # Guard: only reverse an exact seq match if reversed is clearly better.
-                if was_reversed and len(stops) >= 2:
-                    orig = csdi_index[(gid, want_seq)]
-                    fwd_sum = haversine_m(stops[0][0], stops[0][1], orig[0][0], orig[0][1]) + haversine_m(
-                        stops[-1][0], stops[-1][1], orig[-1][0], orig[-1][1]
-                    )
-                    rev_sum = haversine_m(stops[0][0], stops[0][1], orig[-1][0], orig[-1][1]) + haversine_m(
-                        stops[-1][0], stops[-1][1], orig[0][0], orig[0][1]
-                    )
-                    if not (rev_sum + 500.0 < fwd_sum):
-                        coords = orig
-                        was_reversed = False
-                matched_coords = coords
-                match_kind = "csdi_exact_rev" if was_reversed else "csdi_exact"
+                want_coords, want_rev = _orient_with_guard(csdi_index[(gid, want_seq)], stops)
+                matched_coords = want_coords
+                was_reversed = want_rev
+                match_kind = "csdi_exact_rev" if want_rev else "csdi_exact"
+
+                # Compare opposite ROUTE_SEQ under the same gtfs_id when present
+                # (fixes upstream/DB swapped O/I geometry such as CTB 10).
+                alt_seq = "2" if want_seq == "1" else "1"
+                if (gid, alt_seq) in csdi_index and len(stops) >= 2:
+                    alt_coords, alt_rev = _orient_with_guard(csdi_index[(gid, alt_seq)], stops)
+                    want_fit = _score_polyline_fit(stops, want_coords)
+                    alt_fit = _score_polyline_fit(stops, alt_coords)
+                    if _alt_seq_strictly_better(want_fit, alt_fit):
+                        matched_coords = alt_coords
+                        was_reversed = alt_rev
+                        match_kind = "csdi_alt_fit_rev" if alt_rev else "csdi_alt_fit"
+                        alt_fit_swapped_count += 1
             elif gid and want_seq and gid in csdi_by_id and len(stops) >= 2:
                 alt_seq = "2" if want_seq == "1" else "1"
                 if (gid, alt_seq) in csdi_index:
@@ -441,6 +502,7 @@ def build_route_shapes(
                 gap_by_op[op][reason] += 1
 
         if matched_coords is not None:
+            raw_csdi_by_uid[uid] = matched_coords
             raw_vertex_total += len(matched_coords)
             simp = simplify_douglas_peucker(matched_coords, tolerance_m=tolerance_m)
             if len(simp) < 2:
@@ -449,6 +511,7 @@ def build_route_shapes(
             if was_reversed:
                 reversed_count += 1
             length_m = round(polyline_length_m(simp), 1)
+            row_idx_by_uid[uid] = len(rows)
             rows.append(
                 {
                     "route_uid": uid,
@@ -467,6 +530,7 @@ def build_route_shapes(
             }
         elif len(stops) >= 2:
             length_m = round(polyline_length_m(stops), 1)
+            row_idx_by_uid[uid] = len(rows)
             rows.append(
                 {
                     "route_uid": uid,
@@ -485,6 +549,66 @@ def build_route_shapes(
         else:
             stats_by_op[op]["no_stops"] += 1
 
+    # Pass 2: for genuinely mismatched `csdi` routes (median > 100m OR p95 > 500m),
+    # check real CSDI sibling shapes sharing (operator, route_code) and reassign
+    # ONLY when a sibling fits the canonical stops strictly better.
+    csdi_by_op_rc: dict[tuple[str, str], list[tuple[str, list[tuple[float, float]]]]] = defaultdict(list)
+    for uid, coords in raw_csdi_by_uid.items():
+        r = route_by_uid[uid]
+        rc = str(r.get("route_code") or "")
+        if rc:
+            csdi_by_op_rc[(r["operator"], rc)].append((uid, coords))
+
+    for uid, cur_coords in list(raw_csdi_by_uid.items()):
+        r = route_by_uid[uid]
+        stops = stops_by_route.get(uid) or []
+        if len(stops) < 2:
+            continue
+        cur_fit = _score_polyline_fit(stops, cur_coords)
+        if cur_fit[0] <= 100.0 and cur_fit[1] <= 500.0:
+            continue
+        rc = str(r.get("route_code") or "")
+        best_uid = uid
+        best_fit = cur_fit
+        best_coords = cur_coords
+        best_rev = False
+        for sib_uid, sib_coords in csdi_by_op_rc.get((r["operator"], rc), ()):
+            if sib_uid == uid:
+                continue
+            cand_coords, cand_rev = _orient_with_guard(sib_coords, stops)
+            cand_fit = _score_polyline_fit(stops, cand_coords)
+            if _alt_seq_strictly_better(
+                best_fit,
+                cand_fit,
+                min_med_gain_m=50.0,
+                max_p95_regress_m=20.0,
+                min_p95_gain_m=300.0,
+                max_med_regress_m=20.0,
+            ):
+                best_uid = sib_uid
+                best_fit = cand_fit
+                best_coords = cand_coords
+                best_rev = cand_rev
+        if best_uid != uid:
+            simp = simplify_douglas_peucker(best_coords, tolerance_m=tolerance_m)
+            if len(simp) < 2:
+                simp = [best_coords[0], best_coords[-1]]
+            rows[row_idx_by_uid[uid]] = {
+                "route_uid": uid,
+                "polyline": encode_polyline(simp),
+                "source_type": "csdi",
+                "point_count": len(simp),
+                "length_m": round(polyline_length_m(simp), 1),
+            }
+            row_offsets[uid] = {
+                "source_type": "csdi",
+                "reversed": best_rev,
+                "reassigned_from": best_uid,
+                **_compute_stop_offsets(stops, simp),
+            }
+            stats_by_op[r["operator"]]["csdi_sibling_reassigned"] += 1
+            sibling_reassigned_count += 1
+
     total_routes = len(routes)
     csdi_total = sum(1 for r in rows if r["source_type"] == "csdi")
     schematic_total = sum(1 for r in rows if r["source_type"] == "schematic")
@@ -495,6 +619,8 @@ def build_route_shapes(
         "schematic_count": schematic_total,
         "no_stops_count": total_routes - len(rows),
         "reversed_count": reversed_count,
+        "alt_fit_swapped_count": alt_fit_swapped_count,
+        "sibling_reassigned_count": sibling_reassigned_count,
         "tolerance_m": tolerance_m,
         "raw_vertices": raw_vertex_total,
         "simplified_vertices": simp_vertex_total,

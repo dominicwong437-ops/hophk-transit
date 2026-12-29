@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -10,6 +11,7 @@ import '../../map/offline_map_manager.dart';
 import '../../map/offline_pmtiles_theme.dart';
 import '../../map/offline_vector_map_adapter.dart';
 import '../../map/route_shape.dart';
+import '../../map/stop_dot_declutter.dart';
 import '../theme/hophk_theme.dart';
 
 /// Compact route-shape preview map card for a single route/leg.
@@ -61,6 +63,7 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
   LocalPmTilesVectorTileProvider? _pmTilesProvider;
   String? _loadedPath;
   LatLng? _userLocation;
+  double? _currentZoom;
 
   @override
   void initState() {
@@ -203,6 +206,23 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
         : Colors.white;
   }
 
+  double _estimateBoundsZoom(
+    LatLngBounds bounds, {
+    required double viewportWidth,
+    required double viewportHeight,
+  }) {
+    final w = viewportWidth > 64 ? viewportWidth : 300.0;
+    final h = viewportHeight > 64 ? viewportHeight : 160.0;
+    final ne = mercatorWorldPixel(bounds.north, bounds.east, 0);
+    final sw = mercatorWorldPixel(bounds.south, bounds.west, 0);
+    final dx = (ne.$1 - sw.$1).abs();
+    final dy = (sw.$2 - ne.$2).abs();
+    if (dx <= 1e-9 && dy <= 1e-9) return kOfflineMapMaxZoom;
+    final zx = dx > 1e-9 ? math.log(w / dx) / math.ln2 : kOfflineMapMaxZoom;
+    final zy = dy > 1e-9 ? math.log(h / dy) / math.ln2 : kOfflineMapMaxZoom;
+    return clampOfflineMapZoom(math.min(zx, zy));
+  }
+
   void _openFullScreen() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -282,12 +302,29 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
 
     final unselectedFg = _contrastTextColor(widget.lineColor);
 
+    final effectiveZoom = _currentZoom ??
+        _estimateBoundsZoom(
+          bounds,
+          viewportWidth: MediaQuery.sizeOf(context).width - 48,
+          viewportHeight: (widget.isFullScreen
+                  ? MediaQuery.sizeOf(context).height - 140
+                  : widget.height) -
+              48,
+        );
+    final visibleStops = declutterRouteStopMarkers(
+      widget.stops,
+      zoom: effectiveZoom,
+      selectedStopSeq: widget.selectedStopSeq,
+      boardingStopUid: widget.boardingStopUid,
+      alightingStopUid: widget.alightingStopUid,
+    );
+
     final markers = <Marker>[];
     final regularMarkers = <Marker>[];
     final priorityMarkers = <Marker>[];
     final placedPoints = <LatLng>[];
-    if (widget.stops.isNotEmpty) {
-      for (final entry in widget.stops) {
+    if (visibleStops.isNotEmpty) {
+      for (final entry in visibleStops) {
         final isBoarding = widget.boardingStopUid != null &&
             entry.stop.stopUid == widget.boardingStopUid;
         final isAlighting = widget.alightingStopUid != null &&
@@ -444,6 +481,12 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
             ),
             minZoom: kOfflineMapMinZoom,
             maxZoom: kOfflineMapMaxZoom,
+            onMapEvent: (event) {
+              final z = event.camera.zoom;
+              if (_currentZoom == null || (z - _currentZoom!).abs() >= 0.05) {
+                if (mounted) setState(() => _currentZoom = z);
+              }
+            },
             interactionOptions: const InteractionOptions(
               flags: InteractiveFlag.all,
             ),

@@ -15,6 +15,7 @@ import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
 import '../map/offline_pmtiles_theme.dart';
 import '../map/offline_vector_map_adapter.dart';
+import '../map/stop_dot_declutter.dart';
 import '../places/smart_search_utils.dart';
 import 'route_detail_screen.dart';
 import 'theme/hophk_theme.dart';
@@ -133,6 +134,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
   late LatLng _lastSearchedCenter;
   LatLng? _userLocation;
   double _sheetFraction = _kInitialSheetFraction;
+  double _currentZoom = 15.0;
   bool _showSearchThisArea = false;
   bool _hasSearchedCustomArea = false;
   List<TransitStop> _nearbyStops = const [];
@@ -400,12 +402,17 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
 
   void _onMapEvent(MapEvent event) {
     final c = event.camera.center;
+    final z = event.camera.zoom;
     HomeMapFirstScreen.lastViewedCenter = c;
     _center = c;
+    final zoomChanged = (z - _currentZoom).abs() >= 0.05;
+    if (zoomChanged) {
+      _currentZoom = z;
+    }
     final crosshairCenter = _crosshairLatLng(camera: event.camera);
     final moved = _approxDistanceM(crosshairCenter, _lastSearchedCenter) >=
         _kSearchThisAreaThresholdMeters;
-    if (moved != _showSearchThisArea && mounted) {
+    if ((moved != _showSearchThisArea || zoomChanged) && mounted) {
       setState(() => _showSearchThisArea = moved);
     }
   }
@@ -607,7 +614,10 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                 _OfflineNeutralGridLayer(isDark: isDark),
               MarkerLayer(
                 markers: [
-                  ..._nearbyStops.take(20).map(
+                  ...declutterHomeStopDots(
+                    _nearbyStops.take(20).toList(growable: false),
+                    zoom: _currentZoom,
+                  ).map(
                         (s) => Marker(
                           point: LatLng(s.lat, s.lon),
                           width: 24,

@@ -21,6 +21,7 @@ import '../config/app_config.dart';
 import '../data/app_preferences.dart';
 import '../data/models.dart';
 import '../data/transit_repository.dart';
+import '../disruptions/disruption_coordinator.dart';
 import '../map/offline_pmtiles_theme.dart';
 import '../map/offline_vector_map_adapter.dart';
 import '../eta/eta_coordinator.dart';
@@ -160,6 +161,7 @@ class NearbyMapScreen extends StatefulWidget {
     this.nearbyRadiusMeters = 1200.0,
     this.enableTiles = true,
     this.offlineMapManager,
+    this.disruptionCoordinator,
   });
 
   final TransitRepository repository;
@@ -185,6 +187,7 @@ class NearbyMapScreen extends StatefulWidget {
 
   /// Optional opt-in offline HK Protomaps v4 `.pmtiles` pack manager (T27c).
   final OfflineMapManager? offlineMapManager;
+  final DisruptionCoordinator? disruptionCoordinator;
 
   @override
   State<NearbyMapScreen> createState() => _NearbyMapScreenState();
@@ -497,6 +500,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
           repository: widget.repository,
           etaCoordinator: widget.etaCoordinator,
           offlineMapManager: widget.offlineMapManager,
+          disruptionCoordinator: widget.disruptionCoordinator,
           locationProvider: widget.locationProvider,
           onSetPlannerOrigin: widget.onSetPlannerOrigin,
           onSetPlannerDestination: widget.onSetPlannerDestination,

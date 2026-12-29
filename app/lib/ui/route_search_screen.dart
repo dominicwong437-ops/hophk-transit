@@ -7,6 +7,7 @@ import '../data/models.dart';
 import '../data/route_search_utils.dart';
 import '../data/transit_repository.dart';
 import '../data/update_manager.dart';
+import '../disruptions/disruption_coordinator.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
 import '../map/offline_map_manager.dart';
@@ -35,6 +36,7 @@ class RouteSearchScreen extends StatefulWidget {
     this.dbRevision = 0,
     this.permissionSource = const PlatformReminderNotifier(),
     this.offlineMapManager,
+    this.disruptionCoordinator,
     this.userLat,
     this.userLon,
     this.suggestedStops = const [],
@@ -53,6 +55,7 @@ class RouteSearchScreen extends StatefulWidget {
   final int dbRevision;
   final NotificationPermissionSource permissionSource;
   final OfflineMapManager? offlineMapManager;
+  final DisruptionCoordinator? disruptionCoordinator;
   final double? userLat;
   final double? userLon;
   final List<TransitStop> suggestedStops;
@@ -365,6 +368,8 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                               repository: widget.repository,
                               etaCoordinator: widget.etaCoordinator,
                               offlineMapManager: widget.offlineMapManager,
+                              disruptionCoordinator:
+                                  widget.disruptionCoordinator,
                               onSetPlannerOrigin: widget.onSetPlannerOrigin,
                               onSetPlannerDestination:
                                   widget.onSetPlannerDestination,
@@ -733,6 +738,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                 repository: widget.repository,
                 etaCoordinator: widget.etaCoordinator,
                 offlineMapManager: widget.offlineMapManager,
+                disruptionCoordinator: widget.disruptionCoordinator,
                 onSetPlannerOrigin: widget.onSetPlannerOrigin,
                 onSetPlannerDestination: widget.onSetPlannerDestination,
               ),

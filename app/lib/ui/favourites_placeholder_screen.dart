@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/app_preferences.dart';
 import '../data/transit_repository.dart';
+import '../disruptions/disruption_coordinator.dart';
 import '../eta/eta_coordinator.dart';
 import 'route_detail_screen.dart';
 import 'theme/hophk_theme.dart';
@@ -21,12 +22,14 @@ class FavouritesTabScreen extends StatelessWidget {
     required this.etaCoordinator,
     required this.onOpenPlanner,
     this.onOpenSettings,
+    this.disruptionCoordinator,
   });
 
   final TransitRepository repository;
   final EtaCoordinator etaCoordinator;
   final VoidCallback onOpenPlanner;
   final VoidCallback? onOpenSettings;
+  final DisruptionCoordinator? disruptionCoordinator;
 
   @override
   Widget build(BuildContext context) {
@@ -133,6 +136,7 @@ class FavouritesTabScreen extends StatelessWidget {
                             initialRouteUid: r.routeUid,
                             repository: repository,
                             etaCoordinator: etaCoordinator,
+                            disruptionCoordinator: disruptionCoordinator,
                           ),
                         ),
                       ),

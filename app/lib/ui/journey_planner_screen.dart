@@ -1870,12 +1870,17 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                   boardingStopUid: tLeg.fromStopUid,
                   alightingStopUid: tLeg.toStopUid,
                   estimatedBoardTime: estBoard,
+                  boardingStopEtaCount:
+                      (etaRes != null && etaRes.status == EtaStatus.live)
+                          ? etaRes.entries.length
+                          : null,
                   disruptionTone: tLeg.isSuspended
                       ? ServiceStatusTone.red
                       : (tLeg.disruptionWarnings.isNotEmpty ||
                               tLeg.disruptionDelaySec > 0
                           ? ServiceStatusTone.amber
                           : null),
+                  disruptionCoordinator: widget.disruptionCoordinator,
                   offlineMapManager: widget.offlineMapManager,
                   locationProvider: widget.locationProvider,
                 ),

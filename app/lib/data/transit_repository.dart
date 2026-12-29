@@ -711,18 +711,31 @@ class TransitRepository {
         )
         .toList();
 
-    final freqRows = await _db.rawQuery(
-      '''
-      SELECT f.service_id, f.start_time, f.end_time, f.headway_sec,
-             sc.mon, sc.tue, sc.wed, sc.thu, sc.fri, sc.sat, sc.sun, sc.ph
-      FROM frequency f
-      LEFT JOIN service_calendar sc
-        ON sc.route_uid = f.route_uid AND sc.service_id = f.service_id
-      WHERE f.route_uid = ? AND f.headway_sec IS NOT NULL AND f.headway_sec > 0
-      ORDER BY f.start_time ASC;
-      ''',
-      [routeUid],
-    );
+    List<Map<String, Object?>> freqRows;
+    try {
+      freqRows = await _db.rawQuery(
+        '''
+        SELECT f.service_id, f.start_time, f.end_time, f.headway_sec,
+               sc.mon, sc.tue, sc.wed, sc.thu, sc.fri, sc.sat, sc.sun, sc.ph
+        FROM frequency f
+        LEFT JOIN service_calendar sc
+          ON sc.route_uid = f.route_uid AND sc.service_id = f.service_id
+        WHERE f.route_uid = ? AND f.headway_sec IS NOT NULL AND f.headway_sec > 0
+        ORDER BY f.start_time ASC;
+        ''',
+        [routeUid],
+      );
+    } catch (_) {
+      freqRows = await _db.rawQuery(
+        '''
+        SELECT service_id, start_time, end_time, headway_sec
+        FROM frequency
+        WHERE route_uid = ? AND headway_sec IS NOT NULL AND headway_sec > 0
+        ORDER BY start_time ASC;
+        ''',
+        [routeUid],
+      );
+    }
     final frequencies = <FrequencyInfo>[];
     final seenFreqKeys = <String>{};
     for (final r in freqRows) {

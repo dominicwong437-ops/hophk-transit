@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/app_preferences.dart';
 import '../data/models.dart';
 import '../data/transit_repository.dart';
+import '../disruptions/disruption_coordinator.dart';
 import '../eta/eta_coordinator.dart';
 import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
@@ -61,6 +62,7 @@ class HomeMapFirstScreen extends StatefulWidget {
     required this.onOpenSettings,
     required this.onOpenOfflineMap,
     this.offlineMapManager,
+    this.disruptionCoordinator,
     this.locationProvider = const GeolocatorLocationProvider(),
     this.onLocatePressed,
     this.initialDepartures,
@@ -75,6 +77,7 @@ class HomeMapFirstScreen extends StatefulWidget {
   final VoidCallback onOpenSettings;
   final VoidCallback onOpenOfflineMap;
   final OfflineMapManager? offlineMapManager;
+  final DisruptionCoordinator? disruptionCoordinator;
   final LocationProvider locationProvider;
   final VoidCallback? onLocatePressed;
   final ValueChanged<TransitStop>? onSetPlannerOrigin;
@@ -766,6 +769,8 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                                   repository: widget.repository,
                                   etaCoordinator: widget.etaCoordinator,
                                   offlineMapManager: widget.offlineMapManager,
+                                  disruptionCoordinator:
+                                      widget.disruptionCoordinator,
                                   locationProvider: widget.locationProvider,
                                   onSetPlannerOrigin: widget.onSetPlannerOrigin,
                                   onSetPlannerDestination:
@@ -780,6 +785,8 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                                   repository: widget.repository,
                                   etaCoordinator: widget.etaCoordinator,
                                   offlineMapManager: widget.offlineMapManager,
+                                  disruptionCoordinator:
+                                      widget.disruptionCoordinator,
                                   locationProvider: widget.locationProvider,
                                   onSetPlannerOrigin: widget.onSetPlannerOrigin,
                                   onSetPlannerDestination:

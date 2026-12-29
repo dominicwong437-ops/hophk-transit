@@ -382,6 +382,7 @@ class _HopHkAppState extends State<HopHkApp> {
                             etaCoordinator: _etaCoordinator,
                             dbRevision: _dbRevision,
                             offlineMapManager: _offlineMapManager,
+                            disruptionCoordinator: _disruptionCoordinator,
                             onSetPlannerOrigin: (s) {
                               _setPlannerOrigin(s);
                               Navigator.of(shellContext)
@@ -402,6 +403,7 @@ class _HopHkAppState extends State<HopHkApp> {
                                   etaCoordinator: _etaCoordinator,
                                   dbRevision: _dbRevision,
                                   offlineMapManager: _offlineMapManager,
+                                  disruptionCoordinator: _disruptionCoordinator,
                                   permissionSource: widget.permissionSource ??
                                       const PlatformReminderNotifier(),
                                   onSetPlannerOrigin: (s) {
@@ -488,6 +490,7 @@ class _HopHkAppState extends State<HopHkApp> {
                           FavouritesTabScreen(
                             repository: _repository,
                             etaCoordinator: _etaCoordinator,
+                            disruptionCoordinator: _disruptionCoordinator,
                             onOpenPlanner: () =>
                                 setState(() => _selectedTab = 1),
                           ),

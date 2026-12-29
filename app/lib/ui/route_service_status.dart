@@ -10,6 +10,7 @@
 //   「服務正常」「服務中」「延誤或部分受阻」「暫停服務或嚴重受阻」「不在服務時間」.
 
 import '../data/models.dart';
+import '../routing/hk_public_holidays.dart';
 import 'theme/hophk_theme.dart';
 
 /// How the user navigated into Route Detail.
@@ -87,12 +88,11 @@ FirstLastInfo? selectFirstLastForDay(
   final effDate = serviceDate.hour < kServiceDayCutoffHour
       ? serviceDate.subtract(const Duration(days: 1))
       : serviceDate;
-  final wd = effDate.weekday; // 1=Mon .. 7=Sun
-  final preferred = switch (wd) {
-    DateTime.sunday => const ['HOLIDAY', 'SUN', 'SUN_PH', 'SAT_SUN', 'WEEKDAY', 'WK', 'DAILY'],
-    DateTime.saturday => const ['SAT', 'SATURDAY', 'SAT_SUN', 'WEEKDAY', 'WK', 'DAILY'],
-    _ => const ['WEEKDAY', 'WK', 'MF', 'DAILY'],
-  };
+  final preferred = isHkPublicHolidayOrSunday(effDate)
+      ? const ['HOLIDAY', 'SUN', 'SUN_PH', 'SAT_SUN', 'WEEKDAY', 'WK', 'DAILY']
+      : (effDate.weekday == DateTime.saturday
+          ? const ['SAT', 'SATURDAY', 'SAT_SUN', 'WEEKDAY', 'WK', 'DAILY']
+          : const ['WEEKDAY', 'WK', 'MF', 'DAILY']);
   for (final key in preferred) {
     for (final row in rows) {
       if (row.dayType.toUpperCase() == key &&
@@ -111,19 +111,15 @@ FirstLastInfo? selectFirstLastForDay(
 }
 
 /// Canonical day-type key (`WEEKDAY`, `SAT`, `SUN_PH`) for an operating day
-/// (`營運日`), respecting [kServiceDayCutoffHour] overnight rollover.
+/// (`營運日`), respecting [kServiceDayCutoffHour] overnight rollover and HK
+/// gazetted public holidays (`isHkPublicHolidayOrSunday`).
 String resolveDayTypeForDate(DateTime serviceDate) {
   final effDate = serviceDate.hour < kServiceDayCutoffHour
       ? serviceDate.subtract(const Duration(days: 1))
       : serviceDate;
-  switch (effDate.weekday) {
-    case DateTime.sunday:
-      return 'SUN_PH';
-    case DateTime.saturday:
-      return 'SAT';
-    default:
-      return 'WEEKDAY';
-  }
+  if (isHkPublicHolidayOrSunday(effDate)) return 'SUN_PH';
+  if (effDate.weekday == DateTime.saturday) return 'SAT';
+  return 'WEEKDAY';
 }
 
 /// Human-readable Traditional Chinese label for a canonical day-type key.
@@ -226,7 +222,7 @@ Map<String, List<FrequencyInfo>> groupTimetableByDayType(
 }
 
 /// Returns the exact [FrequencyInfo] band covering [referenceTime] for its
-/// operating day type (`營運日`), or `null` when no band covers that time.
+/// operating day type (`營運日`), handling `< 04:00` `+24h` wrap consistently.
 FrequencyInfo? activeFrequencyBand(
   List<FrequencyInfo> frequencies,
   DateTime referenceTime,
@@ -244,15 +240,21 @@ FrequencyInfo? activeFrequencyBand(
     if (refSec >= s && refSec <= normEnd) {
       return f;
     }
+    if (s >= 24 * 3600 && refSec + 24 * 3600 >= s && refSec + 24 * 3600 <= normEnd) {
+      return f;
+    }
   }
   return null;
 }
 
-/// Returns headway in minutes for the window strictly matching [refSec] (and
-/// optional [serviceDate] day type), or the first window ONLY when
-/// [preferFirst] is true (e.g. before first bus).
-///
-/// Returns `null` when no timetable row covers [refSec] (never fabricates).
+/// Returns headway in minutes for the window matching [refSec] (and optional
+/// [serviceDate] day type):
+/// - Inside a window `[start, end]`: returns that window's headway.
+/// - Between two windows (`prev.end < refSec < next.start`): picks the **next
+///   upcoming window** (`next.headwaySec`).
+/// - After the last headway window (`refSec > last.end`, even before last bus):
+///   returns `null` (never carries over or fabricates).
+/// - If [preferFirst] is true (e.g. before first bus): returns first window.
 int? pickHeadwayMinutes(
   List<FrequencyInfo> frequencies, {
   required int refSec,
@@ -283,9 +285,29 @@ int? pickHeadwayMinutes(
   if (preferFirst) {
     return (parsed.first.$3 / 60.0).round().clamp(1, 240);
   }
+
+  // Normalize refSec for routes whose earliest window starts before 04:00
+  // (wrapped to >= 24h) and spans across daytime.
+  var evalSec = refSec;
+  final earliestStart = parsed.first.$1;
+  final latestEnd = parsed.map((w) => w.$2).reduce((a, b) => a > b ? a : b);
+  if (earliestStart >= 24 * 3600 &&
+      evalSec < earliestStart &&
+      evalSec + 24 * 3600 <= latestEnd) {
+    evalSec += 24 * 3600;
+  }
+
   for (final w in parsed) {
-    if (refSec >= w.$1 && refSec <= w.$2) {
+    if (evalSec >= w.$1 && evalSec <= w.$2) {
       return (w.$3 / 60.0).round().clamp(1, 240);
+    }
+  }
+  // Between two windows: pick the next upcoming window (never after last window).
+  if (evalSec > parsed.first.$1 && evalSec < latestEnd) {
+    for (final w in parsed) {
+      if (evalSec < w.$1) {
+        return (w.$3 / 60.0).round().clamp(1, 240);
+      }
     }
   }
   return null;
@@ -293,8 +315,8 @@ int? pickHeadwayMinutes(
 
 /// Computes the Route Detail second-line status indicator and dynamic copy.
 ///
-/// Uses [activeFrequencyBand] as the SINGLE shared source of truth with the
-/// Route Detail `時間表` view.
+/// Uses [pickHeadwayMinutes] / [activeFrequencyBand] as the SINGLE shared
+/// source of truth with the Route Detail `時間表` view.
 RouteServiceStatusResult computeRouteServiceStatus({
   required String routeUid,
   required RouteDetailEntrySource entrySource,
@@ -308,14 +330,25 @@ RouteServiceStatusResult computeRouteServiceStatus({
   String? routeDirection,
   int? boardingStopEtaCount,
   int? precedingStopsMaxEtaCount,
+  bool isTerminusBoarding = false,
 }) {
   final fl = selectFirstLastForDay(firstLastRows, referenceTime);
-  final refSec = dateTimeToServiceSec(referenceTime);
+  var refSec = dateTimeToServiceSec(referenceTime);
   final firstSec = fl != null ? parseServiceTimeSec(fl.firstTime) : null;
   final rawLastSec = fl != null ? parseServiceTimeSec(fl.lastTime) : null;
   final lastSec = (firstSec != null && rawLastSec != null && rawLastSec < firstSec)
       ? rawLastSec + 24 * 3600
       : rawLastSec;
+
+  // Overnight/early-morning wrap: when first bus starts before 04:00 (wrapped
+  // >= 24h) and spans into daytime, shift refSec +24h consistently.
+  if (firstSec != null &&
+      lastSec != null &&
+      firstSec >= 24 * 3600 &&
+      refSec < firstSec &&
+      refSec + 24 * 3600 <= lastSec) {
+    refSec += 24 * 3600;
+  }
 
   final firstHhMm = fl != null ? formatShortHhMm(fl.firstTime) : null;
   final lastHhMm = fl != null ? formatShortHhMm(fl.lastTime) : null;
@@ -323,7 +356,11 @@ RouteServiceStatusResult computeRouteServiceStatus({
   final activeBand = activeFrequencyBand(frequencies, referenceTime);
   final matchedMin = activeBand != null
       ? (activeBand.headwaySec / 60.0).round().clamp(1, 240)
-      : null;
+      : pickHeadwayMinutes(
+          frequencies,
+          refSec: refSec,
+          serviceDate: referenceTime,
+        );
   final firstMin = pickHeadwayMinutes(
     frequencies,
     refSec: refSec,
@@ -332,14 +369,17 @@ RouteServiceStatusResult computeRouteServiceStatus({
   );
 
   // Guard: last-bus detection must match exact route_uid and direction.
+  // Supports terminus boarding (no preceding stops) as well as mid-route stops.
   final etaMatchesRoute = (etaRouteUid == null || etaRouteUid == routeUid) &&
       (etaDirection == null ||
           routeDirection == null ||
           etaDirection == routeDirection);
+  final noPrecedingEtaConflict = isTerminusBoarding ||
+      (precedingStopsMaxEtaCount != null && precedingStopsMaxEtaCount <= 1);
   final isLastBusAtBoarding = entrySource == RouteDetailEntrySource.planRoute &&
       etaMatchesRoute &&
       boardingStopEtaCount == 1 &&
-      (precedingStopsMaxEtaCount != null && precedingStopsMaxEtaCount <= 1);
+      noPrecedingEtaConflict;
 
   // Disruption override (amber or red) with zero forbidden status prose.
   if (disruptionTone == ServiceStatusTone.red) {
@@ -357,11 +397,11 @@ RouteServiceStatusResult computeRouteServiceStatus({
           specialArrangementLabel.trim().isNotEmpty)
         specialArrangementLabel.trim(),
       if (firstHhMm != null && lastHhMm != null) '$firstHhMm-$lastHhMm',
-      if (matchedMin != null) '約 $matchedMin 分鐘一班',
+      matchedMin != null ? '約 $matchedMin 分鐘一班' : '暫無班次資料',
     ];
     return RouteServiceStatusResult(
       tone: ServiceStatusTone.amber,
-      copy: parts.isEmpty ? '今日' : parts.join(' · '),
+      copy: parts.join(' · '),
     );
   }
 

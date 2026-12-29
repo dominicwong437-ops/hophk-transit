@@ -606,6 +606,39 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
       }
     }
 
+    // Bug 1 (Scenario 3): use planner-passed ETA counts when provided, else
+    // derive them live from loaded _stopEtas for boarding & preceding stops.
+    int? effectiveBoardingEtaCount = widget.boardingStopEtaCount;
+    int? effectivePrecedingMaxEtaCount = widget.precedingStopsMaxEtaCount;
+    var isTerminusBoarding = false;
+    if (widget.entrySource == RouteDetailEntrySource.planRoute &&
+        widget.boardingStopUid != null &&
+        detail.stops.isNotEmpty) {
+      final boardIdx = detail.stops.indexWhere(
+        (s) => s.stop.stopUid == widget.boardingStopUid,
+      );
+      if (boardIdx == 0) {
+        isTerminusBoarding = true;
+      }
+      if (effectiveBoardingEtaCount == null && boardIdx >= 0) {
+        final boardEta = _stopEtas[widget.boardingStopUid!];
+        if (boardEta != null && boardEta.status == EtaStatus.live) {
+          effectiveBoardingEtaCount = boardEta.entries.length;
+        }
+      }
+      if (effectivePrecedingMaxEtaCount == null && boardIdx > 0) {
+        int? maxPrev;
+        for (var i = 0; i < boardIdx; i++) {
+          final prevEta = _stopEtas[detail.stops[i].stop.stopUid];
+          if (prevEta != null && prevEta.status == EtaStatus.live) {
+            final c = prevEta.entries.length;
+            if (maxPrev == null || c > maxPrev) maxPrev = c;
+          }
+        }
+        effectivePrecedingMaxEtaCount = maxPrev;
+      }
+    }
+
     final status = computeRouteServiceStatus(
       routeUid: route.routeUid,
       entrySource: widget.entrySource,
@@ -617,8 +650,9 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
       etaRouteUid: route.routeUid,
       etaDirection: route.bound,
       routeDirection: route.bound,
-      boardingStopEtaCount: widget.boardingStopEtaCount,
-      precedingStopsMaxEtaCount: widget.precedingStopsMaxEtaCount,
+      boardingStopEtaCount: effectiveBoardingEtaCount,
+      precedingStopsMaxEtaCount: effectivePrecedingMaxEtaCount,
+      isTerminusBoarding: isTerminusBoarding,
     );
 
     final accentColor = _routeAccentColor(route);

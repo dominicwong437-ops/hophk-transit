@@ -18,6 +18,7 @@ import pytest
 import yaml
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from pipeline.tests.bbi_fixture_transport import mock_bbi_fixture_response
 from pipeline.build_db import (
     LIVE_OPERATOR_ROUTE_FLOORS,
     LIVE_OPERATOR_STOP_FLOORS,
@@ -144,7 +145,7 @@ def test_build_db_prod_mode_guards_and_quarantine_report(tmp_path: Path):
 def test_build_db_prod_clean_emits_dry_run_false(tmp_path: Path):
     # Copy clean fixtures and strip intentional bad rows so strict --prod passes with custom floors
     clean_dir = tmp_path / "clean_fx"
-    for sub in ("gtfs_en", "gtfs_tc", "kmb", "ctb", "nlb", "gmb", "mtr_x4"):
+    for sub in ("gtfs_en", "gtfs_tc", "kmb", "ctb", "nlb", "gmb", "mtr_x4", "bbi"):
         src = FIXTURES_DIR / sub
         dst = clean_dir / sub
         dst.mkdir(parents=True)
@@ -284,6 +285,8 @@ def test_fetch_all_tier_a_snapshots_mocked_e2e(tmp_path: Path):
             sid = int(url.rstrip("/").split("/")[-1])
             hit = next((s for s in gmb_stops["data"] if s["stop_id"] == sid), {})
             return 200, json.dumps({"data": hit}).encode("utf-8"), {}
+        if (bbi_resp := mock_bbi_fixture_response(url)) is not None:
+            return bbi_resp
         return 404, b"not found", {}
 
     now = [0.0]
@@ -522,6 +525,8 @@ def test_fetch_live_gmb_invalid_ids_quarantined_and_igeocom_host_guard(tmp_path:
             return 200, routes_map[url], {}
         if "portal.csdi.gov.hk/" in url:
             return 200, (FIXTURES_DIR / "mtr_x4" / "csdi_mtr_mst.geojson").read_bytes(), {}
+        if (bbi_resp := mock_bbi_fixture_response(url)) is not None:
+            return bbi_resp
         return 404, b"not found", {}
 
     now = [0.0]
@@ -700,6 +705,8 @@ def test_fetch_live_gzip_403_retry_diag_and_kmb_fallback(tmp_path: Path):
             return 200, routes_map[url], {}
         if "portal.csdi.gov.hk/" in url:
             return 200, (FIXTURES_DIR / "mtr_x4" / "csdi_mtr_mst.geojson").read_bytes(), {}
+        if (bbi_resp := mock_bbi_fixture_response(url)) is not None:
+            return bbi_resp
         return 404, b"not found", {}
 
     f_fb = LiveFetcher(
@@ -857,6 +864,8 @@ def test_fetch_live_per_host_pacing_parallel_failfast_and_progress(tmp_path: Pat
             return 200, ok_routes[url], {}
         if "portal.csdi.gov.hk/" in url:
             return 200, (FIXTURES_DIR / "mtr_x4" / "csdi_mtr_mst.geojson").read_bytes(), {}
+        if (bbi_resp := mock_bbi_fixture_response(url)) is not None:
+            return bbi_resp
         return 404, b"not found", {}
 
     f_log = LiveFetcher(

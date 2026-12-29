@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 import yaml
 
+from pipeline.tests.bbi_fixture_transport import mock_bbi_fixture_response
 from pipeline.fetch_live import (
     DEFAULT_GMB_SEED_META_PATH,
     DEFAULT_GMB_SEED_PATH,
@@ -164,6 +165,8 @@ def _build_fixture_transport(
                 }
                 return 200, json.dumps(body).encode("utf-8"), {}
             return 200, json.dumps({"data": hit}).encode("utf-8"), {}
+        if (bbi_resp := mock_bbi_fixture_response(url)) is not None:
+            return bbi_resp
         return 404, b"not found", {}
 
     return transport

@@ -20,6 +20,7 @@ from pipeline.etl.nlb import load_nlb_to_sqlite
 from pipeline.etl.td_gtfs import load_gtfs_to_sqlite
 from pipeline.etl.tram_ferry import load_tram_ferry_to_sqlite
 from pipeline.fetch_live import LiveFetcher, fetch_all_tier_a_snapshots
+from pipeline.tests.bbi_fixture_transport import mock_bbi_fixture_response
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES_DIR = REPO_ROOT / "pipeline" / "fixtures"
@@ -303,6 +304,8 @@ def test_fetch_live_adapts_raw_nlb_routes_and_stops_without_bound_or_seq(tmp_pat
             return 200, static_map[url], {}
         if "nlb/stop.php?action=list&routeId=" in url:
             return 200, json.dumps(nlb_live_stops).encode("utf-8"), {}
+        if (bbi_resp := mock_bbi_fixture_response(url)) is not None:
+            return bbi_resp
         return 404, b"", {}
 
     fetcher = LiveFetcher(tmp_path / "live", min_interval_sec=0.0, host_min_intervals={}, transport=transport)

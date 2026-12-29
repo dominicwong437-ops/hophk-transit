@@ -41,6 +41,7 @@ def evaluate_delta_gate(
     *,
     max_delta_ratio: float = DEFAULT_MAX_DELTA_RATIO,
     allow_schema_bump: tuple[int, int] | None = None,
+    allow_bbi_bootstrap: bool = False,
 ) -> dict[str, Any]:
     """Evaluate delta gate between current and previous manifests."""
     if prev_manifest is None:
@@ -123,12 +124,15 @@ def evaluate_delta_gate(
         ratio = _ratio_delta(pv, cv)
         deltas["bbi_rule"] = {"prev": pv, "curr": cv, "ratio": ratio}
         if ratio is None or ratio > max_delta_ratio:
-            holds.append({
-                "reason": "bbi_rule_delta_exceeded",
-                "prev": pv,
-                "curr": cv,
-                "ratio": ratio,
-            })
+            if allow_bbi_bootstrap and pv == 0 and cv > 0:
+                deltas["bbi_rule_bootstrap_allowed"] = {"prev": pv, "curr": cv}
+            else:
+                holds.append({
+                    "reason": "bbi_rule_delta_exceeded",
+                    "prev": pv,
+                    "curr": cv,
+                    "ratio": ratio,
+                })
 
     return {
         "passed": len(holds) == 0,
@@ -149,6 +153,12 @@ def main(argv: list[str] | None = None) -> int:
         type=str,
         default=None,
         help="Opt-in exact schema version bump '<prev>:<curr>' (e.g. 2:3). Default: hold on any change.",
+    )
+    parser.add_argument(
+        "--allow-bbi-bootstrap",
+        action="store_true",
+        default=False,
+        help="Opt-in one-time BBI bootstrap (only when prev bbi_rule == 0 and curr bbi_rule > 0). Default: hold.",
     )
     args = parser.parse_args(argv)
     allow_bump = parse_schema_bump(args.allow_schema_bump)
@@ -172,6 +182,7 @@ def main(argv: list[str] | None = None) -> int:
         prev,
         max_delta_ratio=args.max_delta,
         allow_schema_bump=allow_bump,
+        allow_bbi_bootstrap=args.allow_bbi_bootstrap,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result["passed"] else 1

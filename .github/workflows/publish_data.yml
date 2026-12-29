@@ -26,6 +26,11 @@ on:
         type: string
         required: false
         default: ""
+      allow_bbi_bootstrap:
+        description: "Optional one-time BBI bootstrap for manual dispatch only (allows prev bbi_rule=0 -> curr>0); never used on schedule"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -358,6 +363,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_ALLOW_SCHEMA_BUMP: ${{ inputs.allow_schema_bump }}
+          INPUT_ALLOW_BBI_BOOTSTRAP: ${{ inputs.allow_bbi_bootstrap }}
         shell: bash
         run: |
           set -euo pipefail
@@ -372,6 +378,9 @@ jobs:
                 exit 1
               fi
               DELTA_ARGS+=(--allow-schema-bump "${INPUT_ALLOW_SCHEMA_BUMP}")
+            fi
+            if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_ALLOW_BBI_BOOTSTRAP}" = "true" ]; then
+              DELTA_ARGS+=(--allow-bbi-bootstrap)
             fi
             python3 -m pipeline.delta_gate "${DELTA_ARGS[@]}"
           else

@@ -236,6 +236,71 @@ def test_delta_gate_allow_schema_bump(tmp_path: Path):
     assert json.loads(proc_ok.stdout)["passed"] is True
 
 
+def test_delta_gate_allow_bbi_bootstrap(tmp_path: Path):
+    def _with_bbi(ver: str, count: int) -> dict:
+        m = _base_prod_manifest(ver, schema_version=3, min_app_version="0.1.0")
+        m["table_counts"] = {"bbi_rule": count}
+        return m
+
+    prev_0 = _with_bbi("v1", 0)
+    curr_90996 = _with_bbi("v2", 90996)
+    prev_100 = _with_bbi("v1", 100)
+    curr_100000 = _with_bbi("v2", 100000)
+    curr_0 = _with_bbi("v2", 0)
+
+    # 1. prev=0 -> curr=90996 WITH allow_bbi_bootstrap passes and records allowance
+    res_ok = evaluate_delta_gate(curr_90996, prev_0, allow_bbi_bootstrap=True)
+    assert res_ok["passed"] is True
+    assert res_ok["holds"] == []
+    assert res_ok["deltas"]["bbi_rule_bootstrap_allowed"] == {"prev": 0, "curr": 90996}
+
+    # 2. prev=0 -> curr=90996 WITHOUT allow_bbi_bootstrap holds
+    res_no_flag = evaluate_delta_gate(curr_90996, prev_0)
+    assert res_no_flag["passed"] is False
+    assert any(h["reason"] == "bbi_rule_delta_exceeded" for h in res_no_flag["holds"])
+    assert "bbi_rule_bootstrap_allowed" not in res_no_flag["deltas"]
+
+    # 3. prev=100 -> curr=100000 WITH allow_bbi_bootstrap still holds
+    res_nonzero = evaluate_delta_gate(curr_100000, prev_100, allow_bbi_bootstrap=True)
+    assert res_nonzero["passed"] is False
+    assert any(h["reason"] == "bbi_rule_delta_exceeded" for h in res_nonzero["holds"])
+    assert "bbi_rule_bootstrap_allowed" not in res_nonzero["deltas"]
+
+    # 4. prev=0 -> curr=0 WITH allow_bbi_bootstrap matches existing rule (_ratio_delta(0, 0) == 0.0 -> passes)
+    res_zero_zero = evaluate_delta_gate(curr_0, prev_0, allow_bbi_bootstrap=True)
+    assert res_zero_zero["passed"] is True
+    assert res_zero_zero["holds"] == []
+    assert res_zero_zero["deltas"]["bbi_rule"] == {"prev": 0, "curr": 0, "ratio": 0.0}
+    assert "bbi_rule_bootstrap_allowed" not in res_zero_zero["deltas"]
+
+    # CLI end-to-end check
+    prev_p = tmp_path / "prev_bbi0.json"
+    curr_p = tmp_path / "curr_bbi90996.json"
+    prev_p.write_text(json.dumps(prev_0), encoding="utf-8")
+    curr_p.write_text(json.dumps(curr_90996), encoding="utf-8")
+    proc_ok = subprocess.run(
+        [
+            sys.executable, "-m", "pipeline.delta_gate",
+            "--current", str(curr_p), "--prev", str(prev_p), "--allow-bbi-bootstrap",
+        ],
+        cwd=REPO_ROOT, capture_output=True, text=True,
+    )
+    assert proc_ok.returncode == 0
+    out_ok = json.loads(proc_ok.stdout)
+    assert out_ok["passed"] is True
+    assert out_ok["deltas"]["bbi_rule_bootstrap_allowed"] == {"prev": 0, "curr": 90996}
+
+    proc_hold = subprocess.run(
+        [
+            sys.executable, "-m", "pipeline.delta_gate",
+            "--current", str(curr_p), "--prev", str(prev_p),
+        ],
+        cwd=REPO_ROOT, capture_output=True, text=True,
+    )
+    assert proc_hold.returncode == 1
+    assert any(h["reason"] == "bbi_rule_delta_exceeded" for h in json.loads(proc_hold.stdout)["holds"])
+
+
 def test_rollback_unsigned_pointer_verification_and_cli_default(tmp_path: Path):
     priv_b64, reg = _ephemeral_registry("k1")
     history: list[dict[str, Any]] = []
@@ -499,6 +564,8 @@ def test_publish_workflow_yaml_safety():
     assert triggers["schedule"] == [{"cron": "0 19 * * 6"}]
     assert triggers["workflow_dispatch"]["inputs"]["dry_run"]["default"] is True
     assert triggers["workflow_dispatch"]["inputs"]["allow_schema_bump"]["default"] == ""
+    assert triggers["workflow_dispatch"]["inputs"]["allow_bbi_bootstrap"]["type"] == "boolean"
+    assert triggers["workflow_dispatch"]["inputs"]["allow_bbi_bootstrap"]["default"] is False
 
     assert wf["permissions"] == {"contents": "read"}
     assert wf["concurrency"] == {"group": "publish-data", "cancel-in-progress": False}

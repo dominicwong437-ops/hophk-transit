@@ -413,11 +413,11 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                     _runSearch();
                   },
                   decoration: InputDecoration(
-                    hintText: 'Search route or stop (e.g. 1A, Central, 尖沙咀, TWL)',
+                    hintText: '搜尋路線或車站（例如：101、中環、荃灣）',
                     prefixIcon: const Icon(Icons.search),
                     suffixIcon: _searchController.text.isNotEmpty
                         ? IconButton(
-                            tooltip: 'Clear search',
+                            tooltip: '清除搜尋',
                             icon: const Icon(Icons.clear),
                             onPressed: () {
                               _searchController.clear();
@@ -572,7 +572,10 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                       return ChoiceChip(
                         key: Key('op_filter_$op'),
                         selected: selected,
-                        label: Text(op, style: const TextStyle(fontSize: 12)),
+                        label: Text(
+                          _modeFilterLabel(op),
+                          style: const TextStyle(fontSize: 12),
+                        ),
                         visualDensity: HopHkTheme.isLargeText(context)
                             ? VisualDensity.standard
                             : VisualDensity.compact,
@@ -607,7 +610,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                       ),
                     ),
                     Text(
-                      '${_entries.length} routes',
+                      '${_entries.length} 條路線',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,

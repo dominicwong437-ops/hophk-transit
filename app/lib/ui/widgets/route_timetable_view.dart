@@ -71,23 +71,10 @@ class _RouteTimetableViewState extends State<RouteTimetableView> {
 
   FrequencyInfo? _activeBandForTab(String dayType, List<FrequencyInfo> bands) {
     if (bands.isEmpty) return null;
-    if (dayType == resolveDayTypeForDate(widget.referenceTime)) {
-      return activeFrequencyBand(widget.frequencies, widget.referenceTime);
+    if (dayType != resolveDayTypeForDate(widget.referenceTime)) {
+      return null;
     }
-    final refSec = dateTimeToServiceSec(widget.referenceTime);
-    for (final f in bands) {
-      final s = parseServiceTimeSec(f.startTime);
-      final e = parseServiceTimeSec(f.endTime);
-      if (s == null || e == null || f.headwaySec <= 0) continue;
-      final normEnd = e < s ? e + 24 * 3600 : e;
-      if (refSec >= s && refSec <= normEnd) return f;
-      if (s >= 24 * 3600 &&
-          refSec + 24 * 3600 >= s &&
-          refSec + 24 * 3600 <= normEnd) {
-        return f;
-      }
-    }
-    return null;
+    return activeFrequencyBand(widget.frequencies, widget.referenceTime);
   }
 
   FirstLastInfo? _firstLastForSection(String dayType) {

@@ -115,7 +115,16 @@ class TransitRepository {
     if (norm.isEmpty || norm == 'ALL') return const [];
     switch (norm) {
       case 'BUS':
-        return const ['KMB', 'LWB', 'CTB', 'NLB', 'MTR_BUS', 'LRTFEEDER'];
+        return const [
+          'KMB',
+          'LWB',
+          'CTB',
+          'NLB',
+          'KMB+CTB',
+          'LWB+CTB',
+          'MTR_BUS',
+          'LRTFeeder',
+        ];
       case 'MTR':
         return const ['MTR', 'AEL'];
       case 'GMB':
@@ -236,33 +245,46 @@ class TransitRepository {
       addCandidate(route, score);
     }
 
-    // 2. FTS5 search via `stop_fts` -> `route_stop` -> `route`.
+    // 2. FTS5 search via `stop_fts` -> single-pass `route_stop.stop_uid IN (...)`
+    //    (live DBs have no index on `route_stop(stop_uid)`, so joining `stop_fts`
+    //    directly into `route_stop` caused 1.0–4.9s nested-loop scans).
     final ftsExpr = buildSafeFts5Match(trimmed);
-    if (ftsExpr != null) {
+    if (byUid.length < limit && ftsExpr != null) {
       try {
-        final ftsRows = await _db.rawQuery(
+        final stopIdRows = await _db.rawQuery(
           '''
-          SELECT r.route_uid, r.operator, r.mode, r.route_code, r.bound,
-                 r.svc_type, r.is_joint_op, r.orig_zh, r.orig_en,
-                 r.dest_zh, r.dest_en, r.gtfs_id, r.active, r.source_id,
-                 MIN(CASE WHEN s.name_zh != '' THEN s.name_zh || ' · ' || s.name_en ELSE s.name_en END)
-                   AS matched_stop_name
+          SELECT m.stop_uid
           FROM stop_fts
           JOIN stop_rowid_map m ON m.rowid = stop_fts.rowid
-          JOIN stop s ON s.stop_uid = m.stop_uid
-          JOIN route_stop rs ON rs.stop_uid = s.stop_uid
-          JOIN route r ON r.route_uid = rs.route_uid
           WHERE stop_fts MATCH ?
-            AND r.active = 1
-            $opClauseR
-          GROUP BY r.route_uid
-          ORDER BY r.operator, r.route_code, r.bound
-          LIMIT ?;
+          LIMIT 200;
           ''',
-          [ftsExpr, ...opCodes, limit],
+          [ftsExpr],
         );
-        for (final row in ftsRows) {
-          addCandidate(TransitRoute.fromRow(row), 30);
+        if (stopIdRows.isNotEmpty) {
+          final stopUids = stopIdRows
+              .map((r) => r['stop_uid'] as String)
+              .toList(growable: false);
+          final ph = List.filled(stopUids.length, '?').join(',');
+          final ftsRows = await _db.rawQuery(
+            '''
+            SELECT r.route_uid, r.operator, r.mode, r.route_code, r.bound,
+                   r.svc_type, r.is_joint_op, r.orig_zh, r.orig_en,
+                   r.dest_zh, r.dest_en, r.gtfs_id, r.active, r.source_id
+            FROM route_stop rs
+            JOIN route r ON r.route_uid = rs.route_uid
+            WHERE rs.stop_uid IN ($ph)
+              AND r.active = 1
+              $opClauseR
+            GROUP BY r.route_uid
+            ORDER BY r.operator, r.route_code, r.bound
+            LIMIT ?;
+            ''',
+            [...stopUids, ...opCodes, limit],
+          );
+          for (final row in ftsRows) {
+            addCandidate(TransitRoute.fromRow(row), 30);
+          }
         }
       } catch (_) {
         // Fallback smoothly to stop_alias if FTS5 rejects an exotic query token.
@@ -270,31 +292,42 @@ class TransitRepository {
     }
 
     // 3. Normalized `stop_alias(alias_norm)` substring search (critical for 2-char CJK
-    //    and HK variant folds like 邨→村 / Rd→Road). Short-circuit when direct+FTS5
-    //    already satisfied the limit to avoid full-table scans on live DBs.
+    //    and HK variant folds like 邨→村 / Rd→Road). Fetch stop_uids first then
+    //    single-pass `route_stop.stop_uid IN (...)`.
     if (byUid.length < limit && normQuery.isNotEmpty) {
-      final aliasRows = await _db.rawQuery(
+      final aliasStopRows = await _db.rawQuery(
         '''
-        SELECT r.route_uid, r.operator, r.mode, r.route_code, r.bound,
-               r.svc_type, r.is_joint_op, r.orig_zh, r.orig_en,
-               r.dest_zh, r.dest_en, r.gtfs_id, r.active, r.source_id,
-               MIN(s.name_en || CASE WHEN s.name_zh != '' THEN ' · ' || s.name_zh ELSE '' END)
-                 AS matched_stop_name
+        SELECT DISTINCT a.stop_uid
         FROM stop_alias a
-        CROSS JOIN stop s ON s.stop_uid = a.stop_uid
-        JOIN route_stop rs ON rs.stop_uid = s.stop_uid
-        JOIN route r ON r.route_uid = rs.route_uid
         WHERE a.alias_norm LIKE ?
-          AND r.active = 1
-          $opClauseR
-        GROUP BY r.route_uid
-        ORDER BY r.operator, r.route_code, r.bound
-        LIMIT ?;
+        LIMIT 200;
         ''',
-        ['%$normQuery%', ...opCodes, limit],
+        ['%$normQuery%'],
       );
-      for (final row in aliasRows) {
-        addCandidate(TransitRoute.fromRow(row), 35);
+      if (aliasStopRows.isNotEmpty) {
+        final stopUids = aliasStopRows
+            .map((r) => r['stop_uid'] as String)
+            .toList(growable: false);
+        final ph = List.filled(stopUids.length, '?').join(',');
+        final aliasRows = await _db.rawQuery(
+          '''
+          SELECT r.route_uid, r.operator, r.mode, r.route_code, r.bound,
+                 r.svc_type, r.is_joint_op, r.orig_zh, r.orig_en,
+                 r.dest_zh, r.dest_en, r.gtfs_id, r.active, r.source_id
+          FROM route_stop rs
+          JOIN route r ON r.route_uid = rs.route_uid
+          WHERE rs.stop_uid IN ($ph)
+            AND r.active = 1
+            $opClauseR
+          GROUP BY r.route_uid
+          ORDER BY r.operator, r.route_code, r.bound
+          LIMIT ?;
+          ''',
+          [...stopUids, ...opCodes, limit],
+        );
+        for (final row in aliasRows) {
+          addCandidate(TransitRoute.fromRow(row), 35);
+        }
       }
     }
 

@@ -224,6 +224,11 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _currentRouteUid = widget.initialRouteUid;
+    final initialRef = widget.entrySource == RouteDetailEntrySource.planRoute &&
+            widget.estimatedBoardTime != null
+        ? widget.estimatedBoardTime!
+        : (widget.nowFn?.call() ?? DateTime.now());
+    _selectedTimetableDayType = resolveDayTypeForDate(initialRef);
     if (widget.initialDetail != null) {
       _detail = widget.initialDetail;
       _routeShape = widget.initialRouteShape ??
@@ -582,29 +587,37 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
                 ],
               ),
         actions: [
-          if (route != null)
-            IconButton(
-              key: const Key('route_detail_refresh_eta_button'),
-              tooltip: '重新整理班次',
-              onPressed: _etaRefreshInFlight ? null : _refreshAllEtas,
-              icon: _etaRefreshInFlight
-                  ? SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: colors.textSecondary,
-                      ),
-                    )
-                  : Icon(
-                      Icons.refresh_rounded,
-                      color: colors.textSecondary,
+          IconButton(
+            key: const Key('route_detail_refresh_eta_button'),
+            tooltip: '重新整理班次',
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+            onPressed: (route == null || _etaRefreshInFlight)
+                ? null
+                : _refreshAllEtas,
+            icon: _etaRefreshInFlight
+                ? SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: colors.textPrimary,
                     ),
-            ),
+                  )
+                : Icon(
+                    Icons.refresh_rounded,
+                    size: 22,
+                    color: route == null
+                        ? colors.textMuted
+                        : colors.textPrimary,
+                  ),
+          ),
           if (prefs != null && route != null)
             IconButton(
               key: const Key('route_detail_fav_button'),
               tooltip: isFav ? '取消收藏路線' : '收藏此路線',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
               onPressed: () => prefs.toggleFavouriteRoute(
                 FavouriteRoute(
                   routeUid: route.routeUid,
@@ -660,22 +673,27 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
     ServiceStatusTone? effectiveDisruptionTone = widget.disruptionTone;
     String? specialArrangementLabel;
     final matchingIncidents = <TrafficIncident>[];
-    final snap = widget.disruptionSnapshot ??
-        widget.disruptionCoordinator?.currentSnapshot;
-    if (snap != null) {
-      final activeIncidents = snap.activeAt(refTime.toUtc());
-      for (final inc in activeIncidents) {
-        if (inc.isRail && inc.matchesRailLine(route.routeCode)) {
-          matchingIncidents.add(inc);
-          if (widget.disruptionTone == null) {
-            if (inc.severity == DisruptionSeverity.suspended) {
-              effectiveDisruptionTone = ServiceStatusTone.red;
-            } else if (effectiveDisruptionTone != ServiceStatusTone.red) {
-              effectiveDisruptionTone = ServiceStatusTone.amber;
-              if (inc.isSpecialArrangement) {
-                specialArrangementLabel = '特別服務安排';
-              }
-            }
+    final snap = widget.disruptionSnapshot;
+    final activeIncidents = snap != null
+        ? snap
+            .activeAt(refTime.toUtc())
+            .where((inc) => inc.isRail && inc.matchesRailLine(route.routeCode))
+            .toList(growable: false)
+        : (widget.disruptionCoordinator?.incidentsForRoute(
+              route.operatorCode,
+              route.routeCode,
+              atTime: refTime,
+            ) ??
+            const <TrafficIncident>[]);
+    for (final inc in activeIncidents) {
+      matchingIncidents.add(inc);
+      if (widget.disruptionTone == null) {
+        if (inc.severity == DisruptionSeverity.suspended) {
+          effectiveDisruptionTone = ServiceStatusTone.red;
+        } else if (effectiveDisruptionTone != ServiceStatusTone.red) {
+          effectiveDisruptionTone = ServiceStatusTone.amber;
+          if (inc.isSpecialArrangement) {
+            specialArrangementLabel = '特別服務安排';
           }
         }
       }
@@ -838,6 +856,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
         ),
         if (_routeShape != null)
           RouteShapeMapCard(
+            key: ValueKey('${_routeShape!.routeUid}|${_routeShape!.sourceType}'),
             shape: _routeShape!,
             lineColor: accentColor,
             offlineMapManager: widget.offlineMapManager,

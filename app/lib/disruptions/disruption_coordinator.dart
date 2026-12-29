@@ -61,6 +61,25 @@ class DisruptionCoordinator {
     );
   }
 
+  /// Returns active notices (disruptions or special arrangements) matching
+  /// [routeCode] at [atTime] (defaults to [currentNow]).
+  List<TrafficIncident> incidentsForRoute(
+    String operatorCode,
+    String routeCode, {
+    DateTime? atTime,
+  }) {
+    final evalUtc = (atTime ?? currentNow).toUtc();
+    final snap = currentSnapshot;
+    final normOp = operatorCode.trim().toUpperCase();
+    if (normOp != 'MTR' && normOp != 'AEL' && normOp != 'LRT') {
+      return const [];
+    }
+    return snap
+        .activeAt(evalUtc)
+        .where((inc) => inc.isRail && inc.matchesRailLine(routeCode))
+        .toList(growable: false);
+  }
+
   Future<List<TrafficIncident>> _fetchAndParse(
     String url,
     DateTime nowUtc, {

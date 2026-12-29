@@ -15,6 +15,7 @@ import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
 import '../map/offline_pmtiles_theme.dart';
 import '../map/offline_vector_map_adapter.dart';
+import '../places/smart_search_utils.dart';
 import 'route_detail_screen.dart';
 import 'theme/hophk_theme.dart';
 import 'timeline_formatters.dart';
@@ -131,6 +132,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
   bool _showSearchThisArea = false;
   bool _hasSearchedCustomArea = false;
   List<TransitStop> _nearbyStops = const [];
+  Map<String, List<TransitRoute>> _servingRoutesByStopUid = const {};
   List<NearbyDepartureRow> _departures = const [];
   bool _loading = true;
   LocalPmTilesVectorTileProvider? _pmTilesProvider;
@@ -315,8 +317,12 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
         if (rows.length >= 16) break;
       }
       final dedupedRows = deduplicateNearbyDepartures(rows);
+      final routesMap = <String, List<TransitRoute>>{
+        for (final info in nearby) info.stop.stopUid: info.servingRoutes,
+      };
       setState(() {
         _nearbyStops = nearby.map((e) => e.stop).toList(growable: false);
+        _servingRoutesByStopUid = routesMap;
         _departures = dedupedRows;
         _loading = false;
       });
@@ -378,6 +384,138 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
     if (moved != _showSearchThisArea && mounted) {
       setState(() => _showSearchThisArea = moved);
     }
+  }
+
+  Future<void> _openStopRoutesSheet(TransitStop stop) async {
+    List<TransitRoute> routes =
+        _servingRoutesByStopUid[stop.stopUid] ?? const [];
+    if (routes.isEmpty) {
+      try {
+        final fetched =
+            await widget.repository.getServingRoutesForStops([stop.stopUid]);
+        routes = fetched[stop.stopUid] ?? const [];
+      } catch (_) {
+        routes = const [];
+      }
+    }
+    if (!mounted) return;
+    final colors = HopHkColors.of(context);
+    final rawName = stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn;
+    final cleanName =
+        simplifyTransitDisplayName(stripConcessionParenthetical(rawName));
+    // Deduplicate identical (operator, routeCode, bound) badges.
+    final seen = <String>{};
+    final uniqueRoutes = <TransitRoute>[];
+    for (final r in routes) {
+      final k = '${r.operatorCode}|${r.routeCode}|${r.bound}';
+      if (seen.add(k)) uniqueRoutes.add(r);
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: colors.cardSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: Padding(
+            key: const Key('home_stop_detail_sheet'),
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: colors.cardBorder,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    Icon(
+                      Icons.place_rounded,
+                      color: HopHkTheme.operatorColor(stop.operatorCode),
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        cleanName,
+                        key: const Key('home_stop_sheet_name'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: Icon(Icons.close_rounded, color: colors.textMuted),
+                      onPressed: () => Navigator.of(sheetCtx).pop(),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                if (uniqueRoutes.isEmpty)
+                  Text(
+                    '此車站暫無路線資料。',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      color: colors.textSecondary,
+                    ),
+                  )
+                else
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final r in uniqueRoutes)
+                        InkWell(
+                          key: Key('home_stop_sheet_route_${r.routeUid}'),
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () {
+                            Navigator.of(sheetCtx).pop();
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => RouteDetailScreen(
+                                  initialRouteUid: r.routeUid,
+                                  selectedStopUid: stop.stopUid,
+                                  repository: widget.repository,
+                                  etaCoordinator: widget.etaCoordinator,
+                                  offlineMapManager: widget.offlineMapManager,
+                                  disruptionCoordinator:
+                                      widget.disruptionCoordinator,
+                                  locationProvider: widget.locationProvider,
+                                  onSetPlannerOrigin: widget.onSetPlannerOrigin,
+                                  onSetPlannerDestination:
+                                      widget.onSetPlannerDestination,
+                                ),
+                              ),
+                            );
+                          },
+                          child: OperatorRouteBadge(
+                            operatorCode: r.operatorCode,
+                            routeCode: r.routeCode,
+                            compact: true,
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _locateUser() async {
@@ -443,38 +581,36 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                 )
               else
                 _OfflineNeutralGridLayer(isDark: isDark),
-              if (_hasSearchedCustomArea)
-                CircleLayer(
-                  key: const Key('home_search_area_ring'),
-                  circles: [
-                    CircleMarker(
-                      point: _lastSearchedCenter,
-                      radius: 600,
-                      useRadiusInMeter: true,
-                      color: colors.accentTeal.withValues(alpha: 0.10),
-                      borderColor: colors.accentTeal.withValues(alpha: 0.65),
-                      borderStrokeWidth: 2,
-                    ),
-                  ],
-                ),
               MarkerLayer(
                 markers: [
                   ..._nearbyStops.take(20).map(
                         (s) => Marker(
                           point: LatLng(s.lat, s.lon),
-                          width: 14,
-                          height: 14,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: HopHkTheme.operatorColor(s.operatorCode),
-                              shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white, width: 2),
-                              boxShadow: const [
-                                BoxShadow(
-                                  color: Color(0x33000000),
-                                  blurRadius: 4,
+                          width: 24,
+                          height: 24,
+                          child: GestureDetector(
+                            key: Key('home_stop_dot_${s.stopUid}'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => _openStopRoutesSheet(s),
+                            child: Center(
+                              child: Container(
+                                width: 14,
+                                height: 14,
+                                decoration: BoxDecoration(
+                                  color: HopHkTheme.operatorColor(s.operatorCode),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white,
+                                    width: 2,
+                                  ),
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Color(0x33000000),
+                                      blurRadius: 4,
+                                    ),
+                                  ],
                                 ),
-                              ],
+                              ),
                             ),
                           ),
                         ),
@@ -531,6 +667,40 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
             ],
           ),
         ),
+
+        // Centre crosshair shown in visible top 45% map band while panning (Item 6).
+        if (_showSearchThisArea)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: MediaQuery.sizeOf(context).height * 0.45,
+            child: IgnorePointer(
+              child: Center(
+                child: Container(
+                  key: const Key('home_pan_crosshair'),
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: colors.cardSurface.withValues(alpha: 0.72),
+                    border: Border.all(color: colors.accentTeal, width: 2),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x28000000),
+                        blurRadius: 6,
+                      ),
+                    ],
+                  ),
+                  child: Icon(
+                    Icons.add_rounded,
+                    size: 20,
+                    color: colors.accentTeal,
+                  ),
+                ),
+              ),
+            ),
+          ),
 
         // Floating top bar: Traditional Chinese search pill + Settings button
         // + compact offline-map prompt banner when PMTiles pack is absent.

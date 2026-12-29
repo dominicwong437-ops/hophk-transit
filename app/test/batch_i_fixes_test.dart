@@ -463,17 +463,19 @@ void main() {
       expect(find.text('7 · 13 分'), findsOneWidget);
       expect(find.text('班次未提供'), findsOneWidget);
 
-      // Item 7: pan map >= 150m -> button appears -> tap -> ring & centre pin rendered.
+      // Item 7: pan map >= 150m -> crosshair + button appear -> tap -> centre pin rendered.
       final mapWidget = tester.widget<FlutterMap>(find.byKey(const Key('home_map_first_flutter_map')));
       mapWidget.mapController?.move(const LatLng(22.2860, 114.1581), 15.0);
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('home_pan_crosshair')), findsOneWidget);
       expect(find.byKey(const Key('home_search_this_area_button')), findsOneWidget);
 
       final beforeCalls = nearbyRepo.calls;
       await tester.tap(find.byKey(const Key('home_search_this_area_button')));
       await tester.pumpAndSettle();
       expect(nearbyRepo.calls, beforeCalls + 1);
-      expect(find.byKey(const Key('home_search_area_ring')), findsOneWidget);
+      expect(find.byKey(const Key('home_pan_crosshair')), findsNothing);
+      expect(find.byKey(const Key('home_search_area_ring')), findsNothing);
       expect(find.byKey(const Key('home_search_center_marker')), findsOneWidget);
     });
   });

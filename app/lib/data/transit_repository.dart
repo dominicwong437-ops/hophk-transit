@@ -1211,27 +1211,98 @@ class TransitRepository {
         within.add((s, d));
       }
     }
+    if (within.isEmpty) return const [];
     within.sort((a, b) {
       final cmp = a.$2.compareTo(b.$2);
       if (cmp != 0) return cmp;
       return a.$1.stopUid.compareTo(b.$1.stopUid);
     });
-    final selected = within.take(limit).toList(growable: false);
-    if (selected.isEmpty) return const [];
 
-    final stopUids = selected.map((e) => e.$1.stopUid).toList(growable: false);
-    final groups = await getStopGroupsForStops(stopUids);
+    // Look up stop_group metadata before limiting so we deduplicate physical
+    // poles into stop groups before applying [limit].
+    final allUids = within.map((e) => e.$1.stopUid).toList(growable: false);
+    final groups = await getStopGroupsForStops(allUids);
+
+    String modeClassOf(TransitStop s) {
+      final m = s.mode.trim().toUpperCase();
+      final op = s.operatorCode.trim().toUpperCase();
+      if (m == 'MTR' || m == 'AEL' || op == 'MTR' || op == 'AEL') return 'MTR';
+      if (m == 'LRT' || op == 'LRT') return 'LRT';
+      return m;
+    }
+
+    bool isMtrOrAel(TransitStop s) => modeClassOf(s) == 'MTR';
+    bool isLrt(TransitStop s) => modeClassOf(s) == 'LRT';
+
+    String groupKeyFor(TransitStop s) {
+      final modeClass = modeClassOf(s);
+      final gid = groups[s.stopUid]?.groupId.trim() ?? '';
+      if (gid.isNotEmpty) {
+        // Keep rail modes distinct from road poles even if linked in one group.
+        return 'gid:$gid|$modeClass';
+      }
+      final rawName = s.nameZh.trim().isNotEmpty ? s.nameZh : s.nameEn;
+      final normName = rawName.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '');
+      // ~50m spatial grid at HK latitude (~22.3°N):
+      // 0.00045° lat ≈ 50.1m, 0.00050° lon ≈ 51.5m.
+      final latBucket = (s.lat / 0.00045).floor();
+      final lonBucket = (s.lon / 0.00050).floor();
+      return 'grid:$modeClass|$normName|$latBucket:$lonBucket';
+    }
+
+    final groupedMap = <String, List<(TransitStop, double)>>{};
+    for (final entry in within) {
+      final key = groupKeyFor(entry.$1);
+      groupedMap.putIfAbsent(key, () => []).add(entry);
+    }
+
+    final groupedList = groupedMap.values.toList(growable: false)
+      ..sort((a, b) {
+        final cmp = a.first.$2.compareTo(b.first.$2);
+        if (cmp != 0) return cmp;
+        return a.first.$1.stopUid.compareTo(b.first.$1.stopUid);
+      });
+
+    final selectedGroups = groupedList.take(limit).toList();
+    final selectedKeys = <String>{
+      for (final g in selectedGroups) g.first.$1.stopUid,
+    };
+
+    // Mode-diversity guarantee: always include nearest MTR/AEL and nearest LRT
+    // station within radius even when outside the top-N groups.
+    final noModeFilter = modeFilter == null || modeFilter.trim().isEmpty;
+    if (noModeFilter) {
+      for (final predicate in [isMtrOrAel, isLrt]) {
+        for (final g in groupedList) {
+          if (predicate(g.first.$1)) {
+            if (selectedKeys.add(g.first.$1.stopUid)) {
+              selectedGroups.add(g);
+            }
+            break;
+          }
+        }
+      }
+      selectedGroups.sort((a, b) {
+        final cmp = a.first.$2.compareTo(b.first.$2);
+        if (cmp != 0) return cmp;
+        return a.first.$1.stopUid.compareTo(b.first.$1.stopUid);
+      });
+    }
+
+    final repUids =
+        selectedGroups.map((g) => g.first.$1.stopUid).toList(growable: false);
     final routesByStop = includeRoutes
-        ? await getServingRoutesForStops(stopUids)
+        ? await getServingRoutesForStops(repUids)
         : const <String, List<TransitRoute>>{};
 
-    return selected
+    return selectedGroups
         .map(
-          (e) => NearbyStopInfo(
-            stop: e.$1,
-            distanceMeters: e.$2,
-            group: groups[e.$1.stopUid],
-            servingRoutes: routesByStop[e.$1.stopUid] ?? const [],
+          (g) => NearbyStopInfo(
+            stop: g.first.$1,
+            distanceMeters: g.first.$2,
+            group: groups[g.first.$1.stopUid],
+            servingRoutes: routesByStop[g.first.$1.stopUid] ?? const [],
+            groupStopUids: g.map((e) => e.$1.stopUid).toList(growable: false),
           ),
         )
         .toList(growable: false);

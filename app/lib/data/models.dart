@@ -258,12 +258,17 @@ class NearbyStopInfo {
     required this.distanceMeters,
     this.group,
     this.servingRoutes = const [],
+    this.groupStopUids = const [],
   });
 
   final TransitStop stop;
   final double distanceMeters;
   final StopGroupInfo? group;
   final List<TransitRoute> servingRoutes;
+
+  /// Exact physical pole `stop_uid`s belonging to this nearby stop group
+  /// (ordered by distance ascending) for downstream ETA binding.
+  final List<String> groupStopUids;
 
   /// Non-color-only disambiguator suffix to distinguish same-name physical poles.
   String get disambiguatorLabel {

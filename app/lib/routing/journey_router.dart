@@ -1303,14 +1303,20 @@ class JourneyRouter {
     if (top.length < cfg.minResults) {
       addWithDiversity(dominatedPrimary, limit: cfg.minResults);
     }
-    // 3. Backfill from non-higher-fare fallback pool if still < minResults (5);
-    // keep dominated isHigherFareFallback routes (e.g. AEL/930X) isolated in
-    // `fallbackItineraries` whenever primary recommendations already exist (T13).
+    // 3. Backfill from non-excluded fallback pool if still < minResults (5);
+    // keep dominated isHigherFareFallback (T13), isDisruptionDemoted (T14), and
+    // isShortWalkDominated (T14) routes isolated in `fallbackItineraries`
+    // whenever primary recommendations already exist.
     if (top.length < cfg.minResults) {
       final eligibleFallback = top.isEmpty
           ? fallbackItineraries
           : fallbackItineraries
-              .where((it) => !it.isHigherFareFallback)
+              .where(
+                (it) =>
+                    !it.isHigherFareFallback &&
+                    !it.isDisruptionDemoted &&
+                    !it.isShortWalkDominated,
+              )
               .toList(growable: false);
       addWithDiversity(eligibleFallback, limit: cfg.minResults);
     }
@@ -1426,7 +1432,8 @@ class JourneyRouter {
     return legs
         .map(
           (l) =>
-              '${l.operatorCode.toUpperCase()}:${l.routeCode.toUpperCase()}:${l.bound.toUpperCase()}:${l.fromStopUid}>${l.toStopUid}',
+              '${l.operatorCode.toUpperCase()}:${l.routeCode.toUpperCase()}:${l.bound.toUpperCase()}:${l.fromStopUid}>${l.toStopUid}'
+              '${l.ferryVariantCode != null && l.ferryVariantCode!.isNotEmpty ? '#${l.ferryVariantCode!.toUpperCase()}' : ''}',
         )
         .join('|');
   }

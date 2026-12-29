@@ -69,7 +69,7 @@ void main() {
       ],
       routes: const [
         RoutingRoute(routeUid: 'KMB:1:O:1', operatorCode: 'KMB', mode: 'bus', routeCode: '1', bound: 'O', svcType: '1'),
-        RoutingRoute(routeUid: 'KMB:2:O:1', operatorCode: 'KMB', mode: 'bus', routeCode: '2', bound: 'O', svcType: '1'),
+        RoutingRoute(routeUid: 'KMB:2:O:1', operatorCode: 'KMB', mode: 'bus', routeCode: '2', bound: 'O', svcType: '1', avgSpeedMpsOverride: 5.8),
         RoutingRoute(routeUid: 'GMB:3:O:1', operatorCode: 'GMB', mode: 'gmb', routeCode: '3', bound: 'O', svcType: '1', avgSpeedMpsOverride: 5.8),
       ],
       routeStops: const [

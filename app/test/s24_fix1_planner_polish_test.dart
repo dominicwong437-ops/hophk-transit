@@ -206,7 +206,12 @@ void main() {
       expect(find.text("6'"), findsOneWidget);
       expect(find.text("9'"), findsOneWidget);
       expect(find.byKey(const Key('timeline_final_destination_row')), findsOneWidget);
-      final destText = tester.widget<Text>(find.text('尖沙咀碼頭'));
+      final destText = tester.widget<Text>(
+        find.descendant(
+          of: find.byKey(const Key('timeline_final_destination_row')),
+          matching: find.text('尖沙咀碼頭'),
+        ),
+      );
       expect(destText.style?.color, HopHkDarkTokens.textPrimary);
       // Zero hardcoded fake exit or platform numbers.
       expect(find.textContaining('出口 A'), findsNothing);

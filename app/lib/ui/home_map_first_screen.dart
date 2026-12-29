@@ -305,12 +305,55 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
         lat: targetCenter.latitude,
         lon: targetCenter.longitude,
         radiusMeters: 600,
-        limit: 12,
+        limit: 30,
         includeRoutes: true,
       );
       if (!mounted || seq != _nearbyLoadSeq) return;
+      final displayStops = nearby.take(12).toList();
+      final displayUids = displayStops.map((e) => e.stop.stopUid).toSet();
+
+      bool isMtrOrAelStop(TransitStop s) {
+        final m = s.mode.trim().toUpperCase();
+        final op = s.operatorCode.trim().toUpperCase();
+        return m == 'MTR' || m == 'AEL' || op == 'MTR' || op == 'AEL';
+      }
+
+      bool isLrtStop(TransitStop s) {
+        final m = s.mode.trim().toUpperCase();
+        final op = s.operatorCode.trim().toUpperCase();
+        return m == 'LRT' || op == 'LRT';
+      }
+
+      final reservedUids = <String>{};
+      for (final predicate in [isMtrOrAelStop, isLrtStop]) {
+        NearbyStopInfo? nearestMatch;
+        for (final info in nearby) {
+          if (predicate(info.stop)) {
+            nearestMatch = info;
+            break;
+          }
+        }
+        if (nearestMatch == null) continue;
+        final uid = nearestMatch.stop.stopUid;
+        reservedUids.add(uid);
+        if (displayUids.contains(uid)) continue;
+        if (displayStops.length < 12) {
+          displayStops.add(nearestMatch);
+          displayUids.add(uid);
+        } else {
+          final replaceIdx = displayStops.lastIndexWhere(
+            (s) => !reservedUids.contains(s.stop.stopUid),
+          );
+          if (replaceIdx >= 0) {
+            displayUids.remove(displayStops[replaceIdx].stop.stopUid);
+            displayStops[replaceIdx] = nearestMatch;
+            displayUids.add(uid);
+          }
+        }
+      }
+
       final rows = <NearbyDepartureRow>[];
-      for (final info in nearby.take(8)) {
+      for (final info in displayStops) {
         final dist = info.distanceMeters.round().clamp(0, 9999);
         final walkMin = math.max(1, (dist / (walkSpeed * 60.0)).ceil());
         for (final route in info.servingRoutes.take(2)) {
@@ -337,9 +380,9 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
               isLive: isBound,
             ),
           );
-          if (rows.length >= 16) break;
+          if (rows.length >= 24) break;
         }
-        if (rows.length >= 16) break;
+        if (rows.length >= 24) break;
       }
       final dedupedRows = deduplicateNearbyDepartures(rows);
       final routesMap = <String, List<TransitRoute>>{

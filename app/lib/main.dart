@@ -25,6 +25,7 @@ import 'ui/settings_screen.dart';
 import 'ui/theme/hophk_theme.dart';
 import 'ui/traffic_news_screen.dart';
 import 'ui/widgets/glass_bottom_nav.dart';
+import 'ui/widgets/ui_state_views.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -279,24 +280,24 @@ class _HopHkAppState extends State<HopHkApp> {
               );
             },
             home: _bootError != null
-          ? Scaffold(
-              body: Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(_bootError!, textAlign: TextAlign.center),
+          ? Builder(
+              builder: (ctx) => Scaffold(
+                backgroundColor: HopHkColors.of(ctx).surfaceBg,
+                body: HopHkErrorView(
+                  message: '未能初始化香港交通資料庫，請重試。',
+                  onRetry: () {
+                    setState(() => _bootError = null);
+                    _bootstrap();
+                  },
                 ),
               ),
             )
           : !_ready
-          ? const Scaffold(
-              body: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CircularProgressIndicator(),
-                    SizedBox(height: 14),
-                    Text('Preparing HopHK offline transit database...'),
-                  ],
+          ? Builder(
+              builder: (ctx) => Scaffold(
+                backgroundColor: HopHkColors.of(ctx).surfaceBg,
+                body: const HopHkLoadingView(
+                  message: '正在準備香港離線交通資料庫…',
                 ),
               ),
             )

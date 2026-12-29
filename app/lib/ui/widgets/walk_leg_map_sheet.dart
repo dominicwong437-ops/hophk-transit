@@ -240,11 +240,19 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
     final statusLabel =
         isActual ? kWalkLegActualFootpathLabel : kWalkLegSchematicLabel;
 
+    final colors = HopHkColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
     return Scaffold(
+      backgroundColor: colors.surfaceBg,
       appBar: AppBar(
-        title: const Text('步行路線', key: Key('walk_leg_map_title')),
-        backgroundColor: HopHkTheme.cardSurface,
-        foregroundColor: HopHkTheme.textPrimary,
+        title: Text(
+          '步行路線',
+          key: const Key('walk_leg_map_title'),
+          style: TextStyle(color: colors.textPrimary),
+        ),
+        backgroundColor: colors.cardSurface,
+        foregroundColor: colors.textPrimary,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
       ),
@@ -262,13 +270,15 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                 interactionOptions: const InteractionOptions(
                   flags: InteractiveFlag.all,
                 ),
-                backgroundColor: const Color(0xFFF1F5F9),
+                backgroundColor: colors.etaStaleBg,
               ),
               children: [
                 if (usePmTiles)
                   VectorTileLayer(
                     key: const Key('walk_leg_pmtiles_layer'),
-                    theme: buildDeclutteredProtomapsTheme(),
+                    theme: buildDeclutteredProtomapsTheme(
+                      brightness: isDark ? Brightness.dark : Brightness.light,
+                    ),
                     tileProviders: TileProviders({
                       'protomaps': _pmTilesProvider!,
                     }),
@@ -279,7 +289,7 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                   polylines: [
                     Polyline(
                       points: routePoints,
-                      color: HopHkTheme.accentTeal,
+                      color: colors.accentTeal,
                       strokeWidth: 4.5,
                       pattern: StrokePattern.dashed(
                         segments: const [10, 6],
@@ -409,20 +419,20 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                       '${widget.fromLabel} → ${widget.toLabel}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: HopHkTheme.textPrimary,
+                        color: colors.textPrimary,
                       ),
                     ),
                     const SizedBox(height: 4),
                     Text(
                       '約 ${widget.durationMinutes} 分鐘 · 約 $displayDistM 米',
                       key: const Key('walk_leg_map_summary'),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        color: HopHkTheme.textSecondary,
+                        color: colors.textSecondary,
                       ),
                     ),
                     if (widget.hint != null &&
@@ -431,9 +441,9 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                       Text(
                         widget.hint!,
                         key: const Key('walk_leg_map_hint'),
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: HopHkTheme.textSecondary,
+                          color: colors.textSecondary,
                         ),
                       ),
                     ],
@@ -448,13 +458,13 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                           ),
                           decoration: BoxDecoration(
                             color: isActual
-                                ? const Color(0xFFCCFBF1)
-                                : const Color(0xFFF1F5F9),
+                                ? colors.etaLiveBg
+                                : colors.etaStaleBg,
                             borderRadius: BorderRadius.circular(6),
                             border: Border.all(
                               color: isActual
-                                  ? HopHkTheme.accentTeal
-                                  : const Color(0xFF94A3B8),
+                                  ? colors.accentTeal
+                                  : colors.cardBorder,
                             ),
                           ),
                           child: Text(
@@ -463,8 +473,8 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
                               color: isActual
-                                  ? HopHkTheme.accentTeal
-                                  : const Color(0xFF334155),
+                                  ? colors.etaLiveFg
+                                  : colors.textSecondary,
                             ),
                           ),
                         ),
@@ -478,9 +488,9 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                                     : '離線網格底圖'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 10,
-                              color: Color(0xFF64748B),
+                              color: colors.textMuted,
                             ),
                           ),
                         ),
@@ -511,11 +521,12 @@ class _WalkMapControlButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = HopHkColors.of(context);
     return Material(
-      color: const Color(0xEBFFFFFF),
+      color: colors.cardSurface.withValues(alpha: 0.92),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
-        side: const BorderSide(color: Color(0xFFCBD5E1)),
+        side: BorderSide(color: colors.cardBorder),
       ),
       elevation: 2,
       child: InkWell(
@@ -529,7 +540,7 @@ class _WalkMapControlButton extends StatelessWidget {
             child: Icon(
               icon,
               size: 20,
-              color: const Color(0xFF1E293B),
+              color: colors.textPrimary,
             ),
           ),
         ),

@@ -971,7 +971,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                     decoration: BoxDecoration(
                       color: Colors.white.withValues(alpha: 0.9),
                       borderRadius: BorderRadius.circular(4),
-                      border: Border.all(color: HopHkTheme.cardBorder),
+                      border: Border.all(color: HopHkColors.of(context).cardBorder),
                     ),
                     child: Text(
                       usePmTiles
@@ -1023,7 +1023,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                     decoration: BoxDecoration(
                       color: Colors.white.withValues(alpha: 0.92),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: HopHkTheme.cardBorder),
+                      border: Border.all(color: HopHkColors.of(context).cardBorder),
                     ),
                     child: Text(
                       'Zoom ${_zoom.toStringAsFixed(1)} · '
@@ -1208,11 +1208,11 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
     final panelHeight = _sheetExpanded ? 320.0 : 196.0;
     return Material(
       key: const Key('nearby_list_panel'),
-      color: Colors.white,
+      color: HopHkColors.of(context).cardSurface,
       child: Container(
         height: panelHeight,
-        decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: HopHkTheme.cardBorder)),
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: HopHkColors.of(context).cardBorder)),
         ),
         child: Column(
         children: [

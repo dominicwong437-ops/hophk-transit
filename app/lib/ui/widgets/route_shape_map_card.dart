@@ -417,7 +417,9 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
             if (_pmTilesProvider != null)
               VectorTileLayer(
                 key: const Key('route_shape_pmtiles_layer'),
-                theme: buildDeclutteredProtomapsTheme(),
+                theme: buildDeclutteredProtomapsTheme(
+                  brightness: Theme.of(context).brightness,
+                ),
                 tileProviders: TileProviders({
                   'protomaps': _pmTilesProvider!,
                 }),

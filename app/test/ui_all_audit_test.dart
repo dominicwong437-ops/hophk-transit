@@ -12,6 +12,7 @@ import 'package:hophk_transit/ui/theme/hophk_theme.dart';
 import 'package:hophk_transit/ui/widgets/bbi_query_sheet.dart';
 import 'package:hophk_transit/ui/widgets/itinerary_card.dart';
 import 'package:hophk_transit/ui/widgets/ui_state_views.dart';
+import 'package:hophk_transit/ui/widgets/walk_leg_map_sheet.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -315,6 +316,44 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(ServiceStatusIndicator), findsNothing);
+    });
+
+    test('Codebase-wide sweep: zero colloquial Cantonese characters in app/lib/', () {
+      final libDir = Directory('lib');
+      expect(libDir.existsSync(), isTrue);
+      final pattern = RegExp(r'[唔嘅喺咗啲]');
+      final offenders = <String>[];
+      for (final entity in libDir.listSync(recursive: true)) {
+        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        final lines = entity.readAsLinesSync();
+        for (var i = 0; i < lines.length; i++) {
+          if (pattern.hasMatch(lines[i])) {
+            offenders.add('${entity.path}:${i + 1}: ${lines[i].trim()}');
+          }
+        }
+      }
+      expect(offenders, isEmpty, reason: 'Colloquial Cantonese found: $offenders');
+    });
+
+    testWidgets('WalkLegMapScreen renders cleanly in Light & Dark Mode', (tester) async {
+      for (final theme in [HopHkTheme.lightTheme(), HopHkTheme.darkTheme()]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: const WalkLegMapScreen(
+              fromLabel: '沙田站',
+              toLabel: '沙田市中心',
+              start: LatLng(22.3821, 114.1877),
+              end: LatLng(22.3826, 114.1890),
+              durationMinutes: 2,
+              distanceMeters: 140,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('walk_leg_map_title')), findsOneWidget);
+        expect(find.byKey(const Key('walk_leg_map_summary')), findsOneWidget);
+      }
     });
   });
 }

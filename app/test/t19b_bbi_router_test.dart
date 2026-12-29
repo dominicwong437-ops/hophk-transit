@@ -144,22 +144,29 @@ void main() {
       }
     });
 
-    test('v4 SQLite DB is rejected fail-closed by DatabaseManager', () async {
-      final tmp = Directory.systemTemp.createTempSync('hophk_t19b_v4_');
+    test('v4 SQLite DB passes and v5 SQLite DB is rejected fail-closed by DatabaseManager', () async {
+      final tmp = Directory.systemTemp.createTempSync('hophk_t19b_v5_');
       try {
-        final v4Path = p.join(tmp.path, 'v4_future.db');
+        final v4Path = p.join(tmp.path, 'v4_supported.db');
         File('assets/seed/hophk_seed.db').copySync(v4Path);
-        final rw = await databaseFactoryFfi.openDatabase(v4Path);
-        await rw.execute('PRAGMA user_version = 4;');
-        await rw.close();
+        final rw4 = await databaseFactoryFfi.openDatabase(v4Path);
+        await rw4.execute('PRAGMA user_version = 4;');
+        await rw4.close();
+
+        final v5Path = p.join(tmp.path, 'v5_future.db');
+        File('assets/seed/hophk_seed.db').copySync(v5Path);
+        final rw5 = await databaseFactoryFfi.openDatabase(v5Path);
+        await rw5.execute('PRAGMA user_version = 5;');
+        await rw5.close();
 
         final mgr = DatabaseManager(
           dbFactory: databaseFactoryFfi,
           rootDirectory: tmp,
           seedBytesLoader: () async => File('assets/seed/hophk_seed.db').readAsBytesSync(),
         );
+        await mgr.verifySqliteFile(File(v4Path));
         await expectLater(
-          mgr.verifySqliteFile(File(v4Path)),
+          mgr.verifySqliteFile(File(v5Path)),
           throwsA(
             isA<DatabaseIntegrityException>().having(
               (e) => e.code,

@@ -826,6 +826,7 @@ def evaluate_gates(
     rail_coord_coverage_below_threshold: list[dict[str, Any]] | None = None,
     waypoints_gate_status: dict[str, Any] | None = None,
     fare_gate_status: dict[str, Any] | None = None,
+    bbi_gate_status: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Run all fail-closed T9 quality gates and return structured results."""
     gates: list[dict[str, Any]] = []
@@ -1156,6 +1157,14 @@ def evaluate_gates(
             fare_gate_status,
         )
 
+    # 19. bbi_rule_populated (DATA-6: fail-closed in prod when bbi_rule == 0 or BBI degraded)
+    if bbi_gate_status is not None:
+        record(
+            "bbi_rule_populated",
+            bool(bbi_gate_status.get("passed", False)),
+            bbi_gate_status,
+        )
+
     return gates
 
 
@@ -1393,7 +1402,6 @@ def build_database(
                     fetched_at=built_at,
                 )
             except Exception as exc:
-                # Non-blocking degrade: BBI failure MUST NEVER block core Tier-A publish.
                 bbi_summary = {
                     "degraded": True,
                     "error": str(exc)[:200],
@@ -1411,6 +1419,36 @@ def build_database(
                 """,
                 ("bbi", dv, built_at, int(bbi_summary.get("row_count", 0))),
             )
+            print(
+                f"[build_db] bbi row_count={int(bbi_summary.get('row_count', 0))} "
+                f"quarantine_count={int(bbi_summary.get('quarantine_count', 0))} "
+                f"degraded={bool(bbi_summary.get('degraded'))}",
+                file=sys.stderr,
+                flush=True,
+            )
+        elif prod:
+            bbi_summary = {
+                **bbi_summary,
+                "degraded": True,
+                "error": f"missing_bbi_dir:{bbi_dir}",
+            }
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+                VALUES (?, ?, ?, ?, 0)
+                """,
+                ("bbi", dv, built_at, 0),
+            )
+        bbi_row_count = int(bbi_summary.get("row_count", 0))
+        bbi_degraded = bool(bbi_summary.get("degraded"))
+        bbi_gate_status: dict[str, Any] = {
+            "passed": (not prod) or (bbi_row_count > 0 and not bbi_degraded),
+            "prod": bool(prod),
+            "row_count": bbi_row_count,
+            "quarantine_count": int(bbi_summary.get("quarantine_count", 0)),
+            "degraded": bbi_degraded,
+            **({"error": bbi_summary["error"]} if bbi_summary.get("error") else {}),
+        }
         if DEFAULT_FERRY_VARIANT_SEED.is_file():
             try:
                 fv_summary = load_ferry_variants_to_sqlite(
@@ -1747,6 +1785,7 @@ def build_database(
                 rail_coord_coverage_below_threshold=rail_coord_coverage_below_threshold,
                 waypoints_gate_status=waypoints_gate_status,
                 fare_gate_status=fare_gate_status,
+                bbi_gate_status=bbi_gate_status,
             )
             table_counts = _collect_table_counts(check_conn)
             op_route_counts = dict(

@@ -104,6 +104,41 @@ def require_tier_a_source(source_id: str, register_path: Path = DEFAULT_REGISTER
     return entry
 
 
+BBI_EXCEPTION_TIER = "B_bbi_exception"
+CTB_BBI_SCHEME_IDS: tuple[int, ...] = (2, 3, 4, 10, 20)
+HKBUS_FANDOM_BBI_TITLES: tuple[str, ...] = (
+    "九巴與香港電車轉乘優惠計劃",
+    "九巴與進智公交轉乘優惠計劃",
+)
+HKRAIL_FANDOM_BBI_TITLES: tuple[str, ...] = (
+    "港鐵轉乘優惠",
+    "輕鐵轉車票",
+)
+BBI_FANDOM_LICENSE = "CC-BY-SA"
+BBI_FANDOM_LICENSE_URL = "https://www.fandom.com/licensing"
+
+
+def load_bbi_exception_register(register_path: Path = DEFAULT_REGISTER_PATH) -> dict[str, dict[str, Any]]:
+    entries = yaml.safe_load(Path(register_path).read_text(encoding="utf-8"))
+    if not isinstance(entries, list):
+        raise ValueError("source_register.yaml must be a list")
+    return {
+        str(e["source_id"]): e
+        for e in entries
+        if e.get("licence_tier") == BBI_EXCEPTION_TIER
+    }
+
+
+def require_bbi_exception_source(source_id: str, register_path: Path = DEFAULT_REGISTER_PATH) -> dict[str, Any]:
+    reg = load_bbi_exception_register(register_path)
+    if source_id not in reg:
+        raise FetchError(f"Source '{source_id}' is not licence_tier == '{BBI_EXCEPTION_TIER}' (rejected)")
+    entry = reg[source_id]
+    if not entry.get("url"):
+        raise FetchError(f"Source '{source_id}' has no URL configured")
+    return entry
+
+
 def validate_source_url(url: str, registered_url: str, source_id: str) -> str:
     """Enforce https:// scheme (no userinfo) and exact hostname match against register entry."""
     reg_parsed = urllib.parse.urlparse(registered_url)
@@ -459,11 +494,17 @@ class LiveFetcher:
         cache_key: str | None = None,
         use_cache: bool = True,
         abort_event: threading.Event | None = None,
+        allow_bbi_exception: bool = False,
     ) -> dict[str, Any]:
-        """Fetch a single Tier-A snapshot atomically with retry/backoff/cache/resume."""
+        """Fetch a single Tier-A (or opt-in B_bbi_exception) snapshot atomically with retry/backoff/cache/resume."""
         if abort_event is not None and abort_event.is_set():
             raise FetchError(f"Aborted before fetching {source_id}")
-        meta = require_tier_a_source(source_id, self.register_path)
+        if allow_bbi_exception:
+            meta = require_bbi_exception_source(source_id, self.register_path)
+            licence_tier = BBI_EXCEPTION_TIER
+        else:
+            meta = require_tier_a_source(source_id, self.register_path)
+            licence_tier = "A"
         registered_url = str(meta["url"])
         url = validate_source_url(url_override or registered_url, registered_url, source_id)
         host = (urllib.parse.urlparse(url).hostname or "").lower()
@@ -502,7 +543,7 @@ class LiveFetcher:
                 sha = _sha256_bytes(data)
                 rec = {
                     "source_id": source_id,
-                    "licence_tier": "A",
+                    "licence_tier": licence_tier,
                     "url": url,
                     "file": rel_path,
                     "sha256": sha,
@@ -1513,6 +1554,21 @@ def fetch_all_tier_a_snapshots(
         progress.stage_done("mtr_x4", len(recs))
         return recs
 
+    bbi_fetch_meta: dict[str, Any] = {}
+
+    def _stage_bbi() -> list[dict[str, Any]]:
+        nonlocal bbi_fetch_meta
+        progress.stage_start("bbi")
+        recs, bbi_summary = fetch_live_bbi_snapshots(
+            fetcher,
+            use_cache=use_cache,
+            abort_event=abort_event,
+        )
+        with meta_lock:
+            bbi_fetch_meta = bbi_summary
+        progress.stage_done("bbi", len(recs))
+        return recs
+
     # Fixed stage order ensures deterministic raw_manifest.json ordering across runs.
     stages: list[tuple[str, Callable[[], list[dict[str, Any]]]]] = [
         ("gtfs", _stage_gtfs),
@@ -1521,6 +1577,7 @@ def fetch_all_tier_a_snapshots(
         ("nlb", _stage_nlb),
         ("gmb", _stage_gmb),
         ("mtr_x4", _stage_mtr_x4),
+        ("bbi", _stage_bbi),
     ]
     stage_records: dict[str, list[dict[str, Any]]] = {}
     pool_workers = min(workers, len(stages))
@@ -1545,6 +1602,8 @@ def fetch_all_tier_a_snapshots(
         records.extend(stage_records[name])
 
     extra: dict[str, Any] = dict(kmb_fallback_meta)
+    if bbi_fetch_meta:
+        extra["bbi_fetch_summary"] = bbi_fetch_meta
     if gmb_stop_sync_meta:
         extra["gmb_stop_sync"] = gmb_stop_sync_meta
     if gmb_quarantined:
@@ -1554,6 +1613,166 @@ def fetch_all_tier_a_snapshots(
     manifest = fetcher.write_raw_manifest(records, extra=extra or None)
     progress.summary(manifest["file_count"], manifest["stats"])
     return manifest
+
+
+def fetch_live_bbi_snapshots(
+    fetcher: LiveFetcher,
+    *,
+    use_cache: bool = True,
+    abort_event: threading.Event | None = None,
+    ctb_scheme_ids: tuple[int, ...] = CTB_BBI_SCHEME_IDS,
+    hkbus_titles: tuple[str, ...] = HKBUS_FANDOM_BBI_TITLES,
+    hkrail_titles: tuple[str, ...] = HKRAIL_FANDOM_BBI_TITLES,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Fetch isolated B_bbi_exception sources into snapshots/bbi/ (fail-closed).
+
+    Writes the exact snapshot layout expected by pipeline.etl.bbi.load_bbi_to_sqlite:
+      - kmb_bbi_f1.json
+      - kmb_bbi_b1.json
+      - ctb_bbi_en.json
+      - fandom_bbi.json
+      - hkrail_fandom_bbi.json
+    """
+    snap_bbi_dir = fetcher.out_dir / "snapshots" / "bbi"
+    snap_bbi_dir.mkdir(parents=True, exist_ok=True)
+    recs: list[dict[str, Any]] = []
+    source_summary: dict[str, Any] = {}
+    fetched_at = fetcher.wall_clock().isoformat().replace("+00:00", "Z")
+
+    # 1. KMB F1 (outbound) and B1 (inbound)
+    for sid, fname in (
+        ("kmb_bbi_f1", "kmb_bbi_f1.json"),
+        ("kmb_bbi_b1", "kmb_bbi_b1.json"),
+    ):
+        rec = fetcher.fetch_one(
+            sid,
+            f"snapshots/bbi/{fname}",
+            use_cache=use_cache,
+            abort_event=abort_event,
+            allow_bbi_exception=True,
+        )
+        raw = _read_json_rel(fetcher, rec["file"], str(rec.get("content_type") or ""))
+        if not isinstance(raw, (dict, list)) or not raw:
+            raise FetchError(f"Empty or invalid KMB BBI payload for {sid}")
+        recs.append(rec)
+        source_summary[sid] = {
+            "url": rec["url"],
+            "file": f"snapshots/bbi/{fname}",
+            "sha256": rec["sha256"],
+            "size_bytes": rec["size_bytes"],
+            "fetched_at": rec["fetched_at"],
+            "record_count": len(raw),
+        }
+
+    # 2. CTB EN schemes (list endpoint returns 404; fetch verified scheme IDs)
+    ctb_meta = require_bbi_exception_source("ctb_bbi_en", fetcher.register_path)
+    ctb_url_tmpl = str(ctb_meta["url"])
+    ctb_schemes: list[dict[str, Any]] = []
+    ctb_entry_total = 0
+    for scheme_id in ctb_scheme_ids:
+        sch_url = ctb_url_tmpl.replace("{scheme_id}", str(scheme_id))
+        rec = fetcher.fetch_one(
+            "ctb_bbi_en",
+            f"raw/bbi/ctb_scheme_en_{scheme_id}.json",
+            url_override=sch_url,
+            use_cache=use_cache,
+            abort_event=abort_event,
+            allow_bbi_exception=True,
+        )
+        entries = _read_json_rel(fetcher, rec["file"], str(rec.get("content_type") or ""))
+        if isinstance(entries, dict):
+            entries = entries.get("data") or entries.get("entries") or []
+        if not isinstance(entries, list) or not entries:
+            raise FetchError(f"Empty or invalid CTB BBI scheme payload for scheme_id={scheme_id}")
+        ctb_schemes.append({"scheme_id": f"CTB:{scheme_id}", "entries": entries})
+        ctb_entry_total += len(entries)
+        recs.append(rec)
+    ctb_out = snap_bbi_dir / "ctb_bbi_en.json"
+    _write_json_atomic(ctb_out, ctb_schemes)
+    source_summary["ctb_bbi_en"] = {
+        "scheme_ids": list(ctb_scheme_ids),
+        "file": "snapshots/bbi/ctb_bbi_en.json",
+        "sha256": _sha256_file(ctb_out),
+        "size_bytes": ctb_out.stat().st_size,
+        "fetched_at": fetched_at,
+        "scheme_count": len(ctb_schemes),
+        "entry_count": ctb_entry_total,
+    }
+
+    # 3. Fandom MediaWiki API (hkbus & hkrail CC BY-SA gap-fillers)
+    for sid, titles, out_name in (
+        ("hkbus_fandom_bbi", hkbus_titles, "fandom_bbi.json"),
+        ("hkrail_fandom_bbi", hkrail_titles, "hkrail_fandom_bbi.json"),
+    ):
+        meta = require_bbi_exception_source(sid, fetcher.register_path)
+        api_base = str(meta["url"])
+        params = urllib.parse.urlencode({
+            "action": "query",
+            "prop": "revisions",
+            "rvprop": "ids|content|timestamp",
+            "rvslots": "main",
+            "titles": "|".join(titles),
+            "format": "json",
+            "formatversion": "2",
+        })
+        api_url = f"{api_base}?{params}"
+        rec = fetcher.fetch_one(
+            sid,
+            f"raw/bbi/{sid}.api.json",
+            url_override=api_url,
+            use_cache=use_cache,
+            abort_event=abort_event,
+            allow_bbi_exception=True,
+        )
+        payload = _read_json_rel(fetcher, rec["file"], str(rec.get("content_type") or ""))
+        if not isinstance(payload, dict):
+            raise FetchError(f"Invalid MediaWiki API JSON for {sid}")
+        api_pages = (payload.get("query") or {}).get("pages") or []
+        by_title = {str(p.get("title") or ""): p for p in api_pages if isinstance(p, dict)}
+        out_pages: list[dict[str, Any]] = []
+        wiki_base = api_base.rsplit("/api.php", 1)[0]
+        for title in titles:
+            pg = by_title.get(title)
+            if not pg or pg.get("missing"):
+                raise FetchError(f"Missing Fandom BBI wiki page '{title}' from {sid}")
+            revs = pg.get("revisions") or []
+            rev = revs[0] if revs and isinstance(revs[0], dict) else {}
+            wikitext = ((rev.get("slots") or {}).get("main") or {}).get("content")
+            if not isinstance(wikitext, str) or not wikitext.strip():
+                raise FetchError(f"Empty wikitext for Fandom BBI wiki page '{title}' from {sid}")
+            revid = str(rev.get("revid") or "")
+            if not revid:
+                raise FetchError(f"Missing revid for Fandom BBI wiki page '{title}' from {sid}")
+            out_pages.append({
+                "title": title,
+                "revid": revid,
+                "timestamp": str(rev.get("timestamp") or ""),
+                "url": f"{wiki_base}/wiki/{urllib.parse.quote(title, safe='/:')}?oldid={revid}",
+                "wikitext": wikitext,
+            })
+        out_path = snap_bbi_dir / out_name
+        _write_json_atomic(out_path, {
+            "license": BBI_FANDOM_LICENSE,
+            "license_url": BBI_FANDOM_LICENSE_URL,
+            "fetched_at": fetched_at,
+            "pages": out_pages,
+        })
+        recs.append(rec)
+        source_summary[sid] = {
+            "url": api_base,
+            "file": f"snapshots/bbi/{out_name}",
+            "sha256": _sha256_file(out_path),
+            "size_bytes": out_path.stat().st_size,
+            "fetched_at": fetched_at,
+            "page_count": len(out_pages),
+            "pages": [{"title": p["title"], "revid": p["revid"], "timestamp": p["timestamp"]} for p in out_pages],
+        }
+
+    return recs, {
+        "fetched_at": fetched_at,
+        "snapshot_dir": str(snap_bbi_dir),
+        "sources": source_summary,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1591,6 +1810,7 @@ def main(argv: list[str] | None = None) -> int:
         "file_count": manifest["file_count"],
         "stats": manifest["stats"],
         "gmb_stop_sync": manifest.get("gmb_stop_sync"),
+        "bbi_fetch_summary": manifest.get("bbi_fetch_summary"),
         "snapshots_dir": str(args.out / "snapshots"),
     }, ensure_ascii=False, indent=2), flush=True)
     return 0

@@ -928,7 +928,7 @@ void main() {
     final resLmc = JourneyRouter(dedupGraph).plan(
       RoutingQuery(origin: _pt('e', 'EXC', 22.2812, 114.1753), destination: _pt('lmc', 'LMC', 22.5144, 114.0658), departureTime: dt),
     );
-    expect(resLmc.itineraries.single.transitLegs.single.routeUid, 'MTR:EAL:O:LMC');
+    expect(resLmc.itineraries.first.transitLegs.single.routeUid, 'MTR:EAL:O:LMC');
     // Joint-op KMB+CTB:101 + KMB:101 + CTB:101 collapse to 1 Pareto slot!
     final resJoint = JourneyRouter(dedupGraph).plan(
       RoutingQuery(origin: _pt('j1', 'J1', 22.3200, 114.1700), destination: _pt('j2', 'J2', 22.2800, 114.1800), departureTime: dt),

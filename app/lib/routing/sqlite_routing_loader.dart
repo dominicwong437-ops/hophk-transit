@@ -17,11 +17,21 @@ Future<RoutingGraph> loadRoutingGraphFromDb(
     SELECT stop_uid, operator, mode, stop_code, name_zh, name_en, lat, lon, active, coord_source
     FROM stop
   ''');
-  final routeRows = await db.rawQuery('''
-    SELECT route_uid, operator, mode, route_code, bound, svc_type, is_joint_op,
-           orig_zh, orig_en, dest_zh, dest_en, active, bbi_scheme_id
-    FROM route
-  ''');
+  final routeCols = await db.rawQuery('PRAGMA table_info(route)');
+  final hasJourneyTime = routeCols.any((c) => c['name'] == 'journey_time_min');
+  final routeRows = await db.rawQuery(
+    hasJourneyTime
+        ? '''
+          SELECT route_uid, operator, mode, route_code, bound, svc_type, is_joint_op,
+                 orig_zh, orig_en, dest_zh, dest_en, active, bbi_scheme_id, journey_time_min
+          FROM route
+        '''
+        : '''
+          SELECT route_uid, operator, mode, route_code, bound, svc_type, is_joint_op,
+                 orig_zh, orig_en, dest_zh, dest_en, active, bbi_scheme_id
+          FROM route
+        ''',
+  );
   final rsCols = await db.rawQuery('PRAGMA table_info(route_stop)');
   final hasSchedOffset = rsCols.any((c) => c['name'] == 'sched_offset_sec');
   final routeStopRows = await db.rawQuery(
@@ -203,6 +213,9 @@ Future<RoutingGraph> loadRoutingGraphFromDb(
               destEn: (r['dest_en'] as String?) ?? '',
               active: (r['active'] as int? ?? 1) == 1,
               bbiSchemeId: r['bbi_scheme_id'] as String?,
+              journeyTimeMin: hasJourneyTime
+                  ? (r['journey_time_min'] as num?)?.toInt()
+                  : null,
             ))
         .toList(growable: false),
     routeStops: routeStopRows

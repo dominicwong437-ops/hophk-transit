@@ -59,6 +59,8 @@ class ItineraryTimelineLeg {
     this.statusTone,
     this.transferLabel,
     this.inlineWidget,
+    this.arriveStopTimeLabel,
+    this.waitDurationLabel,
   });
 
   final String startTimeLabel;
@@ -92,6 +94,8 @@ class ItineraryTimelineLeg {
   final Color? badgeForegroundColor;
   final ServiceStatusTone? statusTone;
   final String? transferLabel;
+  final String? arriveStopTimeLabel;
+  final String? waitDurationLabel;
 
   /// Optional inline widget (e.g. interactive `ferry_variant_selector` directly inside a ferry leg).
   final Widget? inlineWidget;
@@ -1012,6 +1016,25 @@ class _TimelineLegRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (leg.waitDurationLabel != null &&
+                      leg.waitDurationLabel!.isNotEmpty) ...[
+                    Padding(
+                      key: Key('timeline_wait_row_$legIndex'),
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        leg.arriveStopTimeLabel != null &&
+                                leg.arriveStopTimeLabel!.isNotEmpty
+                            ? '${leg.arriveStopTimeLabel} 到站 · ${leg.waitDurationLabel}'
+                            : leg.waitDurationLabel!,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: p.textMuted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ],
                   // Row 1: Tappable official-color pill + 往 <headsign> + optional real platform + tappable · N 站 ›
                   Wrap(
                     spacing: 6,
@@ -1191,6 +1214,20 @@ class _TimelineLegRow extends StatelessWidget {
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
                         color: p.amberText,
+                      ),
+                    ),
+                  ],
+                  if (leg.endTimeLabel.trim().isNotEmpty &&
+                      leg.toStopName.trim().isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      '${leg.endTimeLabel} · 於 ${leg.toStopName} 下車',
+                      key: Key('timeline_alight_row_$legIndex'),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: p.textSecondary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ],

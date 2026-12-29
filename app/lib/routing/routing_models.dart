@@ -119,7 +119,8 @@ const List<CongestionCorridor> defaultHkCongestionCorridors = [
 class RoutingConfig {
   const RoutingConfig({
     this.maxLegs = 4,
-    this.maxResults = 5,
+    this.minResults = 5,
+    this.maxResults = 10,
     this.urbanDetourFactor = 1.30,
     this.flatDetourFactor = 1.15,
     this.walkSpeedMps = 1.2,
@@ -164,6 +165,7 @@ class RoutingConfig {
   });
 
   final int maxLegs;
+  final int minResults;
   final int maxResults;
   final double urbanDetourFactor;
   final double flatDetourFactor;
@@ -342,6 +344,7 @@ class RoutingRoute {
     this.bbiSchemeId,
     this.routeClassOverride,
     this.avgSpeedMpsOverride,
+    this.journeyTimeMin,
   });
 
   final String routeUid;
@@ -360,6 +363,9 @@ class RoutingRoute {
   final String? bbiSchemeId;
   final RouteClass? routeClassOverride;
   final double? avgSpeedMpsOverride;
+
+  /// Official TD Routes & Fares XML full-route `JOURNEY_TIME` in minutes (nullable).
+  final int? journeyTimeMin;
 }
 
 class RoutingRouteStop {

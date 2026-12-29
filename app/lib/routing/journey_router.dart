@@ -595,7 +595,27 @@ class JourneyRouter {
 
             final boardSchedOffset = routeStops[startIdx].schedOffsetSec;
             final boardDistToDest = bestDistToDest(fromStop.lat, fromStop.lon);
+            final useSegmentModel =
+                route.avgSpeedMpsOverride == null && modeKey != 'ferry';
+            final jtMin = route.journeyTimeMin;
+            double routeTotalMeters = 0.0;
+            final routeTotalStops =
+                routeStops.length >= 2 ? routeStops.length - 1 : 0;
+            if (useSegmentModel && jtMin != null && jtMin > 0) {
+              RoutingStop? p;
+              for (final rs in routeStops) {
+                final s = graph.stops[rs.stopUid];
+                if (s == null) continue;
+                if (p != null) {
+                  routeTotalMeters += haversineMeters(p.lat, p.lon, s.lat, s.lon);
+                }
+                p = s;
+              }
+            }
             var cumInVehicle = cfg.boardingPenaltySec.toDouble();
+            var cumDistRideMin = 0.0;
+            var cumLegMeters = 0.0;
+            var cumHops = 0;
             var prevStop = fromStop;
             final routeMaxSeq = graph.routeMaxSeq[route.routeUid];
             final crossedCorridors = <String>{};
@@ -630,7 +650,18 @@ class JourneyRouter {
                 targetStop.lat,
                 targetStop.lon,
               );
-              cumInVehicle += (segMeters / speed) + cfg.dwellSecPerStop;
+              cumLegMeters += segMeters;
+              cumHops++;
+              if (useSegmentModel) {
+                cumDistRideMin += segmentRideMinutes(
+                  hopMeters: segMeters,
+                  mode: route.mode,
+                  operatorCode: route.operatorCode,
+                  routeCode: route.routeCode,
+                );
+              } else {
+                cumInVehicle += (segMeters / speed) + cfg.dwellSecPerStop;
+              }
               final stepCos = _directionCosineToAnchor(prevStop, targetStop, query.destination);
               prevStop = targetStop;
 
@@ -658,7 +689,26 @@ class JourneyRouter {
                       targetRs.schedOffsetSec! >= boardSchedOffset)
                   ? (targetRs.schedOffsetSec! - boardSchedOffset)
                   : null;
-              final inVehSec = math.max(30, schedDiff ?? cumInVehicle.round());
+              final double estRideSec;
+              if (useSegmentModel) {
+                final blendedMin = (jtMin != null &&
+                        jtMin > 0 &&
+                        routeTotalMeters > 0 &&
+                        routeTotalStops > 0)
+                    ? blendJourneyTimeMinutes(
+                        distanceEstMin: cumDistRideMin,
+                        journeyTimeMin: jtMin,
+                        distanceShare:
+                            (cumLegMeters / routeTotalMeters).clamp(0.0, 1.0),
+                        stopCountShare:
+                            (cumHops / routeTotalStops).clamp(0.0, 1.0),
+                      )
+                    : cumDistRideMin;
+                estRideSec = blendedMin * 60.0;
+              } else {
+                estRideSec = cumInVehicle;
+              }
+              final inVehSec = math.max(30, schedDiff ?? estRideSec.round());
               final fare = resolveLegFare(
                 route: route,
                 fromStopUid: fromStop.stopUid,
@@ -1212,16 +1262,58 @@ class JourneyRouter {
     final primaryPool = deduped.where((it) => !isFallback(it)).toList();
     fallbackItineraries.addAll(deduped.where(isFallback));
     final pareto = <JourneyItinerary>[];
+    final dominatedPrimary = <JourneyItinerary>[];
     primaryPool.sort(_compareItineraries);
     for (final cand in primaryPool) {
       final dominated = pareto.any((existing) => _dominates(existing, cand));
       if (!dominated) {
         pareto.add(cand);
+      } else {
+        dominatedPrimary.add(cand);
       }
     }
     pareto.sort(_compareItineraries);
-    final top = pareto.take(cfg.maxResults).toList(growable: false);
+    dominatedPrimary.sort(_compareItineraries);
     fallbackItineraries.sort(_compareItineraries);
+
+    final top = <JourneyItinerary>[];
+    final seenSigs = <String>{};
+    final firstTransitCounts = <String, int>{};
+
+    void addWithDiversity(List<JourneyItinerary> pool, {required int limit}) {
+      for (final cand in pool) {
+        if (top.length >= limit) break;
+        final sig = _itineraryLegSignature(cand);
+        if (!seenSigs.contains(sig)) {
+          final firstKey = _firstTransitKey(cand);
+          final cnt = firstKey == null ? 0 : (firstTransitCounts[firstKey] ?? 0);
+          if (firstKey != null && cnt >= 2) continue;
+          seenSigs.add(sig);
+          if (firstKey != null) {
+            firstTransitCounts[firstKey] = cnt + 1;
+          }
+          top.add(cand);
+        }
+      }
+    }
+
+    // 1. Pareto frontier first, up to maxResults (10).
+    addWithDiversity(pareto, limit: cfg.maxResults);
+    // 2. Backfill from dominated primary candidates ONLY until minResults (5).
+    if (top.length < cfg.minResults) {
+      addWithDiversity(dominatedPrimary, limit: cfg.minResults);
+    }
+    // 3. Backfill from non-higher-fare fallback pool if still < minResults (5);
+    // keep dominated isHigherFareFallback routes (e.g. AEL/930X) isolated in
+    // `fallbackItineraries` whenever primary recommendations already exist (T13).
+    if (top.length < cfg.minResults) {
+      final eligibleFallback = top.isEmpty
+          ? fallbackItineraries
+          : fallbackItineraries
+              .where((it) => !it.isHigherFareFallback)
+              .toList(growable: false);
+      addWithDiversity(eligibleFallback, limit: cfg.minResults);
+    }
 
     sw.stop();
     return RoutingResult(
@@ -1327,4 +1419,84 @@ class JourneyRouter {
     if (f != 0) return f;
     return a.signature.compareTo(b.signature);
   }
+
+  static String _itineraryLegSignature(JourneyItinerary it) {
+    final legs = it.transitLegs;
+    if (legs.isEmpty) return it.signature;
+    return legs
+        .map(
+          (l) =>
+              '${l.operatorCode.toUpperCase()}:${l.routeCode.toUpperCase()}:${l.bound.toUpperCase()}:${l.fromStopUid}>${l.toStopUid}',
+        )
+        .join('|');
+  }
+
+  static String? _firstTransitKey(JourneyItinerary it) {
+    final legs = it.transitLegs;
+    if (legs.isEmpty) return null;
+    final first = legs.first;
+    return '${first.operatorCode.toUpperCase()}:${first.routeCode.toUpperCase()}:${first.bound.toUpperCase()}';
+  }
 }
+
+/// MTR per-line cruising speeds (km/h) for segment ride-time estimation (PLAN-10).
+const Map<String, double> kMtrLineSpeedKmh = {
+  'AEL': 85.0,
+  'TCL': 72.0,
+  'TML': 64.0,
+  'EAL': 62.0,
+  'DRL': 55.0,
+  'SIL': 52.0,
+  'TKL': 50.0,
+};
+
+/// Computes estimated ride time in minutes for a single inter-stop hop (PLAN-10):
+/// - Road hop: `hop >= 1800m` -> `55 km/h`; urban: `GMB` -> `25 km/h`,
+///   route code starting `A` or `9` -> `28 km/h`, else `24 km/h`. Dwell: `0.35 min/stop`.
+/// - MTR/AEL: per-line speed table (`AEL 85`, `TCL 72`, `TML 64`, `EAL 62`,
+///   `DRL 55`, `SIL 52`, `TKL 50`, others `42 km/h`). Dwell: `0.65 min/stop`.
+double segmentRideMinutes({
+  required double hopMeters,
+  required String mode,
+  required String operatorCode,
+  required String routeCode,
+}) {
+  final km = hopMeters / 1000.0;
+  final m = mode.trim().toLowerCase();
+  final op = operatorCode.trim().toUpperCase();
+  final rc = routeCode.trim().toUpperCase();
+
+  if (m == 'mtr' || m == 'ael' || op == 'MTR' || op == 'AEL') {
+    final speedKmh = kMtrLineSpeedKmh[rc] ?? (op == 'AEL' ? 85.0 : 42.0);
+    return (km / speedKmh) * 60.0 + 0.65;
+  }
+
+  final double speedKmh;
+  if (hopMeters >= 1800.0) {
+    speedKmh = 55.0;
+  } else if (m == 'gmb' || op == 'GMB') {
+    speedKmh = 25.0;
+  } else if (rc.startsWith('A') || rc.startsWith('9')) {
+    speedKmh = 28.0;
+  } else {
+    speedKmh = 24.0;
+  }
+  return (km / speedKmh) * 60.0 + 0.35;
+}
+
+/// Blends segment distance-based ride minutes with TD `JOURNEY_TIME` anchor:
+/// `jtEst = jtMin * (0.65 * distanceShare + 0.35 * stopCountShare)`,
+/// `ride = average(jtEst, distanceEst)`, clamped to `[3, jtMin]` minutes.
+double blendJourneyTimeMinutes({
+  required double distanceEstMin,
+  required int journeyTimeMin,
+  required double distanceShare,
+  required double stopCountShare,
+}) {
+  final jt = journeyTimeMin.toDouble();
+  final jtEst = jt * (0.65 * distanceShare + 0.35 * stopCountShare);
+  final blended = 0.5 * (jtEst + distanceEstMin);
+  final clampedLow = math.max(3.0, blended);
+  return math.min(jt, clampedLow);
+}
+

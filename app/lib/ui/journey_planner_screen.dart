@@ -1533,6 +1533,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     var countdownLabel = '';
     var boardingStopName =
         _origin?.nameZh.isNotEmpty == true ? _origin!.nameZh : (_origin?.nameEn ?? '');
+    final isCustomDeparture =
+        _useCustomDeparture || _departureTime.difference(now).inMinutes.abs() >= 5;
+    final firstWalkSec = firstWalk?.durationSec ?? 0;
+    final firstArriveStopTime = _departureTime.add(Duration(seconds: firstWalkSec));
     if (firstTransit != null) {
       boardingStopName = _zhStopLabel(
         firstTransit.fromStopUid,
@@ -1546,11 +1550,21 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         statusTone = ServiceStatusTone.amber;
       }
       final firstEta = _legEtas[_etaKey(firstTransit)];
-      final firstEtaTime = (firstEta != null && firstEta.entries.isNotEmpty)
-          ? firstEta.entries.first.etaTime
-          : null;
-      if (firstEtaTime != null) {
-        final mins = firstEtaTime.difference(now).inMinutes.clamp(0, 180);
+      final catchableThreshold =
+          firstArriveStopTime.subtract(const Duration(seconds: 30));
+      final catchableFirst = (!isCustomDeparture &&
+              firstEta != null &&
+              firstEta.entries.isNotEmpty)
+          ? firstEta.entries
+              .map((e) => e.etaTime)
+              .whereType<DateTime>()
+              .where((t) => !t.isBefore(catchableThreshold))
+              .toList(growable: false)
+          : const <DateTime>[];
+      if (catchableFirst.isNotEmpty) {
+        final mins = (catchableFirst.first.difference(now).inSeconds / 60)
+            .round()
+            .clamp(0, 180);
         countdownLabel = mins <= 1 ? '即將到站' : '$mins 分鐘後有車';
       } else if (firstTransit.waitSec > 0) {
         final waitMin = (firstTransit.waitSec / 60).round();
@@ -1571,8 +1585,6 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     final summaryLine = summaryParts.join(' · ');
 
     var cursor = _departureTime;
-    final isCustomDeparture =
-        _useCustomDeparture || _departureTime.difference(now).inMinutes.abs() >= 5;
     final timelineLegs = <ItineraryTimelineLeg>[];
     for (var i = 0; i < itinerary.legs.length; i++) {
       final leg = itinerary.legs[i];
@@ -1691,9 +1703,6 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
           );
         }
 
-        final estBoard = startTime.add(Duration(seconds: tLeg.waitSec));
-        final stopCount = (tLeg.toSeq - tLeg.fromSeq).abs();
-        final inVehMin = (tLeg.inVehicleSec / 60).round().clamp(1, 240);
         final etaRes = _legEtas[_etaKey(tLeg)];
         final isFerryLeg = tLeg.mode.toLowerCase() == 'ferry' ||
             tLeg.operatorCode.toUpperCase() == 'FERRY';
@@ -1702,14 +1711,38 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 selectedFerryVariant!.nextSailingLabel!.isNotEmpty)
             ? '${selectedFerryVariant.label} · ${selectedFerryVariant.nextSailingLabel}'
             : null;
-        final liveEtaMinutes = (etaRes != null && etaRes.entries.isNotEmpty)
+        final catchableThreshold =
+            startTime.subtract(const Duration(seconds: 30));
+        final liveEtaTimes = (etaRes != null && etaRes.entries.isNotEmpty)
             ? etaRes.entries
                 .map((e) => e.etaTime)
                 .whereType<DateTime>()
-                .map((t) => t.difference(now).inMinutes)
                 .toList(growable: false)
-            : const <int>[];
-        final minEtaMin = startTime.difference(now).inMinutes.clamp(0, 180);
+            : const <DateTime>[];
+        final catchableLiveTimes = !isCustomDeparture
+            ? liveEtaTimes
+                .where((t) => !t.isBefore(catchableThreshold))
+                .toList(growable: false)
+            : const <DateTime>[];
+        // Single source of truth for wait: live catchable ETA updates wait,
+        // board clock, alight clock, and ETA chip atomically (or none).
+        final effectiveWaitSec = catchableLiveTimes.isNotEmpty
+            ? math.max(0, catchableLiveTimes.first.difference(startTime).inSeconds)
+            : tLeg.waitSec;
+        final estBoard = startTime.add(Duration(seconds: effectiveWaitSec));
+        final estAlight = estBoard.add(Duration(seconds: tLeg.inVehicleSec));
+        cursor = estAlight;
+        final stopCount = (tLeg.toSeq - tLeg.fromSeq).abs();
+        final inVehMin = (tLeg.inVehicleSec / 60).round().clamp(1, 240);
+        final effectiveWaitMin = (effectiveWaitSec / 60).round();
+        final waitDurationLabel = effectiveWaitSec >= 30
+            ? '候車 $effectiveWaitMin 分鐘'
+            : '即將開出';
+        final liveEtaMinutes = liveEtaTimes
+            .map((t) => (t.difference(now).inSeconds / 60).round())
+            .toList(growable: false);
+        final minEtaMin =
+            (startTime.difference(now).inSeconds / 60).floor().clamp(0, 180);
         final headwayMin =
             (tLeg.headwaySec != null && tLeg.headwaySec! > 0)
                 ? (tLeg.headwaySec! / 60).round()
@@ -1719,17 +1752,15 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
           etaChecked: etaRes != null,
           liveEtaMinutes: liveEtaMinutes,
           minEtaMinutes: minEtaMin,
-          estimatedWaitMinutes: (tLeg.waitSec / 60).round(),
+          estimatedWaitMinutes: effectiveWaitMin,
           headwayEstimateMinutes: headwayMin,
           ferryScheduleNote: ferryScheduleNote,
         );
-        // Build compact ETA pill strip strictly from real live ETAs (never fabricated).
-        final catchableLiveMins = !isCustomDeparture
-            ? liveEtaMinutes
-                .where((m) => m >= minEtaMin)
-                .take(3)
-                .toList(growable: false)
-            : const <int>[];
+        // Build compact ETA pill strip strictly from real catchable live ETAs.
+        final catchableLiveMins = catchableLiveTimes
+            .map((t) => (t.difference(now).inSeconds / 60).round().clamp(0, 180))
+            .take(3)
+            .toList(growable: false);
         final List<String> etaPills;
         final String etaPrefix;
         if (catchableLiveMins.isNotEmpty && ferryScheduleNote == null) {
@@ -1849,7 +1880,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         timelineLegs.add(
           ItineraryTimelineLeg(
             startTimeLabel: _formatClockHhMm(estBoard),
-            endTimeLabel: _formatClockHhMm(endTime),
+            endTimeLabel: _formatClockHhMm(estAlight),
+            arriveStopTimeLabel: _formatClockHhMm(startTime),
+            waitDurationLabel: waitDurationLabel,
             color: _legColor(tLeg),
             badgeForegroundColor: _legForeground(tLeg),
             modeIcon: transitModeIcon(

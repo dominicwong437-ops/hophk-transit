@@ -14,7 +14,7 @@ import '../../data/models.dart';
 import '../../data/transit_repository.dart';
 import '../../places/place_models.dart';
 import '../../places/place_search_service.dart';
-import '../theme.dart';
+import '../theme/hophk_theme.dart';
 
 sealed class PickerSelection {
   const PickerSelection();
@@ -425,15 +425,15 @@ class _UnifiedPlaceStopPickerSheetState
                               vertical: 2,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFE0F2FE),
+                              color: HopHkColors.of(context).etaLiveBg,
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
                               p.sourceLabel,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w700,
-                                color: Color(0xFF0369A1),
+                                color: HopHkColors.of(context).etaLiveFg,
                               ),
                             ),
                           ),
@@ -447,13 +447,16 @@ class _UnifiedPlaceStopPickerSheetState
               ),
             ),
             const Divider(height: 1),
-            const Padding(
-              key: Key('picker_places_attribution'),
-              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            Padding(
+              key: const Key('picker_places_attribution'),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               child: Text(
                 PlaceSearchResponse.defaultAttributionText,
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+                style: TextStyle(
+                  fontSize: 10,
+                  color: HopHkColors.of(context).textMuted,
+                ),
               ),
             ),
           ],
@@ -475,19 +478,20 @@ class _SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = HopHkColors.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-      color: const Color(0xFFF1F5F9),
+      color: colors.etaStaleBg,
       child: Row(
         children: [
-          Icon(icon, size: 15, color: const Color(0xFF475569)),
+          Icon(icon, size: 15, color: colors.textSecondary),
           const SizedBox(width: 6),
           Text(
             label,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w800,
-              color: Color(0xFF334155),
+              color: colors.textPrimary,
             ),
           ),
         ],

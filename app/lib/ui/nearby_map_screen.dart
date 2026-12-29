@@ -797,12 +797,12 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
             key: const Key('nearby_gps_button'),
             tooltip: 'Use my location (foreground only)',
             icon: _locating
-                ? const SizedBox(
+                ? SizedBox(
                     width: 18,
                     height: 18,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: Colors.white,
+                      color: HopHkColors.of(context).cardSurface,
                     ),
                   )
                 : const Icon(Icons.my_location),
@@ -969,7 +969,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                       vertical: 3,
                     ),
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.9),
+                      color: HopHkColors.of(context).cardSurface.withValues(alpha: 0.92),
                       borderRadius: BorderRadius.circular(4),
                       border: Border.all(color: HopHkColors.of(context).cardBorder),
                     ),
@@ -1021,7 +1021,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                       vertical: 4,
                     ),
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.92),
+                      color: HopHkColors.of(context).cardSurface.withValues(alpha: 0.92),
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(color: HopHkColors.of(context).cardBorder),
                     ),
@@ -1073,7 +1073,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
 
   Widget _buildModeFilterBar() {
     return Material(
-      color: Colors.white,
+      color: HopHkColors.of(context).cardSurface,
       child: SizedBox(
         height: 46,
         child: ListView.separated(
@@ -1341,7 +1341,7 @@ class _ZoomButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.white.withValues(alpha: 0.94),
+      color: HopHkColors.of(context).cardSurface.withValues(alpha: 0.94),
       elevation: 1,
       borderRadius: BorderRadius.circular(8),
       child: InkWell(

@@ -192,7 +192,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _statusBanner = 'Search failed: $e';
+        _statusBanner = '搜尋失敗，請稍後重試';
         _statusIsError = true;
       });
     }
@@ -201,7 +201,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
   Future<void> _checkForUpdates() async {
     setState(() {
       _updating = true;
-      _statusBanner = 'Checking signed manifest...';
+      _statusBanner = '正在檢查資料更新…';
       _statusIsError = false;
     });
     final res = await widget.updateManager.checkAndApplyUpdate();
@@ -222,7 +222,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
       final info = await widget.databaseManager.rollbackToLastKnownGood();
       if (!mounted) return;
       setState(() {
-        _statusBanner = 'Rolled back to ${info.dataVersion}';
+        _statusBanner = '已還原至版本 ${info.dataVersion}';
         _statusIsError = false;
       });
       _searchCache.clear();
@@ -230,7 +230,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _statusBanner = 'Rollback failed: $e';
+        _statusBanner = '還原版本失敗，請稍後重試';
         _statusIsError = true;
       });
     }
@@ -239,18 +239,28 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
   @override
   Widget build(BuildContext context) {
     final ver = widget.databaseManager.currentVersionInfo;
+    final colors = HopHkColors.of(context);
     return Scaffold(
+      backgroundColor: colors.surfaceBg,
       appBar: AppBar(
-        title: const Column(
+        backgroundColor: colors.cardSurface,
+        foregroundColor: colors.textPrimary,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'HopHK Transit',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+              '搜尋路線及車站',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: colors.textPrimary,
+              ),
             ),
             Text(
-              'Hong Kong Tier-A Offline DB + Direct ETA',
-              style: TextStyle(fontSize: 11, color: Colors.white70),
+              '香港公共交通離線資料庫',
+              style: TextStyle(fontSize: 11, color: colors.textMuted),
             ),
           ],
         ),

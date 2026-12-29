@@ -164,7 +164,7 @@ void main() {
       );
       await settleWithRealAsync(tester);
 
-      expect(find.text('HopHK Transit'), findsOneWidget);
+      expect(find.text('搜尋路線及車站'), findsOneWidget);
       expect(find.textContaining('DB: seed-fixture-v3'), findsOneWidget);
 
       await expectLater(
@@ -198,7 +198,7 @@ void main() {
       await tester.tap(find.text('班次').first);
       await settleWithRealAsync(tester);
 
-      expect(find.text('Static Schedule Only'), findsOneWidget);
+      expect(find.text('此路線暫未提供即時到站資料，請參考以下首末班車時間表'), findsOneWidget);
     });
   });
 }

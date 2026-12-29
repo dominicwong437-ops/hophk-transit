@@ -176,9 +176,9 @@ class _SettingsScreenState extends State<SettingsScreen>
                       widget.activeReminders.isEmpty
                           ? '管理落車提醒及出門提醒（暫無啟用提醒）'
                           : '${widget.activeReminders.length} 個啟用提醒',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: HopHkTheme.textSecondary,
+                        color: HopHkColors.of(context).textSecondary,
                       ),
                     ),
                     trailing: const Icon(Icons.chevron_right_rounded),
@@ -244,11 +244,11 @@ class _SettingsScreenState extends State<SettingsScreen>
                           ],
                         ),
                         const SizedBox(height: 6),
-                        const Text(
+                        Text(
                           '用於 Android 13+ 落車提醒與出門提醒通知。',
                           style: TextStyle(
                             fontSize: 12,
-                            color: HopHkTheme.textSecondary,
+                            color: HopHkColors.of(context).textSecondary,
                           ),
                         ),
                         const SizedBox(height: 10),
@@ -326,9 +326,9 @@ class _SettingsScreenState extends State<SettingsScreen>
                           _exactAlarmGranted
                               ? '出門提醒可於準確時間觸發。'
                               : '未授權時將改用約略時間排程。',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
-                            color: HopHkTheme.textSecondary,
+                            color: HopHkColors.of(context).textSecondary,
                           ),
                         ),
                         if (!_exactAlarmGranted) ...[
@@ -361,9 +361,9 @@ class _SettingsScreenState extends State<SettingsScreen>
                           ver != null
                               ? '交通資料庫 ${ver.dataVersion} · Schema v3'
                               : '香港離線地圖 PMTiles z10–z15 與資料庫管理',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
-                            color: HopHkTheme.textSecondary,
+                            color: HopHkColors.of(context).textSecondary,
                           ),
                         ),
                         trailing: const Icon(Icons.chevron_right_rounded),
@@ -388,11 +388,11 @@ class _SettingsScreenState extends State<SettingsScreen>
                           '自動更新資料',
                           style: TextStyle(fontWeight: FontWeight.w600),
                         ),
-                        subtitle: const Text(
+                        subtitle: Text(
                           '啟動時自動檢查並下載最新香港交通資料',
                           style: TextStyle(
                             fontSize: 12,
-                            color: HopHkTheme.textSecondary,
+                            color: HopHkColors.of(context).textSecondary,
                           ),
                         ),
                         value: prefs?.autoUpdateData ?? true,
@@ -408,11 +408,11 @@ class _SettingsScreenState extends State<SettingsScreen>
                           '開啟 GPS 定位',
                           style: TextStyle(fontWeight: FontWeight.w600),
                         ),
-                        subtitle: const Text(
+                        subtitle: Text(
                           '關閉後自動退回上次瀏覽位置或中環',
                           style: TextStyle(
                             fontSize: 12,
-                            color: HopHkTheme.textSecondary,
+                            color: HopHkColors.of(context).textSecondary,
                           ),
                         ),
                         value: prefs?.gpsEnabled ?? true,
@@ -576,11 +576,11 @@ class _SettingsScreenState extends State<SettingsScreen>
                                   ),
                                 ),
                                 if (isLargeText)
-                                  const Text(
+                                  Text(
                                     '淺色高對比',
                                     style: TextStyle(
                                       fontSize: 11,
-                                      color: HopHkTheme.textSecondary,
+                                      color: HopHkColors.of(context).textSecondary,
                                     ),
                                   ),
                               ],
@@ -620,11 +620,11 @@ class _SettingsScreenState extends State<SettingsScreen>
                           '還原規劃預設值',
                           style: TextStyle(fontWeight: FontWeight.w600),
                         ),
-                        subtitle: const Text(
+                        subtitle: Text(
                           '清除起點、目的地、出發時間、車費類別及篩選條件',
                           style: TextStyle(
                             fontSize: 12,
-                            color: HopHkTheme.textSecondary,
+                            color: HopHkColors.of(context).textSecondary,
                           ),
                         ),
                         trailing: const Icon(Icons.chevron_right_rounded),
@@ -677,11 +677,11 @@ class _SettingsScreenState extends State<SettingsScreen>
                       '關於與授權',
                       style: TextStyle(fontWeight: FontWeight.w600),
                     ),
-                    subtitle: const Text(
+                    subtitle: Text(
                       'CSDI TNC cl.3 · OpenStreetMap · Protomaps · v${AppConfig.appVersion}',
                       style: TextStyle(
                         fontSize: 12,
-                        color: HopHkTheme.textSecondary,
+                        color: HopHkColors.of(context).textSecondary,
                       ),
                     ),
                     trailing: const Icon(Icons.chevron_right_rounded),
@@ -710,10 +710,10 @@ class _SectionHeader extends StatelessWidget {
       padding: const EdgeInsets.only(left: 4, bottom: 8),
       child: Text(
         title,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 14,
           fontWeight: FontWeight.w700,
-          color: HopHkTheme.textSecondary,
+          color: HopHkColors.of(context).textSecondary,
         ),
       ),
     );
@@ -737,7 +737,7 @@ class RemindersScreen extends StatelessWidget {
         padding: const EdgeInsets.all(16),
         children: [
           if (activeReminders.isEmpty)
-            const Card(
+            Card(
               child: Padding(
                 padding: EdgeInsets.all(20),
                 child: Column(
@@ -745,7 +745,7 @@ class RemindersScreen extends StatelessWidget {
                     Icon(
                       Icons.notifications_none_rounded,
                       size: 40,
-                      color: HopHkTheme.textSecondary,
+                      color: HopHkColors.of(context).textSecondary,
                     ),
                     SizedBox(height: 10),
                     Text(
@@ -753,7 +753,7 @@ class RemindersScreen extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: HopHkTheme.textPrimary,
+                        color: HopHkColors.of(context).textPrimary,
                       ),
                     ),
                     SizedBox(height: 4),
@@ -762,7 +762,7 @@ class RemindersScreen extends StatelessWidget {
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 12,
-                        color: HopHkTheme.textSecondary,
+                        color: HopHkColors.of(context).textSecondary,
                       ),
                     ),
                   ],
@@ -876,17 +876,17 @@ class _OfflineMapDataScreenState extends State<OfflineMapDataScreen> {
                     mapState?.isReady == true
                         ? '已下載 · SHA-256 已驗證'
                         : '尚未下載離線地圖（預設使用離線網格）',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13,
-                      color: HopHkTheme.textSecondary,
+                      color: HopHkColors.of(context).textSecondary,
                     ),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
+                  Text(
                     '© OpenStreetMap · Protomaps',
                     style: TextStyle(
                       fontSize: 11,
-                      color: HopHkTheme.textSecondary,
+                      color: HopHkColors.of(context).textSecondary,
                     ),
                   ),
                   if (mapMgr != null) ...[
@@ -949,17 +949,17 @@ class _OfflineMapDataScreenState extends State<OfflineMapDataScreen> {
                     pedState?.isReady == true
                         ? '已下載 (${pedState?.manifest?.sizeLabel ?? ''}) · SHA-256 已驗證'
                         : '尚未下載離線步行路網（預設顯示示意步行方向）',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13,
-                      color: HopHkTheme.textSecondary,
+                      color: HopHkColors.of(context).textSecondary,
                     ),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
+                  Text(
                     AppConfig.offlinePedGraphAttributionLabel,
                     style: TextStyle(
                       fontSize: 11,
-                      color: HopHkTheme.textSecondary,
+                      color: HopHkColors.of(context).textSecondary,
                     ),
                   ),
                   if (pedMgr != null) ...[
@@ -1030,9 +1030,9 @@ class _OfflineMapDataScreenState extends State<OfflineMapDataScreen> {
                     ver != null
                         ? '版本：${ver.dataVersion} · Schema v3'
                         : 'Schema v3 · 離線可用',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13,
-                      color: HopHkTheme.textSecondary,
+                      color: HopHkColors.of(context).textSecondary,
                     ),
                   ),
                   if (_statusMsg != null) ...[
@@ -1074,7 +1074,7 @@ class AboutLicencesScreen extends StatelessWidget {
       appBar: AppBar(title: const Text('關於與授權')),
       body: ListView(
         padding: const EdgeInsets.all(16),
-        children: const [
+        children: [
           Card(
             child: Padding(
               padding: EdgeInsets.all(16),
@@ -1090,7 +1090,7 @@ class AboutLicencesScreen extends StatelessWidget {
                     '版本 ${AppConfig.appVersion} · Schema v3',
                     style: TextStyle(
                       fontSize: 13,
-                      color: HopHkTheme.textSecondary,
+                      color: HopHkColors.of(context).textSecondary,
                     ),
                   ),
                 ],

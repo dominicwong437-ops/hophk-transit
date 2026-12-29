@@ -188,7 +188,7 @@ void main() {
 
       expect(find.byType(RouteSearchScreen), findsOneWidget);
       expect(
-        find.textContaining('香港國際機場客運大樓及亞洲國際博覽館總站'),
+        find.textContaining('香港國際機場客運大樓及亞洲國際博覽館'),
         findsOneWidget,
       );
       expect(find.text('機場快綫'), findsOneWidget);
@@ -204,38 +204,56 @@ void main() {
         final db = await databaseFactoryFfi.openDatabase(
           seedPath,
           options: OpenDatabaseOptions(
-            version: 1,
+            version: 3,
             onCreate: (db, _) async {
+              await db.execute('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);');
+              await db.insert('meta', {'key': 'schema_version', 'value': '3'});
+              await db.insert('meta', {'key': 'data_version', 'value': 'test-v3'});
               await db.execute('''
-                CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT);
                 CREATE TABLE route (
                   route_uid TEXT PRIMARY KEY, operator TEXT, mode TEXT,
                   route_code TEXT, bound TEXT, svc_type TEXT,
-                  is_joint_op INTEGER, orig_zh TEXT, orig_en TEXT,
+                  is_joint_op INT DEFAULT 0, orig_zh TEXT, orig_en TEXT,
                   dest_zh TEXT, dest_en TEXT, gtfs_id TEXT,
-                  active INTEGER, source_id TEXT
+                  active INT DEFAULT 1, source_id TEXT
                 );
+              ''');
+              await db.execute('''
                 CREATE TABLE stop (
                   stop_uid TEXT PRIMARY KEY, operator TEXT, mode TEXT,
                   stop_code TEXT, name_zh TEXT, name_en TEXT,
-                  lat REAL, lon REAL
-                );
-                CREATE TABLE route_stop (
-                  route_uid TEXT, seq INTEGER, stop_uid TEXT, has_eta INTEGER
-                );
-                CREATE TABLE fare_stage (
-                  route_uid TEXT, from_seq INTEGER, to_seq INTEGER,
-                  day_type TEXT, fare_full_cents INTEGER
-                );
-                CREATE TABLE first_last (
-                  route_uid TEXT, day_type TEXT, first_time TEXT, last_time TEXT
-                );
-                CREATE TABLE frequency (
-                  route_uid TEXT, service_id TEXT, start_time TEXT,
-                  end_time TEXT, headway_sec INTEGER
+                  lat REAL, lon REAL, coord_source TEXT
                 );
               ''');
-              await db.insert('metadata', {'key': 'schema_version', 'value': '2'});
+              await db.execute('''
+                CREATE TABLE route_stop (
+                  route_uid TEXT, seq INT, stop_uid TEXT, has_eta INT DEFAULT 1,
+                  PRIMARY KEY (route_uid, seq)
+                );
+              ''');
+              await db.execute('CREATE TABLE fare_stage (route_uid TEXT, from_seq INT, to_seq INT, day_type TEXT, fare_full_cents INT);');
+              await db.execute('CREATE TABLE first_last (route_uid TEXT, day_type TEXT, first_time TEXT, last_time TEXT);');
+              await db.execute('CREATE TABLE frequency (route_uid TEXT, service_id TEXT, start_time TEXT, end_time TEXT, headway_sec INT);');
+              await db.execute('CREATE VIRTUAL TABLE stop_fts USING fts5(stop_uid, text);');
+              await db.execute('CREATE TABLE stop_alias (stop_uid TEXT, alias TEXT, alias_norm TEXT);');
+              await db.insert('route', {
+                'route_uid': 'KMB:81:O:1',
+                'operator': 'KMB',
+                'mode': 'bus',
+                'route_code': '81',
+                'bound': 'O',
+                'svc_type': '1',
+                'orig_zh': '沙田市中心',
+                'orig_en': 'Sha Tin Central',
+                'dest_zh': '佐敦',
+                'dest_en': 'Jordan',
+              });
+              await db.insert('route_stop', {
+                'route_uid': 'KMB:81:O:1',
+                'seq': 1,
+                'stop_uid': 'S1',
+                'has_eta': 1,
+              });
               await db.insert('stop', {
                 'stop_uid': 'S1',
                 'operator': 'KMB',
@@ -285,8 +303,8 @@ void main() {
 
       final repo = TransitRepository(dbMgr);
       final graph = RoutingGraph(
-        stops: const {
-          'S1': RoutingStop(
+        stops: const [
+          RoutingStop(
             stopUid: 'S1',
             operatorCode: 'KMB',
             mode: 'bus',
@@ -296,7 +314,7 @@ void main() {
             lat: 22.3820,
             lon: 114.1880,
           ),
-          'S2': RoutingStop(
+          RoutingStop(
             stopUid: 'S2',
             operatorCode: 'KMB',
             mode: 'bus',
@@ -306,7 +324,7 @@ void main() {
             lat: 22.3730,
             lon: 114.1780,
           ),
-          'S3': RoutingStop(
+          RoutingStop(
             stopUid: 'S3',
             operatorCode: 'KMB',
             mode: 'bus',
@@ -316,24 +334,22 @@ void main() {
             lat: 22.3049,
             lon: 114.1716,
           ),
-        },
-        routes: const {},
-        stopToRoutes: const {},
-        stopGroups: const {},
-        stopToGroups: const {},
+        ],
+        routes: const [],
+        routeStops: const [],
       );
 
       // Deliberately populate ALL legs with English labels to prove _zhStopLabel resolves nameZh.
       const itinerary = JourneyItinerary(
         legs: [
           WalkLeg(
-            kind: WalkKind.access,
             fromId: 'ORIG_EN',
             fromLabel: 'English Walk Origin',
             toId: 'S1',
             toLabel: 'Sha Tin Central',
             distanceMeters: 180,
             durationSec: 150,
+            distanceSource: WalkDistanceSource.estimated,
           ),
           TransitLeg(
             routeUid: 'KMB:81:O:1',

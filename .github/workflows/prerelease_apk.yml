@@ -1,0 +1,177 @@
+name: Prerelease Signed Test APK (arm64-v8a)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: "Exact commit SHA to build"
+        type: string
+        required: true
+        default: "073c570"
+      release_tag:
+        description: "GitHub prerelease tag"
+        type: string
+        required: true
+        default: "apk-ui-all-073c570"
+      build_name:
+        description: "Android versionName (does not modify pubspec.yaml)"
+        type: string
+        required: true
+        default: "0.1.3"
+      build_number:
+        description: "Android versionCode (strictly higher than installed 0.1.3+10)"
+        type: string
+        required: true
+        default: "11"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prerelease-apk
+  cancel-in-progress: false
+
+jobs:
+  build_prerelease_apk:
+    name: Build, Sign, Verify & Publish Prerelease arm64-v8a APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout exact target commit
+        uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          ref: ${{ inputs.target_sha }}
+
+      - name: Confirm checked-out commit and release tag availability
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "BUILT_SHA=$(git rev-parse HEAD)"
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "ERROR: Prerelease tag ${RELEASE_TAG} already exists." >&2
+            exit 1
+          fi
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Decode release keystore to RUNNER_TEMP (fail-closed)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          MISSING=()
+          [ -z "${ANDROID_KEYSTORE_BASE64}" ] && MISSING+=("ANDROID_KEYSTORE_BASE64")
+          [ -z "${ANDROID_KEYSTORE_PASSWORD}" ] && MISSING+=("ANDROID_KEYSTORE_PASSWORD")
+          [ -z "${ANDROID_KEY_ALIAS}" ] && MISSING+=("ANDROID_KEY_ALIAS")
+          [ -z "${ANDROID_KEY_PASSWORD}" ] && MISSING+=("ANDROID_KEY_PASSWORD")
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "ERROR: Missing required signing secrets: ${MISSING[*]}" >&2
+            exit 1
+          fi
+          KS_PATH="${RUNNER_TEMP}/hophk-release.jks"
+          rm -f "${KS_PATH}"
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KS_PATH}"
+          chmod 600 "${KS_PATH}"
+          echo "ANDROID_KEYSTORE_PATH=${KS_PATH}" >> "${GITHUB_ENV}"
+
+      - name: Build signed arm64-v8a release APK
+        working-directory: app
+        env:
+          REQUIRE_RELEASE_SIGNING: "true"
+          BUILD_NAME: ${{ inputs.build_name }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter build apk --release --target-platform android-arm64 \
+            --build-name="${BUILD_NAME}" \
+            --build-number="${BUILD_NUMBER}"
+
+      - name: Verify apksigner & compute SHA-256
+        env:
+          BUILD_NAME: ${{ inputs.build_name }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          TARGET_SHA: ${{ inputs.target_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/hophk_prerelease_apk"
+          rm -rf "${OUT_DIR}"
+          mkdir -p "${OUT_DIR}"
+
+          SRC="app/build/app/outputs/flutter-apk/app-release.apk"
+          if [ ! -f "${SRC}" ]; then
+            echo "ERROR: Missing expected APK: ${SRC}" >&2
+            exit 1
+          fi
+          APK_NAME="hophk-ui-all-${TARGET_SHA}-${BUILD_NAME}+${BUILD_NUMBER}-arm64-v8a.apk"
+          DST="${OUT_DIR}/${APK_NAME}"
+          cp "${SRC}" "${DST}"
+
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n1)"
+          CERT_OUT="$("${APKSIGNER}" verify --verbose --print-certs "${DST}")"
+          echo "=== apksigner verify PASS: ${APK_NAME} ==="
+          echo "${CERT_OUT}" | grep -E "Verifies|Signer #1 certificate DN|Signer #1 certificate SHA-256"
+          if echo "${CERT_OUT}" | grep -q "CN=Android Debug"; then
+            echo "ERROR: Refusing prerelease signed with Android Debug key!" >&2
+            exit 1
+          fi
+
+          SIZE_BYTES="$(stat -c%s "${DST}")"
+          echo "APK_SIZE_BYTES=${SIZE_BYTES}"
+          (cd "${OUT_DIR}" && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
+          cat "${OUT_DIR}/${APK_NAME}.sha256"
+          echo "APK_PATH=${DST}" >> "${GITHUB_ENV}"
+          echo "SHA_PATH=${OUT_DIR}/${APK_NAME}.sha256" >> "${GITHUB_ENV}"
+
+      - name: Clean up temporary keystore from runner (always)
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          KS_PATH="${RUNNER_TEMP}/hophk-release.jks"
+          if [ -f "${KS_PATH}" ]; then
+            shred -u "${KS_PATH}" 2>/dev/null || rm -f "${KS_PATH}"
+            echo "Temporary keystore removed."
+          fi
+
+      - name: Publish GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          TARGET_SHA: ${{ inputs.target_sha }}
+          BUILD_NAME: ${{ inputs.build_name }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "${RELEASE_TAG}" \
+            "${APK_PATH}" \
+            "${SHA_PATH}" \
+            --prerelease \
+            --target "${TARGET_SHA}" \
+            --title "HopHK Transit Prerelease ${RELEASE_TAG} (UI-ALL S24 Test)" \
+            --notes "Signed arm64-v8a prerelease test APK built from exact commit ${TARGET_SHA} for S24 in-place upgrade over app-v0.1.3+10. versionName=${BUILD_NAME}, versionCode=${BUILD_NUMBER}. No data publish, no latest.json change, no pubspec.yaml version bump."

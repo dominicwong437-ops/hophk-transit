@@ -251,7 +251,7 @@ RouteServiceStatusResult computeRouteServiceStatus({
     }
     return RouteServiceStatusResult(
       tone: ServiceStatusTone.normal,
-      copy: matchedMin != null ? '約 $matchedMin 分鐘一班' : (firstHhMm != null && lastHhMm != null ? '$firstHhMm-$lastHhMm' : ''),
+      copy: matchedMin != null ? '約 $matchedMin 分鐘一班' : '暫無班次資料',
     );
   }
 

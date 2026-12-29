@@ -13,6 +13,7 @@ import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
 import '../map/offline_ped_graph_manager.dart';
 import '../map/route_shape.dart';
+import '../places/smart_search_utils.dart';
 import 'route_service_status.dart';
 import 'theme/hophk_theme.dart';
 import 'timeline_formatters.dart';

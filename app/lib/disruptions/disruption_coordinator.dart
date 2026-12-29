@@ -31,6 +31,8 @@ class DisruptionCoordinator {
 
   static const String defaultFeedUrl =
       'https://www.td.gov.hk/en/special_news/trafficnews.xml';
+  static const String fallbackFeedUrl =
+      'https://www.td.gov.hk/tc/special_news/trafficnews.xml';
   static const String userAgent = 'HopHK-Transit/0.1 (Tier-A traffic news)';
 
   final bool _ownsClient;
@@ -72,13 +74,34 @@ class DisruptionCoordinator {
 
     _lastFetchAttemptUtc = nowUtc;
     try {
-      final resp = await _client.get(
-        Uri.parse(feedUrl),
-        headers: const {
-          'Accept': 'application/xml, text/xml',
-          'User-Agent': userAgent,
-        },
-      ).timeout(timeout);
+      http.Response resp;
+      try {
+        resp = await _client.get(
+          Uri.parse(feedUrl),
+          headers: const {
+            'Accept': 'application/xml, text/xml',
+            'User-Agent': userAgent,
+          },
+        ).timeout(timeout);
+        if (resp.statusCode != 200 && feedUrl == defaultFeedUrl) {
+          resp = await _client.get(
+            Uri.parse(fallbackFeedUrl),
+            headers: const {
+              'Accept': 'application/xml, text/xml',
+              'User-Agent': userAgent,
+            },
+          ).timeout(timeout);
+        }
+      } catch (_) {
+        if (feedUrl != defaultFeedUrl) rethrow;
+        resp = await _client.get(
+          Uri.parse(fallbackFeedUrl),
+          headers: const {
+            'Accept': 'application/xml, text/xml',
+            'User-Agent': userAgent,
+          },
+        ).timeout(timeout);
+      }
 
       if (resp.statusCode != 200) {
         _cached = DisruptionSnapshot.empty(nowUtc, isOfflineOrError: true);

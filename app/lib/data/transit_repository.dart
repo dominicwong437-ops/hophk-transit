@@ -1078,7 +1078,7 @@ class TransitRepository {
   }
 
   /// Loads the [RouteStopEntry] and optional [FirstLastInfo] rows for opening
-  /// `StopEtaScreen` directly from a nearby pole's serving-route list.
+  /// Unified `RouteDetailScreen` context from a nearby pole's serving-route list.
   Future<(RouteStopEntry, List<FirstLastInfo>)?> getRouteStopEtaContext(
     String routeUid,
     String stopUid,

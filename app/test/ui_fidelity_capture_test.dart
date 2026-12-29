@@ -22,7 +22,6 @@ import 'package:hophk_transit/ui/route_detail_screen.dart';
 import 'package:hophk_transit/ui/route_search_screen.dart';
 import 'package:hophk_transit/ui/route_service_status.dart';
 import 'package:hophk_transit/ui/settings_screen.dart';
-import 'package:hophk_transit/ui/stop_eta_screen.dart';
 import 'package:hophk_transit/ui/theme/hophk_theme.dart';
 import 'package:hophk_transit/ui/traffic_news_screen.dart';
 import 'package:hophk_transit/ui/widgets/bbi_query_sheet.dart';
@@ -320,14 +319,6 @@ void main() {
             alignment: Alignment.bottomCenter,
             child: BbiQuerySheet(routeCode: '81', operatorCode: 'KMB'),
           ),
-        ),
-        'stop_eta': StopEtaScreen(
-          route: r81,
-          stopEntry: detail.stops.first,
-          etaCoordinator: etaCoord,
-          firstLast: detail.firstLast,
-          nowFn: () => now,
-          autoRefreshInterval: Duration.zero,
         ),
         'planner': JourneyPlannerScreen(
           databaseManager: dbManager,

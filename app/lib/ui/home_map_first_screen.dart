@@ -15,7 +15,6 @@ import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
 import '../map/offline_pmtiles_theme.dart';
 import 'route_detail_screen.dart';
-import 'stop_eta_screen.dart';
 import 'theme/hophk_theme.dart';
 import 'timeline_formatters.dart';
 import 'widgets/operator_badge.dart';
@@ -618,15 +617,16 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                             item: item,
                             onTap: () => Navigator.of(context).push(
                               MaterialPageRoute<void>(
-                                builder: (_) => StopEtaScreen(
-                                  route: item.route,
-                                  stopEntry: RouteStopEntry(
-                                    routeUid: item.route.routeUid,
-                                    seq: 1,
-                                    hasEta: item.isLive,
-                                    stop: item.stop,
-                                  ),
+                                builder: (_) => RouteDetailScreen(
+                                  initialRouteUid: item.route.routeUid,
+                                  selectedStopUid: item.stop.stopUid,
+                                  repository: widget.repository,
                                   etaCoordinator: widget.etaCoordinator,
+                                  offlineMapManager: widget.offlineMapManager,
+                                  locationProvider: widget.locationProvider,
+                                  onSetPlannerOrigin: widget.onSetPlannerOrigin,
+                                  onSetPlannerDestination:
+                                      widget.onSetPlannerDestination,
                                 ),
                               ),
                             ),

@@ -5,13 +5,13 @@ import '../data/app_preferences.dart';
 import '../data/models.dart';
 import '../data/transit_repository.dart';
 import '../eta/eta_coordinator.dart';
+import '../eta/eta_models.dart';
 import '../eta/tram_ferry_mappings.dart';
 import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
 import '../map/offline_ped_graph_manager.dart';
 import '../map/route_shape.dart';
 import 'route_service_status.dart';
-import 'stop_eta_screen.dart';
 import 'theme/hophk_theme.dart';
 import 'timeline_formatters.dart';
 import 'widgets/bbi_query_sheet.dart';
@@ -19,19 +19,46 @@ import 'widgets/operator_badge.dart';
 import 'widgets/route_shape_map_card.dart';
 import 'widgets/ui_state_views.dart';
 
-/// Page 3: Route Detail (UI-ALL-1).
+/// Returns `true` when [route] represents a circular transit service.
+bool isCircularRoute(TransitRoute route) {
+  final b = route.bound.trim().toUpperCase();
+  if (b == 'C') return true;
+  final combined =
+      '${route.origZh} ${route.destZh} ${route.origEn} ${route.destEn}'
+          .toLowerCase();
+  return combined.contains('循環') || combined.contains('circular');
+}
+
+/// Formats a single [EtaResult] concisely for inline per-stop display.
+/// Returns `null` when no arrival entries exist.
+String? formatInlineStopEta(EtaResult? result) {
+  if (result == null || !result.hasArrivals) return null;
+  final labels = <String>[];
+  for (final e in result.entries.take(3)) {
+    final m = e.minutes;
+    if (m == null) continue;
+    labels.add(m <= 0 ? '即將' : '$m');
+  }
+  if (labels.isEmpty) return null;
+  if (labels.length == 1 && labels.first == '即將') return '即將';
+  return '${labels.join(' · ')} 分';
+}
+
+/// Single Unified Route Detail Page (BATCH B).
 ///
-/// Locked rules by Doll:
-/// - Top row: back chevron, official operator/MTR line pill + `往 XX`,
-///   favourite star ONLY (NO share button).
-/// - Second line: `ServiceStatusIndicator` + dynamic `營運日` copy computed
-///   from SQLite `first_last` + `frequency` (zero forbidden status words).
-/// - Slim blue `全程車費 $X.X` bar + `往返切換` + neutral `轉乘優惠 ›` entry pill
-///   directly under `RouteShapeMapCard` (NO count when unverified/empty).
-/// - Section-fare ONE-marker rule: inline amber `分段收費起點 · $X.X` divider bar
-///   between fare sections alongside per-stop fare column (no row pill).
-/// - Boarding (`上車`, green) and alighting (`落車`, purple) stop highlights
-///   when entered from Journey Planner (`planRoute`).
+/// Consolidates search, planner, home nearby-departures, nearby map, and
+/// favourites entries onto ONE unified page type with:
+/// - Header: back chevron, official operator/MTR line pill (GMB prefix
+///   stripped display-only) + `往 XX` (or circular icon + `循環線`),
+///   favourite star ONLY.
+/// - Status bar: `ServiceStatusIndicator` pure dot + Semantics + Tooltip and
+///   dynamic `營運日` copy (NO buttons under the status bar).
+/// - `RouteShapeMapCard` (forced LIGHT basemap).
+/// - Slim `全程車費` bar (`$X.X` or honest `車費未提供`), `往返切換`, and
+///   neutral `轉乘優惠 ›` pill (`BbiQuerySheet`).
+/// - Per-stop section fares + single amber `分段收費起點 · $X.X` divider.
+/// - Inline per-stop ETA right on each stop row (`X · Y 分` or honest
+///   `班次未提供`; zero navigation to a separate stop ETA page).
 class RouteDetailScreen extends StatefulWidget {
   const RouteDetailScreen({
     super.key,
@@ -39,6 +66,7 @@ class RouteDetailScreen extends StatefulWidget {
     required this.repository,
     required this.etaCoordinator,
     this.entrySource = RouteDetailEntrySource.searchRoute,
+    this.selectedStopUid,
     this.estimatedBoardTime,
     this.boardingStopUid,
     this.alightingStopUid,
@@ -60,6 +88,7 @@ class RouteDetailScreen extends StatefulWidget {
   final TransitRepository repository;
   final EtaCoordinator etaCoordinator;
   final RouteDetailEntrySource entrySource;
+  final String? selectedStopUid;
   final DateTime? estimatedBoardTime;
   final String? boardingStopUid;
   final String? alightingStopUid;
@@ -88,8 +117,13 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
   RouteDetail? _detail;
   RouteShape? _routeShape;
   int? _selectedStopSeq;
+  String? _pendingHeaderDest;
   bool _loading = true;
   String? _error;
+
+  int _etaGeneration = 0;
+  final Map<String, EtaResult> _stopEtas = <String, EtaResult>{};
+  final Set<String> _loadingEtas = <String>{};
 
   @override
   void initState() {
@@ -105,16 +139,32 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                 .map((e) => LatLng(e.stop.lat, e.stop.lon))
                 .toList(growable: false),
           );
+      _applyInitialSelectedStop(widget.initialDetail!);
       _loading = false;
+      _fetchEtasForStops(widget.initialDetail!);
     } else {
       _load();
     }
   }
 
+  void _applyInitialSelectedStop(RouteDetail detail) {
+    final targetUid = widget.selectedStopUid;
+    if (targetUid == null || targetUid.isEmpty) return;
+    for (final entry in detail.stops) {
+      if (entry.stop.stopUid == targetUid) {
+        _selectedStopSeq = entry.seq;
+        break;
+      }
+    }
+  }
+
   Future<void> _load() async {
+    final gen = ++_etaGeneration;
     setState(() {
       _loading = true;
       _error = null;
+      _stopEtas.clear();
+      _loadingEtas.clear();
     });
     try {
       final detail = await widget.repository.getRouteDetail(_currentRouteUid);
@@ -131,28 +181,121 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
           stopPoints: stopPoints,
         );
       }
-      if (!mounted) return;
+      if (!mounted || gen != _etaGeneration) return;
       setState(() {
         _detail = detail;
         _routeShape = resolvedShape;
+        _pendingHeaderDest = null;
+        if (detail != null && _selectedStopSeq == null) {
+          _applyInitialSelectedStop(detail);
+        }
         _loading = false;
         if (detail == null) {
           _error = '找不到此路線資料';
         }
       });
+      if (detail != null) {
+        _fetchEtasForStops(detail);
+      }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _etaGeneration) return;
       setState(() {
         _error = '載入路線失敗：$e';
+        _pendingHeaderDest = null;
         _loading = false;
       });
     }
   }
 
-  void _switchDirection(String routeUid) {
-    if (routeUid == _currentRouteUid) return;
-    _currentRouteUid = routeUid;
-    _selectedStopSeq = null;
+  bool _stopSupportsEta(TransitRoute route, RouteStopEntry entry) {
+    final op = route.operatorCode;
+    final stop = entry.stop;
+    return op == 'TRAM'
+        ? isTramEtaSupported(stop.stopCode)
+        : op == 'FERRY'
+            ? isFerryEtaSupported(
+                route.routeCode,
+                route.bound,
+                stopCode: stop.stopCode,
+              )
+            : (entry.hasEta && route.supportsLiveEta);
+  }
+
+  Future<void> _fetchSingleStopEta(
+    TransitRoute route,
+    RouteStopEntry entry,
+    int gen,
+  ) async {
+    final stop = entry.stop;
+    if (!_stopSupportsEta(route, entry)) return;
+    if (_loadingEtas.contains(stop.stopUid)) return;
+    setState(() {
+      _loadingEtas.add(stop.stopUid);
+    });
+    try {
+      final result = await widget.etaCoordinator.fetchEta(
+        EtaQuery(
+          operatorCode: route.operatorCode,
+          routeCode: route.routeCode,
+          bound: route.bound,
+          stopCode: stop.stopCode,
+          stopUid: stop.stopUid,
+          svcType: route.svcType,
+          hasEta: entry.hasEta,
+          seq: entry.seq,
+          origEn: route.origEn,
+          destEn: route.destEn,
+          origZh: route.origZh,
+          destZh: route.destZh,
+        ),
+      );
+      if (!mounted || gen != _etaGeneration) return;
+      setState(() {
+        _stopEtas[stop.stopUid] = result;
+        _loadingEtas.remove(stop.stopUid);
+      });
+    } catch (_) {
+      if (!mounted || gen != _etaGeneration) return;
+      setState(() {
+        _loadingEtas.remove(stop.stopUid);
+      });
+    }
+  }
+
+  void _fetchEtasForStops(RouteDetail detail) {
+    final gen = _etaGeneration;
+    final route = detail.route;
+    // Prioritize selected / boarding stop first, then remaining ETA-capable stops.
+    final prioritized = <RouteStopEntry>[];
+    final rest = <RouteStopEntry>[];
+    for (final entry in detail.stops) {
+      if (!_stopSupportsEta(route, entry)) continue;
+      if (entry.seq == _selectedStopSeq ||
+          entry.stop.stopUid == widget.selectedStopUid ||
+          entry.stop.stopUid == widget.boardingStopUid) {
+        prioritized.add(entry);
+      } else {
+        rest.add(entry);
+      }
+    }
+    final queue = [...prioritized, ...rest.take(12)];
+    for (final entry in queue) {
+      _fetchSingleStopEta(route, entry, gen);
+    }
+  }
+
+  void _switchDirection(TransitRoute targetSibling) {
+    if (targetSibling.routeUid == _currentRouteUid) return;
+    final nextDest = stripConcessionParenthetical(
+      targetSibling.destZh.isNotEmpty
+          ? targetSibling.destZh
+          : targetSibling.destEn,
+    );
+    setState(() {
+      _currentRouteUid = targetSibling.routeUid;
+      _selectedStopSeq = null;
+      _pendingHeaderDest = nextDest;
+    });
     _load();
   }
 
@@ -171,9 +314,13 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     final route = detail?.route;
     final isFav =
         route != null && (prefs?.isFavouriteRoute(route.routeUid) ?? false);
-    final destText = route == null
-        ? '路線詳情'
-        : '往 ${stripConcessionParenthetical(route.destZh.isNotEmpty ? route.destZh : route.destEn)}';
+    final circular = route != null && isCircularRoute(route);
+    final headerDest = _pendingHeaderDest ??
+        (route == null
+            ? ''
+            : stripConcessionParenthetical(
+                route.destZh.isNotEmpty ? route.destZh : route.destEn,
+              ));
 
     return Scaffold(
       backgroundColor: colors.surfaceBg,
@@ -196,18 +343,41 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                     compact: true,
                   ),
                   const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      destText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: colors.textPrimary,
+                  if (circular) ...[
+                    Icon(
+                      Icons.loop_rounded,
+                      key: const Key('route_detail_circular_icon'),
+                      size: 18,
+                      color: colors.textPrimary,
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        '循環線',
+                        key: const Key('route_detail_header_dest'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: colors.textPrimary,
+                        ),
                       ),
                     ),
-                  ),
+                  ] else
+                    Expanded(
+                      child: Text(
+                        '往 $headerDest',
+                        key: const Key('route_detail_header_dest'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                    ),
                 ],
               ),
         actions: [
@@ -307,6 +477,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
       );
     }
 
+    final circular = isCircularRoute(route);
     final destText = stripConcessionParenthetical(
       route.destZh.isNotEmpty ? route.destZh : route.destEn,
     );
@@ -329,6 +500,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
       padding: const EdgeInsets.only(bottom: 28),
       children: [
         // Second line: 4-state indicator (dot-only) + dynamic service-day copy.
+        // Zero buttons under the status bar (BATCH B locked rule).
         Container(
           color: colors.cardSurface,
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
@@ -357,8 +529,6 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
             ],
           ),
         ),
-        if (detail.siblingDirections.length > 1)
-          _buildDirectionBar(detail, colors),
         if (_routeShape != null)
           RouteShapeMapCard(
             shape: _routeShape!,
@@ -372,59 +542,61 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                 AppPreferencesScope.maybeOf(context)?.gpsEnabled ?? true,
             boardingStopUid: widget.boardingStopUid,
             alightingStopUid: widget.alightingStopUid,
-            fullscreenTitle:
-                '${stripGmbRegionPrefix(route.operatorCode, route.routeCode)} · 往 $destText',
+            fullscreenTitle: circular
+                ? '${stripGmbRegionPrefix(route.operatorCode, route.routeCode)} · 循環線'
+                : '${stripGmbRegionPrefix(route.operatorCode, route.routeCode)} · 往 $destText',
           ),
-        // Below map: slim blue 全程車費 bar + 往返切換 + neutral 轉乘優惠 › pill.
+        // Below map: slim 全程車費 bar + 往返切換 + neutral 轉乘優惠 › pill.
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (fullFareCents != null)
-                Container(
-                  key: const Key('route_detail_full_fare_bar'),
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: infoBarBg,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: infoBarBorder),
-                  ),
-                  child: Row(
-                    children: [
-                      Text(
-                        '全程車費',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: infoBarFg,
-                        ),
-                      ),
-                      const Spacer(),
-                      Text(
-                        '\$${(fullFareCents / 100).toStringAsFixed(1)}',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: infoBarFg,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
+              Container(
+                key: const Key('route_detail_full_fare_bar'),
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
                 ),
+                decoration: BoxDecoration(
+                  color: infoBarBg,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: infoBarBorder),
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      '全程車費',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: infoBarFg,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      fullFareCents != null
+                          ? '\$${(fullFareCents / 100).toStringAsFixed(1)}'
+                          : '車費未提供',
+                      key: const Key('route_detail_full_fare_value'),
+                      style: TextStyle(
+                        fontSize: fullFareCents != null ? 15 : 13,
+                        fontWeight: FontWeight.w800,
+                        color: infoBarFg,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               Row(
                 children: [
-                  if (nextSibling != null) ...[
+                  if (nextSibling != null && !circular) ...[
                     Expanded(
                       child: OutlinedButton.icon(
                         key: const Key('route_detail_reverse_btn'),
-                        onPressed: () =>
-                            _switchDirection(nextSibling.routeUid),
+                        onPressed: () => _switchDirection(nextSibling),
                         icon: Icon(
                           Icons.swap_horiz_rounded,
                           size: 16,
@@ -521,50 +693,6 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     );
   }
 
-  Widget _buildDirectionBar(RouteDetail detail, HopHkColors colors) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        color: colors.surfaceBg,
-        border: Border(
-          top: BorderSide(color: colors.cardBorder),
-          bottom: BorderSide(color: colors.cardBorder),
-        ),
-      ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: detail.siblingDirections.map((sib) {
-            final selected = sib.routeUid == detail.route.routeUid;
-            final dest = sib.destZh.isNotEmpty ? sib.destZh : sib.destEn;
-            return Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: ChoiceChip(
-                selected: selected,
-                showCheckmark: false,
-                selectedColor: colors.selectedBg,
-                backgroundColor: Colors.transparent,
-                side: BorderSide(
-                  color: selected ? colors.selectedBg : colors.cardBorder,
-                ),
-                label: Text(
-                  '往 $dest',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: selected ? colors.selectedFg : colors.textSecondary,
-                  ),
-                ),
-                onSelected: (_) => _switchDirection(sib.routeUid),
-              ),
-            );
-          }).toList(),
-        ),
-      ),
-    );
-  }
-
   Widget _buildStopTile(
     RouteDetail detail,
     RouteStopEntry entry,
@@ -574,16 +702,6 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final stop = entry.stop;
-    final op = detail.route.operatorCode;
-    final hasLiveEta = op == 'TRAM'
-        ? isTramEtaSupported(stop.stopCode)
-        : op == 'FERRY'
-            ? isFerryEtaSupported(
-                detail.route.routeCode,
-                detail.route.bound,
-                stopCode: stop.stopCode,
-              )
-            : (entry.hasEta && detail.route.supportsLiveEta);
 
     final isBoarding = widget.boardingStopUid != null &&
         stop.stopUid == widget.boardingStopUid;
@@ -618,10 +736,18 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
         ? const Color(0xFF0F172A)
         : Colors.white;
 
-    final etaColors = HopHkTheme.etaChipColorsOf(
-      context,
-      hasLiveEta ? EtaTrustStyle.live : EtaTrustStyle.offline,
-    );
+    final etaResult = _stopEtas[stop.stopUid];
+    final isLoadingEta = _loadingEtas.contains(stop.stopUid);
+    final inlineEtaText = formatInlineStopEta(etaResult);
+    final etaTrustStyle = inlineEtaText != null
+        ? (etaResult!.isStale || etaResult.status == EtaStatus.stale
+            ? EtaTrustStyle.stale
+            : etaResult.status == EtaStatus.scheduled
+                ? EtaTrustStyle.scheduled
+                : EtaTrustStyle.live)
+        : EtaTrustStyle.offline;
+    final etaColors = HopHkTheme.etaChipColorsOf(context, etaTrustStyle);
+    final etaBadgeLabel = inlineEtaText ?? (isLoadingEta ? '載入中…' : '班次未提供');
 
     final title = stripConcessionParenthetical(
       stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn,
@@ -629,19 +755,6 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     final subtitle = stop.nameEn.isNotEmpty && stop.nameEn != stop.nameZh
         ? stripConcessionParenthetical(stop.nameEn)
         : '';
-
-    void openStopEta() {
-      Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => StopEtaScreen(
-            route: detail.route,
-            stopEntry: entry,
-            etaCoordinator: widget.etaCoordinator,
-            firstLast: detail.firstLast,
-          ),
-        ),
-      );
-    }
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -651,7 +764,13 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
         borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
         child: InkWell(
           borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
-          onTap: () => setState(() => _selectedStopSeq = entry.seq),
+          onTap: () {
+            setState(() => _selectedStopSeq = entry.seq);
+            if (!_stopEtas.containsKey(stop.stopUid) &&
+                !_loadingEtas.contains(stop.stopUid)) {
+              _fetchSingleStopEta(detail.route, entry, _etaGeneration);
+            }
+          },
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
@@ -738,6 +857,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                       const SizedBox(width: 6),
                       Text(
                         '\$${(stopFareCents / 100).toStringAsFixed(1)}',
+                        key: Key('route_detail_stop_fare_${entry.seq}'),
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w600,
@@ -747,57 +867,37 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                       ),
                     ],
                     const SizedBox(width: 6),
-                    InkWell(
-                      key: Key('route_detail_open_eta_${entry.seq}'),
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: openStopEta,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 2,
-                          vertical: 4,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: etaColors.background,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    hasLiveEta
-                                        ? Icons.sensors
-                                        : Icons.schedule_rounded,
-                                    size: 12,
-                                    color: etaColors.foreground,
-                                  ),
-                                  const SizedBox(width: 3),
-                                  Text(
-                                    hasLiveEta ? '即時' : '班次',
-                                    style: TextStyle(
-                                      color: etaColors.foreground,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                    Container(
+                      key: Key('route_detail_inline_eta_${entry.seq}'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: etaColors.background,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            inlineEtaText != null
+                                ? Icons.sensors
+                                : Icons.schedule_rounded,
+                            size: 12,
+                            color: etaColors.foreground,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            etaBadgeLabel,
+                            style: TextStyle(
+                              color: etaColors.foreground,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: const [FontFeature.tabularFigures()],
                             ),
-                            const SizedBox(width: 2),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              size: 18,
-                              color: colors.textMuted,
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ],

@@ -22,7 +22,7 @@ import 'package:hophk_transit/eta/eta_coordinator.dart';
 import 'package:hophk_transit/map/location_provider.dart';
 import 'package:hophk_transit/map/stop_clusterer.dart';
 import 'package:hophk_transit/ui/nearby_map_screen.dart';
-import 'package:hophk_transit/ui/stop_eta_screen.dart';
+import 'package:hophk_transit/ui/route_detail_screen.dart';
 import 'package:hophk_transit/ui/theme.dart';
 
 class _FakeLocationProvider implements LocationProvider {
@@ -545,7 +545,7 @@ void main() {
       await _settle(tester);
       expect(pickedDest?.stopUid, equals('FERRY:S7'));
 
-      // Reopen pole sheet and tap a serving route badge to open StopEtaScreen.
+      // Reopen pole sheet and tap a serving route badge to open unified RouteDetailScreen.
       await tester.tap(find.byKey(const Key('nearby_stop_tile_FERRY:S7')));
       await _settle(tester);
       final routeBadge = find.byKey(
@@ -554,7 +554,7 @@ void main() {
       expect(routeBadge, findsOneWidget);
       await tester.tap(routeBadge);
       await _settle(tester);
-      expect(find.byType(StopEtaScreen), findsOneWidget);
+      expect(find.byType(RouteDetailScreen), findsOneWidget);
 
       // Navigate back and test permission-denied GPS button fallback.
       await tester.pageBack();

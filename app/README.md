@@ -21,7 +21,7 @@ Offline-first Hong Kong transit companion built on strict **Tier-A** open data (
 - **Live Tier-A ETA adapters (`lib/eta/`):** `KMB/LWB`, `CTB` (incl. joint-op `KMB+CTB`/`LWB+CTB`), `NLB`, `GMB`, `MTR/AEL`, `LRT`, `MTR_BUS`.
 - **Static-only operators (`has_eta == 0`):** `TRAM`, `FERRY`, `LRTFeeder` short-circuit immediately to `EtaStatus.staticOnly` with zero HTTP requests. No HKKF, Fortune Ferry, or TRAM ETA endpoints exist.
 - **Resilience & labels:** Per-request timeout, per-operator fault isolation in `EtaCoordinator`, and explicit `Live`, `Scheduled`, `Stale`, `Static Only`, `No Service`, and `Error` badges.
-- **UI (`lib/ui/`):** FTS5 (`stop_fts`) + HK normalized `stop_alias` route search (`RouteSearchScreen`), direction switcher & stop list (`RouteDetailScreen`), and stop ETA view (`StopEtaScreen`).
+- **UI (`lib/ui/`):** FTS5 (`stop_fts`) + HK normalized `stop_alias` route search (`RouteSearchScreen`) and unified route detail with inline per-stop ETA & fare stages (`RouteDetailScreen`).
 
 ## Commands
 

@@ -7,7 +7,7 @@ import 'package:hophk_transit/data/transit_repository.dart';
 import 'package:hophk_transit/eta/eta_coordinator.dart';
 import 'package:hophk_transit/eta/eta_models.dart';
 import 'package:hophk_transit/ui/home_map_first_screen.dart';
-import 'package:hophk_transit/ui/stop_eta_screen.dart';
+import 'package:hophk_transit/ui/route_detail_screen.dart';
 import 'package:hophk_transit/ui/theme/hophk_theme.dart';
 import 'package:hophk_transit/ui/widgets/bbi_query_sheet.dart';
 import 'package:hophk_transit/ui/widgets/itinerary_card.dart';
@@ -192,7 +192,7 @@ void main() {
       expect(find.text('往 華富（中）'), findsOneWidget);
     });
 
-    testWidgets('StopEtaScreen Hero Countdown in Dark Mode shows large minutes, 預計 HH:MM 到站, 查看整條路線, zero Stop code:', (tester) async {
+    testWidgets('Unified RouteDetailScreen in Dark Mode renders inline per-stop ETA and zero Stop code:', (tester) async {
       final now = DateTime.utc(2026, 12, 28, 2, 0);
       final coord = _StubEtaCoordinator(
         EtaResult(
@@ -202,11 +202,13 @@ void main() {
           dataTimestamp: now,
           entries: [
             EtaEntry(
+              minutes: 5,
               etaTime: now.add(const Duration(minutes: 5)),
               destinationZh: '佐敦',
               destinationEn: 'Jordan',
             ),
             EtaEntry(
+              minutes: 14,
               etaTime: now.add(const Duration(minutes: 14)),
               destinationZh: '佐敦',
               destinationEn: 'Jordan',
@@ -214,32 +216,37 @@ void main() {
           ],
         ),
       );
+      final route = _sampleRoute();
+      final stop = _sampleStop();
 
       await tester.pumpWidget(
         MaterialApp(
           theme: HopHkTheme.darkTheme(),
-          home: StopEtaScreen(
-            route: _sampleRoute(),
-            stopEntry: RouteStopEntry(
-              routeUid: 'KMB:81:O:1',
-              seq: 1,
-              hasEta: true,
-              stop: _sampleStop(),
-            ),
+          home: RouteDetailScreen(
+            initialRouteUid: route.routeUid,
+            repository: TransitRepository(DatabaseManager()),
             etaCoordinator: coord,
             nowFn: () => now,
-            autoRefreshInterval: Duration.zero,
+            initialDetail: RouteDetail(
+              route: route,
+              stops: [
+                RouteStopEntry(
+                  routeUid: route.routeUid,
+                  seq: 1,
+                  hasEta: true,
+                  stop: stop,
+                ),
+              ],
+              firstLast: const [],
+              siblingDirections: const [],
+            ),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('stop_eta_hero_card')), findsOneWidget);
-      expect(find.text('5'), findsOneWidget);
-      expect(find.text('分鐘'), findsOneWidget);
-      expect(find.text('預計 10:05 到站'), findsOneWidget);
-      expect(find.byKey(const Key('stop_eta_view_route_button')), findsOneWidget);
-      expect(find.text('查看整條路線'), findsOneWidget);
+      expect(find.byKey(const Key('route_detail_inline_eta_1')), findsOneWidget);
+      expect(find.text('5 · 14 分'), findsOneWidget);
       expect(find.textContaining('Stop code:'), findsNothing);
     });
 

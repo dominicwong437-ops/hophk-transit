@@ -30,7 +30,7 @@ import '../map/offline_map_manager.dart';
 import '../map/stop_clusterer.dart';
 import '../places/place_models.dart';
 import '../places/place_search_service.dart';
-import 'stop_eta_screen.dart';
+import 'route_detail_screen.dart';
 import 'theme.dart';
 import 'timeline_formatters.dart';
 import 'widgets/operator_badge.dart';
@@ -495,19 +495,17 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
   }
 
   Future<void> _openStopEta(TransitStop stop, TransitRoute route) async {
-    final ctx = await widget.repository.getRouteStopEtaContext(
-      route.routeUid,
-      stop.stopUid,
-    );
-    if (!mounted || ctx == null) return;
-    final (entry, firstLast) = ctx;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => StopEtaScreen(
-          route: route,
-          stopEntry: entry,
+        builder: (_) => RouteDetailScreen(
+          initialRouteUid: route.routeUid,
+          selectedStopUid: stop.stopUid,
+          repository: widget.repository,
           etaCoordinator: widget.etaCoordinator,
-          firstLast: firstLast,
+          offlineMapManager: widget.offlineMapManager,
+          locationProvider: widget.locationProvider,
+          onSetPlannerOrigin: widget.onSetPlannerOrigin,
+          onSetPlannerDestination: widget.onSetPlannerDestination,
         ),
       ),
     );

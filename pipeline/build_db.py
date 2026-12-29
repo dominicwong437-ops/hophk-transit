@@ -48,6 +48,7 @@ from pipeline.etl.kmb_lwb import load_kmb_lwb_to_sqlite
 from pipeline.etl.mtr import load_mtr_x4_to_sqlite
 from pipeline.etl.nlb import load_nlb_to_sqlite
 from pipeline.etl.td_gtfs import load_gtfs_to_sqlite
+from pipeline.etl.td_gtfs_fares import apply_td_gtfs_fares_to_sqlite
 from pipeline.etl.tram_ferry import load_tram_ferry_to_sqlite
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -1312,6 +1313,25 @@ def build_database(
                 """,
                 (mod_name, dv, built_at, rc),
             )
+
+        # DATA-1-fix: Populate compact Tier-A TD GTFS boarding fares into `fare_stage`
+        # for KMB/LWB/CTB/joint-op/GMB/LRTFeeder/MTR_BUS after all core route &
+        # route_stop tables are finalized (never clobbers NLB/TRAM/FERRY fares).
+        gtfs_en_dir = fixtures_dir / "gtfs_en"
+        fare_rep = apply_td_gtfs_fares_to_sqlite(conn, gtfs_en_dir)
+        fare_rows_inserted = int(fare_rep.get("inserted_rows", 0))
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+            VALUES (?, ?, ?, ?, 0)
+            """,
+            ("td_gtfs_fares", dv, built_at, fare_rows_inserted),
+        )
+        print(
+            f"[build_db] td_gtfs_fares inserted_rows={fare_rows_inserted} "
+            f"exceptions={sum(len(v) for v in (fare_rep.get('exceptions') or {}).values())}",
+            flush=True,
+        )
 
         eff_overrides = curated_overrides
         if eff_overrides is None:

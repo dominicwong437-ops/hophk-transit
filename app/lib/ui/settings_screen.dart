@@ -1086,6 +1086,8 @@ class AboutLicencesScreen extends StatelessWidget {
                   ),
                   SizedBox(height: 6),
                   Text(kRouteShapeAttribution),
+                  const SizedBox(height: 6),
+                  const Text('地政總署三維行人路網'),
                   SizedBox(height: 8),
                   Text(kMtrExitAttribution),
                 ],

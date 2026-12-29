@@ -189,7 +189,7 @@ def apply_td_gtfs_fares_to_sqlite(
         lambda: {"covered": 0, "total": 0, "stages": 0}
     )
     exceptions: dict[str, list[dict[str, str]]] = collections.defaultdict(list)
-    lrt_feeder_fares_by_code: dict[str, list[tuple[int, int]]] = {}
+    lrt_feeder_fares_by_code_bound: dict[tuple[str, str], list[tuple[int, int]]] = {}
 
     for uid, op, rc, bound, gid, max_seq in routes:
         by_op[op]["total"] += 1
@@ -204,10 +204,8 @@ def apply_td_gtfs_fares_to_sqlite(
             exceptions[op].append({"route_uid": uid, "reason": "null_gtfs_id"})
             continue
         bseq = _bound_seq_for_bound(bound)
+        # Fail closed on missing bound: NO silent opposite-bound fallback.
         stages = compressed_by_rb.get((str(gid), bseq))
-        if not stages:
-            alt = "2" if bseq == "1" else "1"
-            stages = compressed_by_rb.get((str(gid), alt))
         if not stages:
             exceptions[op].append(
                 {"route_uid": uid, "reason": f"missing_gtfs_fare:{gid}:{bseq}"}
@@ -225,9 +223,9 @@ def apply_td_gtfs_fares_to_sqlite(
         by_op[op]["covered"] += 1
         by_op[op]["stages"] += len(stages)
         if op == "LRTFeeder" and rc:
-            lrt_feeder_fares_by_code.setdefault(str(rc).strip(), stages)
+            lrt_feeder_fares_by_code_bound.setdefault((str(rc).strip(), bseq), stages)
 
-    if include_mtr_bus_from_lrt_feeder and lrt_feeder_fares_by_code:
+    if include_mtr_bus_from_lrt_feeder and lrt_feeder_fares_by_code_bound:
         mb_routes = conn.execute(
             """
             SELECT r.route_uid, r.route_code, r.bound,
@@ -237,7 +235,7 @@ def apply_td_gtfs_fares_to_sqlite(
             ORDER BY r.route_uid
             """
         ).fetchall()
-        for uid, rc, _bound, max_seq in mb_routes:
+        for uid, rc, bound, max_seq in mb_routes:
             by_op["MTR_BUS"]["total"] += 1
             if uid in existing_routes:
                 by_op["MTR_BUS"]["covered"] += 1
@@ -245,14 +243,15 @@ def apply_td_gtfs_fares_to_sqlite(
             if max_seq < 1:
                 exceptions["MTR_BUS"].append({"route_uid": uid, "reason": "zero_stops"})
                 continue
+            bseq = _bound_seq_for_bound(bound)
             matched_stages: list[tuple[int, int]] | None = None
             for cand in _mtr_bus_base_codes(str(rc or "")):
-                if cand in lrt_feeder_fares_by_code:
-                    matched_stages = lrt_feeder_fares_by_code[cand]
+                if (cand, bseq) in lrt_feeder_fares_by_code_bound:
+                    matched_stages = lrt_feeder_fares_by_code_bound[(cand, bseq)]
                     break
             if not matched_stages:
                 exceptions["MTR_BUS"].append(
-                    {"route_uid": uid, "reason": f"no_lrt_feeder_fare_match:{rc}"}
+                    {"route_uid": uid, "reason": f"no_lrt_feeder_fare_match:{rc}:{bseq}"}
                 )
                 continue
             clamped_max = max(max_seq, matched_stages[-1][0])

@@ -9,12 +9,13 @@ import '../../map/offline_map_manager.dart';
 import '../../map/offline_ped_graph_manager.dart';
 import '../../map/offline_pmtiles_theme.dart';
 import '../../map/offline_vector_map_adapter.dart';
+import '../../map/ped_route_service.dart';
 import '../../map/pedestrian_pathfinder.dart';
 import '../../places/smart_search_utils.dart';
 import '../theme/hophk_theme.dart';
 import '../timeline_formatters.dart';
 
-/// Label displayed when no offline pedestrian footpath path could be resolved.
+/// Label displayed when no actual pedestrian footpath path could be resolved.
 const String kWalkLegSchematicLabel = '示意步行方向';
 
 /// Label displayed when the route polyline follows actual CSDI footpaths.
@@ -63,15 +64,14 @@ bool canShowWalkLegMap({
   return true;
 }
 
-/// Full-screen 100% offline walk route map (UI-S4i).
+/// Full-screen walk route map with offline PMTiles basemap (zero online `TileLayer`).
 ///
-/// - Uses downloaded HK Protomaps `.pmtiles` with [buildDeclutteredProtomapsTheme]
-///   (zero shop/POI labels) when available; otherwise neutral offline grid
-///   (ZERO online `TileLayer`, ZERO external routing APIs).
-/// - Uses local A* routing over the optional offline CSDI pedestrian graph
-///   ([OfflinePedGraphManager] or injected [pathfinder]) to draw actual
-///   footpath geometry labelled `實際行人路路線`. Falls back cleanly to a
-///   dashed straight line labelled `示意步行方向`.
+/// - Resolves actual pedestrian footpath geometry lazily via optional local
+///   CSDI pedestrian graph ([OfflinePedGraphManager] / [pathfinder]) or
+///   LandsD PedRoute NAServer ([PedRouteService], `outSR=4326`, serialized,
+///   disk LRU + negative cache, anomaly-guarded).
+/// - Displays `地政總署三維行人路網` attribution when PedRoute resolves geometry.
+/// - Falls back honestly to a dashed straight line labelled `示意步行方向`.
 class WalkLegMapScreen extends StatefulWidget {
   const WalkLegMapScreen({
     super.key,
@@ -85,6 +85,7 @@ class WalkLegMapScreen extends StatefulWidget {
     this.offlineMapManager,
     this.offlinePedGraphManager,
     this.pathfinder,
+    this.pedRouteService,
   });
 
   final String fromLabel;
@@ -97,6 +98,7 @@ class WalkLegMapScreen extends StatefulWidget {
   final OfflineMapManager? offlineMapManager;
   final OfflinePedGraphManager? offlinePedGraphManager;
   final PedestrianPathfinder? pathfinder;
+  final PedRouteService? pedRouteService;
 
   @override
   State<WalkLegMapScreen> createState() => _WalkLegMapScreenState();
@@ -116,6 +118,7 @@ class WalkLegMapSheet extends StatelessWidget {
     this.offlineMapManager,
     this.offlinePedGraphManager,
     this.pathfinder,
+    this.pedRouteService,
   });
 
   final String fromLabel;
@@ -128,6 +131,7 @@ class WalkLegMapSheet extends StatelessWidget {
   final OfflineMapManager? offlineMapManager;
   final OfflinePedGraphManager? offlinePedGraphManager;
   final PedestrianPathfinder? pathfinder;
+  final PedRouteService? pedRouteService;
 
   @override
   Widget build(BuildContext context) {
@@ -142,6 +146,7 @@ class WalkLegMapSheet extends StatelessWidget {
       offlineMapManager: offlineMapManager,
       offlinePedGraphManager: offlinePedGraphManager,
       pathfinder: pathfinder,
+      pedRouteService: pedRouteService,
     );
   }
 }
@@ -151,6 +156,8 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
   LocalPmTilesVectorTileProvider? _pmTilesProvider;
   String? _loadedPmTilesPath;
   WalkPathResult? _resolvedPath;
+  bool _fromPedRoute = false;
+  int _resolveSeq = 0;
 
   @override
   void initState() {
@@ -173,6 +180,7 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
     }
     if (oldWidget.pathfinder != widget.pathfinder ||
         oldWidget.offlinePedGraphManager != widget.offlinePedGraphManager ||
+        oldWidget.pedRouteService != widget.pedRouteService ||
         oldWidget.start != widget.start ||
         oldWidget.end != widget.end) {
       _resolveFootpath();
@@ -209,6 +217,8 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
   }
 
   void _resolveFootpath() {
+    final seq = ++_resolveSeq;
+    _fromPedRoute = false;
     final directPf = widget.pathfinder;
     if (directPf != null) {
       _resolvedPath = directPf.findPath(widget.start, widget.end);
@@ -220,14 +230,42 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
       isActualFootpath: false,
     );
     final pedMgr = widget.offlinePedGraphManager;
-    if (pedMgr == null || !pedMgr.state.isReady) return;
-    unawaited(
-      pedMgr.loadPathfinder().then((pf) {
-        if (!mounted || pf == null) return;
-        final result = pf.findPath(widget.start, widget.end);
-        setState(() => _resolvedPath = result);
-      }),
+    final pedSvc = widget.pedRouteService ?? PedRouteService.shared;
+    if (pedMgr != null && pedMgr.state.isReady) {
+      unawaited(
+        pedMgr.loadPathfinder().then((pf) async {
+          if (!mounted || seq != _resolveSeq) return;
+          if (pf != null) {
+            final result = pf.findPath(widget.start, widget.end);
+            if (result.isActualFootpath) {
+              setState(() {
+                _resolvedPath = result;
+                _fromPedRoute = false;
+              });
+              return;
+            }
+          }
+          await _fetchPedRouteFallback(pedSvc, seq);
+        }),
+      );
+      return;
+    }
+    unawaited(_fetchPedRouteFallback(pedSvc, seq));
+  }
+
+  Future<void> _fetchPedRouteFallback(PedRouteService pedSvc, int seq) async {
+    final res = await pedSvc.fetchRoute(
+      widget.start,
+      widget.end,
+      expectedDistanceMeters: widget.distanceMeters.toDouble(),
     );
+    if (!mounted || seq != _resolveSeq) return;
+    if (res.fromPedRoute && res.path.isActualFootpath) {
+      setState(() {
+        _resolvedPath = res.path;
+        _fromPedRoute = true;
+      });
+    }
   }
 
   void _resetCompass() {
@@ -523,11 +561,14 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            isActual
-                                ? AppConfig.offlinePedGraphAttributionLabel
-                                : (usePmTiles
-                                    ? AppConfig.offlineMapAttributionLabel
-                                    : '離線網格底圖'),
+                            _fromPedRoute
+                                ? kPedRouteAttributionZh
+                                : (isActual
+                                    ? AppConfig.offlinePedGraphAttributionLabel
+                                    : (usePmTiles
+                                        ? AppConfig.offlineMapAttributionLabel
+                                        : '離線網格底圖')),
+                            key: const Key('walk_leg_attribution_text'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(

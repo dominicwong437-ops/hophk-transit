@@ -359,6 +359,16 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 kRouteShapeAttribution,
                 key: Key('planner_route_shape_attribution'),
               ),
+              SizedBox(height: 12),
+              Text(
+                '步行路線',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              SizedBox(height: 4),
+              Text(
+                '地政總署三維行人路網',
+                key: Key('planner_ped_route_attribution'),
+              ),
             ],
           ),
         ),

@@ -279,6 +279,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
   Future<void> _runGuardedEtaRefresh(
     RouteDetail detail, {
     required bool resetNonWindow,
+    bool fetchAllStops = false,
   }) async {
     if (_etaRefreshInFlight) return;
     _etaRefreshInFlight = true;
@@ -288,6 +289,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
         detail,
         gen: gen,
         resetNonWindow: resetNonWindow,
+        fetchAllStops: fetchAllStops,
       );
     } finally {
       if (mounted && gen == _etaGeneration) {
@@ -298,15 +300,19 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
     }
   }
 
-  /// Manual single-button refresh (Item 5): reloads ETA for window stops first,
-  /// clears tap-to-load state on remaining stops so window/tap-load rules remain
-  /// intact after refresh, and guards strictly against overlapping auto-refresh.
+  /// Manual single-button refresh (Batch K Item 2): reloads ETA for ALL
+  /// ETA-capable stops on the route (not only the initial 12-stop window),
+  /// while preserving generation and 60s auto-refresh overlap guards.
   Future<void> _refreshAllEtas() async {
     final detail = _detail;
     if (!mounted || detail == null) return;
     if (_etaRefreshInFlight) return;
     setState(() {});
-    await _runGuardedEtaRefresh(detail, resetNonWindow: true);
+    await _runGuardedEtaRefresh(
+      detail,
+      resetNonWindow: false,
+      fetchAllStops: true,
+    );
   }
 
   void _stopEtaRefreshTimer() {
@@ -434,6 +440,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
     RouteDetail detail, {
     int? gen,
     bool resetNonWindow = false,
+    bool fetchAllStops = false,
   }) async {
     final effectiveGen = gen ?? _etaGeneration;
     final route = detail.route;
@@ -443,46 +450,51 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
     ];
     if (capable.isEmpty) return;
 
-    // Locate center stop index (selected or boarding stop, else index 0).
-    var centerIdx = 0;
-    for (var i = 0; i < capable.length; i++) {
-      final entry = capable[i];
-      if (entry.seq == _selectedStopSeq ||
-          entry.stop.stopUid == widget.selectedStopUid ||
-          entry.stop.stopUid == widget.boardingStopUid) {
-        centerIdx = i;
-        break;
+    final List<RouteStopEntry> targets;
+    if (fetchAllStops) {
+      targets = capable;
+    } else {
+      // Locate center stop index (selected or boarding stop, else index 0).
+      var centerIdx = 0;
+      for (var i = 0; i < capable.length; i++) {
+        final entry = capable[i];
+        if (entry.seq == _selectedStopSeq ||
+            entry.stop.stopUid == widget.selectedStopUid ||
+            entry.stop.stopUid == widget.boardingStopUid) {
+          centerIdx = i;
+          break;
+        }
       }
+
+      const windowSize = kInitialEtaWindowSize;
+      final half = windowSize ~/ 2;
+      var start = centerIdx - half;
+      var end = start + windowSize;
+      if (start < 0) {
+        start = 0;
+        end = windowSize < capable.length ? windowSize : capable.length;
+      } else if (end > capable.length) {
+        end = capable.length;
+        start = end - windowSize;
+        if (start < 0) start = 0;
+      }
+      targets = capable.sublist(start, end);
     }
 
-    const windowSize = kInitialEtaWindowSize;
-    final half = windowSize ~/ 2;
-    var start = centerIdx - half;
-    var end = start + windowSize;
-    if (start < 0) {
-      start = 0;
-      end = windowSize < capable.length ? windowSize : capable.length;
-    } else if (end > capable.length) {
-      end = capable.length;
-      start = end - windowSize;
-      if (start < 0) start = 0;
-    }
-
-    final window = capable.sublist(start, end);
-    final windowUids = {for (final entry in window) entry.stop.stopUid};
-    if (resetNonWindow && mounted && effectiveGen == _etaGeneration) {
+    final targetUids = {for (final entry in targets) entry.stop.stopUid};
+    if (resetNonWindow && !fetchAllStops && mounted && effectiveGen == _etaGeneration) {
       setState(() {
         _etaWindowStopUids
           ..clear()
-          ..addAll(windowUids);
-        _stopEtas.removeWhere((uid, _) => !windowUids.contains(uid));
+          ..addAll(targetUids);
+        _stopEtas.removeWhere((uid, _) => !targetUids.contains(uid));
       });
     } else {
-      _etaWindowStopUids.addAll(windowUids);
+      _etaWindowStopUids.addAll(targetUids);
     }
 
     await Future.wait([
-      for (final entry in window)
+      for (final entry in targets)
         _fetchSingleStopEta(route, entry, effectiveGen),
     ]);
   }

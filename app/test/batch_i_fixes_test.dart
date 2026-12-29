@@ -390,7 +390,8 @@ void main() {
 
       await tester.tap(find.byKey(const Key('route_detail_refresh_eta_button')));
       await tester.pumpAndSettle();
-      expect(eta.calls, afterInitial + RouteDetailScreenStateWindow.size);
+      // Batch K Item 2: manual refresh-all reloads ALL ETA-capable stops.
+      expect(eta.calls, afterInitial + stops.length);
     });
   });
 

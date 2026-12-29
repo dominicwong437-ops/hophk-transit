@@ -124,11 +124,15 @@ List<NearbyDepartureRow> deduplicateNearbyDepartures(
 
 class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
   static const double _kSearchThisAreaThresholdMeters = 150.0;
+  static const double _kInitialSheetFraction = 0.55;
+  static const double _kTopChromeBelowSafeAreaPx = 66.0;
+  static const double _kCrosshairSize = 34.0;
 
   final MapController _mapController = MapController();
   late LatLng _center;
   late LatLng _lastSearchedCenter;
   LatLng? _userLocation;
+  double _sheetFraction = _kInitialSheetFraction;
   bool _showSearchThisArea = false;
   bool _hasSearchedCustomArea = false;
   List<TransitStop> _nearbyStops = const [];
@@ -257,12 +261,31 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
         destZh: row.route.destZh,
       );
 
+  Offset _visibleMapBandCenterPoint(Size size, EdgeInsets padding) {
+    final visibleBottom = (size.height * (1.0 - _sheetFraction)).clamp(0.0, size.height);
+    final rawTop = padding.top + _kTopChromeBelowSafeAreaPx;
+    final visibleTop = rawTop < visibleBottom ? rawTop : 0.0;
+    return Offset(size.width * 0.5, (visibleTop + visibleBottom) * 0.5);
+  }
+
+  LatLng _crosshairLatLng({MapCamera? camera}) {
+    try {
+      final cam = camera ?? _mapController.camera;
+      final size = MediaQuery.sizeOf(context);
+      final padding = MediaQuery.paddingOf(context);
+      return cam.screenOffsetToLatLng(_visibleMapBandCenterPoint(size, padding));
+    } catch (_) {
+      return _center;
+    }
+  }
+
   Future<void> _loadNearby({
     bool isCustomAreaSearch = false,
     bool resetSearchCenter = true,
   }) async {
     final seq = ++_nearbyLoadSeq;
-    final targetCenter = _center;
+    final targetCenter =
+        isCustomAreaSearch ? _crosshairLatLng() : _center;
     setState(() {
       _loading = true;
       if (resetSearchCenter || isCustomAreaSearch) {
@@ -379,24 +402,25 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
     final c = event.camera.center;
     HomeMapFirstScreen.lastViewedCenter = c;
     _center = c;
-    final moved =
-        _approxDistanceM(c, _lastSearchedCenter) >= _kSearchThisAreaThresholdMeters;
+    final crosshairCenter = _crosshairLatLng(camera: event.camera);
+    final moved = _approxDistanceM(crosshairCenter, _lastSearchedCenter) >=
+        _kSearchThisAreaThresholdMeters;
     if (moved != _showSearchThisArea && mounted) {
       setState(() => _showSearchThisArea = moved);
     }
   }
 
   Future<void> _openStopRoutesSheet(TransitStop stop) async {
-    List<TransitRoute> routes =
-        _servingRoutesByStopUid[stop.stopUid] ?? const [];
-    if (routes.isEmpty) {
-      try {
-        final fetched =
-            await widget.repository.getServingRoutesForStops([stop.stopUid]);
-        routes = fetched[stop.stopUid] ?? const [];
-      } catch (_) {
-        routes = const [];
-      }
+    // Always query `route_stop` directly so the stop-dot sheet shows the
+    // complete serving-routes list across all operators and directions, never
+    // a cached subset from nearby departure rows (Batch K Item 4).
+    List<TransitRoute> routes;
+    try {
+      final fetched =
+          await widget.repository.getServingRoutesForStops([stop.stopUid]);
+      routes = fetched[stop.stopUid] ?? const [];
+    } catch (_) {
+      routes = _servingRoutesByStopUid[stop.stopUid] ?? const [];
     }
     if (!mounted) return;
     final colors = HopHkColors.of(context);
@@ -668,38 +692,42 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
           ),
         ),
 
-        // Centre crosshair shown in visible top 45% map band while panning (Item 6).
+        // Centre crosshair positioned at exact true visible-band centre (Batch K Item 3).
         if (_showSearchThisArea)
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: MediaQuery.sizeOf(context).height * 0.45,
-            child: IgnorePointer(
-              child: Center(
-                child: Container(
-                  key: const Key('home_pan_crosshair'),
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: colors.cardSurface.withValues(alpha: 0.72),
-                    border: Border.all(color: colors.accentTeal, width: 2),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x28000000),
-                        blurRadius: 6,
-                      ),
-                    ],
-                  ),
-                  child: Icon(
-                    Icons.add_rounded,
-                    size: 20,
-                    color: colors.accentTeal,
+          Builder(
+            builder: (context) {
+              final pt = _visibleMapBandCenterPoint(
+                MediaQuery.sizeOf(context),
+                MediaQuery.paddingOf(context),
+              );
+              return Positioned(
+                top: pt.dy - _kCrosshairSize * 0.5,
+                left: pt.dx - _kCrosshairSize * 0.5,
+                child: IgnorePointer(
+                  child: Container(
+                    key: const Key('home_pan_crosshair'),
+                    width: _kCrosshairSize,
+                    height: _kCrosshairSize,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: colors.cardSurface.withValues(alpha: 0.72),
+                      border: Border.all(color: colors.accentTeal, width: 2),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x28000000),
+                          blurRadius: 6,
+                        ),
+                      ],
+                    ),
+                    child: Icon(
+                      Icons.add_rounded,
+                      size: 20,
+                      color: colors.accentTeal,
+                    ),
                   ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
 
         // Floating top bar: Traditional Chinese search pill + Settings button
@@ -929,9 +957,16 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
         ),
 
         // Bottom 55% draggable nearby departures sheet.
-        DraggableScrollableSheet(
+        NotificationListener<DraggableScrollableNotification>(
+          onNotification: (n) {
+            if ((n.extent - _sheetFraction).abs() > 0.005) {
+              setState(() => _sheetFraction = n.extent);
+            }
+            return false;
+          },
+          child: DraggableScrollableSheet(
           key: const Key('home_nearby_departures_sheet'),
-          initialChildSize: 0.55,
+          initialChildSize: _kInitialSheetFraction,
           minChildSize: 0.40,
           maxChildSize: 0.85,
           builder: (context, scrollController) {
@@ -1081,6 +1116,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
               ),
             );
           },
+        ),
         ),
       ],
     );

@@ -35,8 +35,17 @@ class TrafficNewsScreen extends StatefulWidget {
 class _TrafficNewsScreenState extends State<TrafficNewsScreen> {
   DisruptionSnapshot? _snapshot;
   bool _loading = false;
+  final Set<String> _expandedIncidentIds = <String>{};
 
   DateTime _nowUtc() => (widget.nowFn ?? DateTime.now)().toUtc();
+
+  /// Returns exact notice title matching RouteDetailScreen._showStatusDetailSheet.
+  String _noticeTitle(TrafficIncident inc) =>
+      inc.titleCn.isNotEmpty ? inc.titleCn : inc.titleEn;
+
+  /// Returns exact notice body matching RouteDetailScreen._showStatusDetailSheet.
+  String _noticeContent(TrafficIncident inc) =>
+      inc.contentCn.isNotEmpty ? inc.contentCn : inc.contentEn;
 
   @override
   void initState() {
@@ -71,6 +80,126 @@ class _TrafficNewsScreenState extends State<TrafficNewsScreen> {
     if (diff.inMinutes < 60) return '${diff.inMinutes} 分鐘前';
     if (diff.inHours < 24) return '${diff.inHours} 小時前';
     return '${diff.inDays} 日前';
+  }
+
+  void _showIncidentDetailSheet(
+    BuildContext context, {
+    required HopHkColors colors,
+    required String lineNameZh,
+    required TrafficIncident inc,
+  }) {
+    final title = _noticeTitle(inc);
+    final body = _noticeContent(inc);
+    final isSuspended = inc.severity == DisruptionSeverity.suspended;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: colors.cardSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: Padding(
+            key: const Key('traffic_news_line_sheet'),
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: colors.cardBorder,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    ServiceStatusIndicator(
+                      tone: isSuspended
+                          ? ServiceStatusTone.red
+                          : ServiceStatusTone.amber,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        lineNameZh,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: Icon(Icons.close_rounded, color: colors.textMuted),
+                      onPressed: () => Navigator.of(sheetCtx).pop(),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: colors.surfaceBg,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: colors.cardBorder),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            inc.isSpecialArrangement
+                                ? '特別服務安排'
+                                : (isSuspended ? '服務暫停' : '服務延誤'),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: isSuspended
+                                  ? const Color(0xFFDC2626)
+                                  : const Color(0xFFD97706),
+                            ),
+                          ),
+                          if (title.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              title,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: colors.textPrimary,
+                              ),
+                            ),
+                          ],
+                          if (body.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              body,
+                              key: const Key('traffic_news_line_sheet_content'),
+                              style: TextStyle(
+                                fontSize: 13,
+                                height: 1.5,
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   TrafficIncident? _disruptionForLine(
@@ -170,59 +299,69 @@ class _TrafficNewsScreenState extends State<TrafficNewsScreen> {
                         ? ServiceStatusTone.red
                         : ServiceStatusTone.amber);
 
-                return Container(
+                return Material(
                   key: Key('mtr_line_card_${line.code}'),
-                  decoration: BoxDecoration(
-                    color: colors.cardSurface,
+                  color: colors.cardSurface,
+                  shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
-                    border: Border.all(color: colors.cardBorder),
+                    side: BorderSide(color: colors.cardBorder),
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child: Row(
-                    children: [
-                      Container(width: 6, color: lineColor),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              line.nameZh,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                color: colors.textPrimary,
-                              ),
+                  child: InkWell(
+                    onTap: inc == null
+                        ? null
+                        : () => _showIncidentDetailSheet(
+                              context,
+                              colors: colors,
+                              lineNameZh: line.nameZh,
+                              inc: inc,
                             ),
-                            if (inc != null)
+                    child: Row(
+                      children: [
+                        Container(width: 6, color: lineColor),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
                               Text(
-                                inc.isSpecialArrangement
-                                    ? '特別服務安排'
-                                    : (inc.titleCn.isNotEmpty
-                                        ? inc.titleCn
-                                        : inc.displayTitle),
+                                line.nameZh,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 11,
-                                  color: HopHkTheme.serviceStatusColor(tone),
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.textPrimary,
                                 ),
                               ),
-                          ],
+                              if (inc != null)
+                                Text(
+                                  inc.isSpecialArrangement
+                                      ? '特別服務安排'
+                                      : (_noticeTitle(inc).isNotEmpty
+                                          ? _noticeTitle(inc)
+                                          : inc.displayTitle),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: HopHkTheme.serviceStatusColor(tone),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.only(right: 12),
-                        child: ServiceStatusIndicator(
-                          tone: tone,
-                          dotSize: 10,
-                          iconSize: 18,
+                        Padding(
+                          padding: const EdgeInsets.only(right: 12),
+                          child: ServiceStatusIndicator(
+                            tone: tone,
+                            dotSize: 10,
+                            iconSize: 18,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 );
               },
@@ -275,93 +414,156 @@ class _TrafficNewsScreenState extends State<TrafficNewsScreen> {
               )
             else
               for (final inc in roadAndNews)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Container(
-                    key: Key('traffic_news_card_${inc.id}'),
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: colors.cardSurface,
-                      borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
-                      border: Border.all(color: colors.cardBorder),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: ServiceStatusIndicator(
-                            tone: inc.severity == DisruptionSeverity.suspended
-                                ? ServiceStatusTone.red
-                                : ServiceStatusTone.amber,
-                            iconSize: 18,
-                          ),
+                Builder(
+                  builder: (context) {
+                    final isExpanded = _expandedIncidentIds.contains(inc.id);
+                    final title = _noticeTitle(inc);
+                    final body = _noticeContent(inc);
+                    final hasBody = body.isNotEmpty;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Material(
+                        key: Key('traffic_news_card_${inc.id}'),
+                        color: colors.cardSurface,
+                        shape: RoundedRectangleBorder(
+                          borderRadius:
+                              BorderRadius.circular(HopHkTheme.radiusCard),
+                          side: BorderSide(color: colors.cardBorder),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (inc.isSpecialArrangement) ...[
-                                Container(
-                                  margin: const EdgeInsets.only(bottom: 4),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: hasBody
+                              ? () => setState(() {
+                                    if (!_expandedIncidentIds.remove(inc.id)) {
+                                      _expandedIncidentIds.add(inc.id);
+                                    }
+                                  })
+                              : null,
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: ServiceStatusIndicator(
+                                    tone: inc.severity ==
+                                            DisruptionSeverity.suspended
+                                        ? ServiceStatusTone.red
+                                        : ServiceStatusTone.amber,
+                                    iconSize: 18,
                                   ),
-                                  decoration: BoxDecoration(
-                                    color: colors.etaSchedBg,
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    '特別服務安排',
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: colors.etaSchedFg,
-                                    ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      if (inc.isSpecialArrangement) ...[
+                                        Container(
+                                          margin:
+                                              const EdgeInsets.only(bottom: 4),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: colors.etaSchedBg,
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            '特別服務安排',
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: colors.etaSchedFg,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                      Text(
+                                        title.isNotEmpty
+                                            ? title
+                                            : inc.displayTitle,
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w700,
+                                          color: colors.textPrimary,
+                                        ),
+                                      ),
+                                      if (hasBody) ...[
+                                        const SizedBox(height: 4),
+                                        if (isExpanded)
+                                          Text(
+                                            body,
+                                            key: Key(
+                                              'traffic_news_content_${inc.id}',
+                                            ),
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              height: 1.5,
+                                              color: colors.textSecondary,
+                                            ),
+                                          )
+                                        else
+                                          Text(
+                                            body,
+                                            key: Key(
+                                              'traffic_news_content_${inc.id}',
+                                            ),
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: colors.textSecondary,
+                                            ),
+                                          ),
+                                      ],
+                                      const SizedBox(height: 6),
+                                      Row(
+                                        children: [
+                                          Text(
+                                            _relativeTimeLabel(
+                                              inc.observedAtUtc,
+                                              nowUtc,
+                                            ),
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: colors.textMuted,
+                                            ),
+                                          ),
+                                          if (hasBody) ...[
+                                            const Spacer(),
+                                            Text(
+                                              isExpanded ? '收合' : '查看詳情',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                                color: colors.accentTeal,
+                                              ),
+                                            ),
+                                            Icon(
+                                              isExpanded
+                                                  ? Icons.expand_less_rounded
+                                                  : Icons.expand_more_rounded,
+                                              size: 16,
+                                              color: colors.accentTeal,
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
-                              Text(
-                                inc.titleCn.isNotEmpty
-                                    ? inc.titleCn
-                                    : inc.displayTitle,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: colors.textPrimary,
-                                ),
-                              ),
-                              if (inc.contentCn.isNotEmpty ||
-                                  inc.contentEn.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  inc.contentCn.isNotEmpty
-                                      ? inc.contentCn
-                                      : inc.displaySummary,
-                                  maxLines: 3,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: colors.textSecondary,
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(height: 6),
-                              Text(
-                                _relativeTimeLabel(inc.observedAtUtc, nowUtc),
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: colors.textMuted,
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
                         ),
-                      ],
-                    ),
-                  ),
+                      ),
+                    );
+                  },
                 ),
             const SizedBox(height: 8),
             Text(

@@ -320,16 +320,16 @@ void main() {
       );
       addTearDown(coord.dispose);
 
-      // First fetch hits HTTP.
+      // First fetch hits HTTP (v2 EN + v1 special-news dual feed).
       final snap1 = await coord.refresh();
-      expect(httpCalls, equals(1));
+      expect(httpCalls, equals(2));
       expect(snap1.activeAt(fakeNow).length, equals(3));
       expect(snap1.overlay.notices.length, equals(2)); // CHT + TWL only (Belcher's excluded!)
 
       // Within 2 minutes -> served from cache, no HTTP call.
       fakeNow = fakeNow.add(const Duration(seconds: 90));
       await coord.refresh();
-      expect(httpCalls, equals(1));
+      expect(httpCalls, equals(2));
 
       // After 20 minutes -> TWL (15m TTL) expired while CHT (90m TTL) still active!
       fakeNow = DateTime.utc(2026, 12, 26, 14, 20);
@@ -338,9 +338,10 @@ void main() {
       expect(afterRailTtl.activeAt(fakeNow).any((i) => i.corridorId == 'CHT'), isTrue);
 
       // Offline on refresh -> returns empty snapshot (never retains stale penalties).
+      // Attempts v2 EN + v2 TC fallback + v1 special-news (+3 calls = 5 total).
       failNext = true;
       final offlineSnap = await coord.refresh();
-      expect(httpCalls, equals(2));
+      expect(httpCalls, equals(5));
       expect(offlineSnap.isOfflineOrError, isTrue);
       expect(offlineSnap.incidents, isEmpty);
       expect(offlineSnap.overlay.isEmpty, isTrue);

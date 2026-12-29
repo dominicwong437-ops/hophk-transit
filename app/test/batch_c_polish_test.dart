@@ -360,7 +360,7 @@ void main() {
   });
 
   group('BATCH C — Item 3: Force LIGHT Basemap on All 4 Map Surfaces', () {
-    test('All 4 map surfaces pass Brightness.light to buildDeclutteredProtomapsTheme', () {
+    test('All 4 map surfaces use HopHkOfflineVectorLayer forced light basemap', () {
       const files = [
         'lib/ui/home_map_first_screen.dart',
         'lib/ui/nearby_map_screen.dart',
@@ -370,14 +370,9 @@ void main() {
       for (final path in files) {
         final content = File(path).readAsStringSync();
         expect(
-          content.contains('buildDeclutteredProtomapsTheme('),
+          content.contains('HopHkOfflineVectorLayer('),
           isTrue,
-          reason: '$path must call buildDeclutteredProtomapsTheme',
-        );
-        expect(
-          content.contains('brightness: Brightness.light'),
-          isTrue,
-          reason: '$path must force Brightness.light basemap',
+          reason: '$path must render forced-light HopHkOfflineVectorLayer',
         );
         expect(
           content.contains('brightness: isDark ? Brightness.dark : Brightness.light'),
@@ -390,6 +385,12 @@ void main() {
           reason: '$path must NOT follow app brightness for basemap',
         );
       }
+      final adapter = File('lib/map/offline_vector_map_adapter.dart').readAsStringSync();
+      expect(
+        adapter.contains('buildDeclutteredProtomapsTheme(brightness: Brightness.light)'),
+        isTrue,
+        reason: 'Shared vector adapter must force Brightness.light basemap',
+      );
     });
   });
 
@@ -482,7 +483,7 @@ void main() {
   });
 
   group('BATCH C — Item 5: Planner Copy & Alias Simplification', () {
-    test('formatNextDeparturesLabel uses 自訂時間 instead of 預約時段', () {
+    test('formatNextDeparturesLabel returns null for custom departure (BATCH F)', () {
       final label = formatNextDeparturesLabel(
         isCustomDeparture: true,
         etaChecked: false,
@@ -490,8 +491,7 @@ void main() {
         minEtaMinutes: 0,
         estimatedWaitMinutes: 7,
       );
-      expect(label, '自訂時間 · 預計候車約 7 分鐘');
-      expect(label!.contains('預約時段'), isFalse);
+      expect(label, isNull);
     });
 
     test('simplifyTransitDisplayName applies real bbi-direction-alias-seed.json aliases', () {

@@ -269,17 +269,13 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Denied'), findsOneWidget);
-      expect(find.text('Not allowed'), findsOneWidget);
+      expect(find.byKey(const Key('settings_exact_alarm_card')), findsNothing);
 
       await tester.tap(find.byKey(const Key('settings_notif_request_button')));
       await tester.pumpAndSettle();
 
       expect(perms.requestCalls, 1);
       expect(find.text('Granted'), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key('settings_exact_alarm_open_button')));
-      await tester.pumpAndSettle();
-      expect(perms.openExactAlarmSettingsCalls, 1);
     });
 
     testWidgets('shows permanently denied status with open app settings link', (
@@ -295,7 +291,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Permanently denied'), findsOneWidget);
-      expect(find.text('Allowed'), findsOneWidget);
+      expect(find.byKey(const Key('settings_exact_alarm_card')), findsNothing);
       expect(find.byKey(const Key('settings_notif_request_button')), findsNothing);
 
       await tester.tap(find.byKey(const Key('settings_notif_open_button')));

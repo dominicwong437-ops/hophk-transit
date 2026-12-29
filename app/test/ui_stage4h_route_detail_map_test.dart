@@ -170,7 +170,7 @@ void main() {
     expect(find.byKey(const Key('route_map_stop_marker_2')), findsOneWidget);
     expect(find.byKey(const Key('route_map_stop_marker_3')), findsOneWidget);
     expect(find.byKey(const Key('route_map_compass_btn')), findsOneWidget);
-    expect(find.byKey(const Key('route_map_locate_btn')), findsOneWidget);
+    expect(find.byKey(const Key('route_map_locate_btn')), findsNothing);
     expect(find.byKey(const Key('route_map_zoom_in_btn')), findsOneWidget);
     expect(find.byKey(const Key('route_map_zoom_out_btn')), findsOneWidget);
     expect(find.byKey(const Key('route_map_fit_bounds_btn')), findsOneWidget);

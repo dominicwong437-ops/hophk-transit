@@ -345,7 +345,13 @@ class TdTrafficNewsParser {
     final corridorId =
         railMatch == null ? _matchCorridor(combinedEn, combinedCn) : null;
     final isRail = railMatch != null;
-    final isSpecial = _isSpecialArrangement(combinedEn, combinedCn);
+    final severity = _classifySeverity(
+      contentEn: combinedEn,
+      contentCn: combinedCn,
+      isRail: isRail,
+    );
+    final isSpecial = severity != DisruptionSeverity.suspended &&
+        _isSpecialArrangement(combinedEn, combinedCn);
 
     final ttl = isSpecial
         ? specialArrangementTtl
@@ -361,12 +367,6 @@ class TdTrafficNewsParser {
       statusCn: statusCn,
       contentEn: contentEn,
       contentCn: contentCn,
-    );
-
-    final severity = _classifySeverity(
-      contentEn: combinedEn,
-      contentCn: combinedCn,
-      isRail: isRail,
     );
 
     final bound = _parseDirectionBound(

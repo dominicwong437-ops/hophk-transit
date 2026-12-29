@@ -36,7 +36,7 @@ void main() {
         '下個班次 4 · 9 · 14 分鐘',
       );
 
-      // State 2: custom departure suppresses live ETAs.
+      // State 2: custom departure suppresses live ETAs (copy removed in BATCH F).
       expect(
         formatNextDeparturesLabel(
           isCustomDeparture: true,
@@ -45,7 +45,7 @@ void main() {
           minEtaMinutes: 0,
           estimatedWaitMinutes: 7,
         ),
-        '自訂時間 · 預計候車約 7 分鐘',
+        isNull,
       );
 
       // State 3a: live ETAs exist but none catchable, headway estimate available.

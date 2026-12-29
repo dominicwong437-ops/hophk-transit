@@ -128,15 +128,15 @@ void main() {
     });
 
     Future<void> settleWithRealAsync(WidgetTester tester) async {
-      // Pump initial frames so route transitions and initState() fire first.
+      // Pump initial frames so route transitions, initState(), and search debounce (180ms) fire first.
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 250));
       for (var i = 0; i < 40; i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 25)),
         );
         await tester.pump(const Duration(milliseconds: 50));
-        if (i >= 1 && find.byType(CircularProgressIndicator).evaluate().isEmpty) {
+        if (i >= 2 && find.byType(CircularProgressIndicator).evaluate().isEmpty) {
           break;
         }
       }
@@ -188,17 +188,13 @@ void main() {
       await tester.tap(tramChip);
       await settleWithRealAsync(tester);
 
-      expect(find.text('ETA'), findsWidgets);
+      expect(find.text('即時'), findsWidgets);
       await tester.tap(find.textContaining('Kennedy Town').first);
       await settleWithRealAsync(tester);
 
-      // Now on Stage 2 RouteDetailScreen -> unmapped fixture TRAM stop renders static 班次 chip.
-      expect(find.text('班次'), findsWidgets);
-      await tester.ensureVisible(find.text('班次').first);
-      await tester.tap(find.text('班次').first);
-      await settleWithRealAsync(tester);
-
-      expect(find.text('此路線暫未提供即時到站資料，請參考以下首末班車時間表'), findsOneWidget);
+      // Now on unified RouteDetailScreen (BATCH B retired StopEtaScreen) -> unmapped fixture TRAM stop renders 班次未提供 inline.
+      expect(find.byKey(const Key('route_detail_full_fare_bar')), findsOneWidget);
+      expect(find.text('班次未提供'), findsWidgets);
     });
   });
 }

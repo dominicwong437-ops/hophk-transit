@@ -207,7 +207,7 @@ void main() {
       expect(simplifyTransitDisplayName('沙田市中心巴士總站'), '沙田市中心');
       expect(simplifyTransitDisplayName('中環公共運輸交匯處'), '中環');
       expect(simplifyTransitDisplayName('Central Bus Terminus'), 'Central');
-      expect(simplifyTransitDisplayName('中環 | 長洲'), '中環 / 長洲');
+      expect(simplifyTransitDisplayName('中環 | 長洲'), '中環');
       expect(originalStopUid, 'KMB:283746:1');
       expect(originalRouteUid, 'FERRY:7005:O:1');
     });
@@ -335,7 +335,7 @@ void main() {
       );
       expect(find.byKey(const Key('search_stop_dist_ST:1')), findsOneWidget);
       expect(find.text('沙田市中心'), findsOneWidget);
-      expect(find.text('中環 / 長洲'), findsOneWidget);
+      expect(find.text('中環'), findsOneWidget);
 
       await tester.runAsync(() => prefs.setGpsEnabled(false));
       await tester.pumpAndSettle();

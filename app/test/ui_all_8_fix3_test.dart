@@ -167,7 +167,7 @@ void main() {
       );
       expect(
         TransitRepository.operatorsForSearchFilter('BUS'),
-        containsAll(['KMB', 'LWB', 'CTB', 'NLB', 'MTR_BUS', 'LRTFEEDER']),
+        containsAll(['KMB', 'LWB', 'CTB', 'NLB', 'MTR_BUS', 'LRTFeeder']),
       );
       expect(TransitRepository.operatorsForSearchFilter('GMB'), ['GMB']);
       expect(TransitRepository.operatorsForSearchFilter('LRT'), ['LRT']);

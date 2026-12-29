@@ -410,6 +410,13 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
       _currentZoom = z;
     }
     final crosshairCenter = _crosshairLatLng(camera: event.camera);
+    if (event is MapEventNonRotatedSizeChange && !_hasSearchedCustomArea) {
+      _lastSearchedCenter = crosshairCenter;
+      if (_showSearchThisArea && mounted) {
+        setState(() => _showSearchThisArea = false);
+      }
+      return;
+    }
     final moved = _approxDistanceM(crosshairCenter, _lastSearchedCenter) >=
         _kSearchThisAreaThresholdMeters;
     if ((moved != _showSearchThisArea || zoomChanged) && mounted) {

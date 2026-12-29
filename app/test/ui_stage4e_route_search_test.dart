@@ -270,15 +270,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // O/I pair collapsed into 1 row with inline 切換方向 toggle.
+      // O/I pair collapsed into 1 row (per-card direction toggle removed in UI-ALL-8-fix2).
       expect(find.byKey(const Key('route_entry_KMB:1A:1:pair')), findsOneWidget);
-      expect(find.byKey(const Key('route_dir_toggle_KMB:1A:1:pair')), findsOneWidget);
+      expect(find.byKey(const Key('route_dir_toggle_KMB:1A:1:pair')), findsNothing);
       expect(find.text('中秀茂坪 → 尖沙咀碼頭'), findsOneWidget);
-
-      // Tap 切換方向 -> swaps display to inbound `I`.
-      await tester.tap(find.byKey(const Key('route_dir_toggle_KMB:1A:1:pair')));
-      await tester.pumpAndSettle();
-      expect(find.text('尖沙咀碼頭 → 中秀茂坪'), findsOneWidget);
 
       // Nature tag visible on N241.
       expect(find.byKey(const Key('route_tag_N241_通宵')), findsOneWidget);
@@ -287,12 +282,12 @@ void main() {
       expect(find.byKey(const Key('route_dist_KMB:1A:1:pair')), findsOneWidget);
       expect(find.text('180m'), findsOneWidget);
 
-      // Cache hit when switching ALL -> KMB -> ALL.
+      // Cache hit when switching ALL -> BUS -> ALL.
       final callsBeforeSwitch = repo.searchCalls;
-      await tester.tap(find.text('KMB').first);
+      await tester.tap(find.byKey(const Key('op_filter_BUS')));
       await tester.pumpAndSettle();
       expect(repo.searchCalls, callsBeforeSwitch + 1);
-      await tester.tap(find.text('ALL').first);
+      await tester.tap(find.byKey(const Key('op_filter_ALL')));
       await tester.pumpAndSettle();
       expect(repo.searchCalls, callsBeforeSwitch + 1, reason: 'Expected cache hit on return to ALL');
 

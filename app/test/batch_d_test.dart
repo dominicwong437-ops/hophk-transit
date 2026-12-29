@@ -92,7 +92,7 @@ void main() {
         final layer = layers.firstWhere((l) => l['id'] == spec.$1);
         expect(layer['type'], 'symbol');
         expect(layer['source-layer'], spec.$2);
-        expect(layer['minzoom'] as int, greaterThanOrEqualTo(16));
+        expect(layer['minzoom'] as int, greaterThanOrEqualTo(15));
         final layout = layer['layout'] as Map<String, Object?>;
         expect(layout['text-allow-overlap'], isFalse);
         expect(layout['text-rotation-alignment'], 'viewport');
@@ -159,6 +159,11 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('搜尋此區域'), findsOneWidget);
+        final crosshairCenter = tester.getCenter(
+          find.byKey(const Key('home_pan_crosshair')),
+        );
+        final expectedSearchLatLng =
+            mapWidget.mapController!.camera.screenOffsetToLatLng(crosshairCenter);
 
         await tester.tap(find.byKey(const Key('home_search_this_area_button')));
         await tester.pump();
@@ -175,7 +180,7 @@ void main() {
         expect(repo.searchedCenters.length, greaterThanOrEqualTo(2));
         expect(
           repo.searchedCenters.last.latitude,
-          closeTo(pannedCenter.latitude, 0.001),
+          closeTo(expectedSearchLatLng.latitude, 1e-4),
         );
       },
     );

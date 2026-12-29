@@ -1295,7 +1295,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                           _reminderController.startAlightingReminder(
                             journeyId: it.signature,
                             mode: firstLeg.mode,
-                            alightingStopName: firstLeg.toStopName,
+                            alightingStopName: _zhStopLabel(
+                              firstLeg.toStopUid,
+                              firstLeg.toStopName,
+                            ),
                             targetLat: targetStop?.lat ?? 22.2819,
                             targetLon: targetStop?.lon ?? 114.1580,
                             estimatedArrival: estArr,
@@ -1520,7 +1523,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     var boardingStopName =
         _origin?.nameZh.isNotEmpty == true ? _origin!.nameZh : (_origin?.nameEn ?? '');
     if (firstTransit != null) {
-      boardingStopName = firstTransit.fromStopName;
+      boardingStopName = _zhStopLabel(
+        firstTransit.fromStopUid,
+        firstTransit.fromStopName,
+      );
       if (firstTransit.isSuspended) {
         statusTone = ServiceStatusTone.red;
       } else if (firstTransit.disruptionWarnings.isNotEmpty ||
@@ -1611,16 +1617,16 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
             transferLabel: transferLabel.isNotEmpty ? transferLabel : null,
             directionLabel: '',
             durationLabel: walkLine2,
-            fromStopName: leg.fromLabel,
-            toStopName: leg.toLabel,
+            fromStopName: _zhStopLabel(leg.fromId, leg.fromLabel),
+            toStopName: _zhStopLabel(leg.toId, leg.toLabel),
             walkHint: null,
             isTight: isTightWalk,
             onTapWalk: showWalkMap && startCoord != null && endCoord != null
                 ? () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => WalkLegMapScreen(
-                          fromLabel: leg.fromLabel,
-                          toLabel: leg.toLabel,
+                          fromLabel: _zhStopLabel(leg.fromId, leg.fromLabel),
+                          toLabel: _zhStopLabel(leg.toId, leg.toLabel),
                           start: startCoord,
                           end: endCoord,
                           durationMinutes: walkMin,
@@ -1666,8 +1672,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 distanceMeters: 0,
                 transferLabel: transferLabel,
               ),
-              fromStopName: prevLeg.toStopName,
-              toStopName: tLeg.fromStopName,
+              fromStopName: _zhStopLabel(prevLeg.toStopUid, prevLeg.toStopName),
+              toStopName: _zhStopLabel(tLeg.fromStopUid, tLeg.fromStopName),
               isTight: isTightTransferWait(tLeg.waitSec),
               onTapWalk: null,
             ),

@@ -104,9 +104,16 @@ def main() -> int:
     for r in routes:
         by_family[(r["operator"], r["route_code"], r["svc_type"])][r["bound"].upper()] = r
 
+    import re
+
+    def _norm_dest_key(s: str) -> str:
+        s = re.sub(r"[\(（][^\)）]*[\)）]", "", s or "")
+        return re.sub(r"\s+", "", s).lower()
+
     pair_total = 0
     pair_distinct = 0
     identical_dest_by_op: dict[str, list[str]] = collections.defaultdict(list)
+    normalized_dup_by_op: dict[str, list[str]] = collections.defaultdict(list)
     app_resolvable_by_op: dict[str, int] = collections.Counter()
     app_unresolved_by_op: dict[str, list[str]] = collections.defaultdict(list)
     circular_count = 0
@@ -123,30 +130,39 @@ def main() -> int:
             dest_i = _norm(ri["dest_zh"]) or _norm(ri["dest_en"])
             orig_i = _norm(ri["orig_zh"]) or _norm(ri["orig_en"])
             last_i = last_stop.get(ri["route_uid"], "")
-            if dest_o and dest_i and dest_o == dest_i:
+            key_o = _norm_dest_key(dest_o)
+            key_i = _norm_dest_key(dest_i)
+            is_raw_dup = bool(dest_o and dest_i and dest_o == dest_i)
+            is_norm_dup = bool(not is_raw_dup and key_o and key_i and key_o == key_i)
+            if is_raw_dup or is_norm_dup:
                 identical_dest_by_op[op].append(f"{op}:{code}:{svc}")
+                if is_norm_dup:
+                    normalized_dup_by_op[op].append(f"{op}:{code}:{svc}")
                 # Check whether app resolveRouteHeaderDestination resolves distinct I-bound header
                 resolved_i = dest_i
-                if orig_i and orig_i != dest_i and last_i and (orig_i in last_i or last_i in orig_i):
+                if orig_i and _norm_dest_key(orig_i) != key_i and last_i and (orig_i in last_i or last_i in orig_i):
                     resolved_i = orig_i
-                elif last_i and last_i != dest_i:
+                elif last_i and _norm_dest_key(last_i) != key_i:
                     resolved_i = last_i
-                if resolved_i != dest_o:
+                if _norm_dest_key(resolved_i) != key_o:
                     app_resolvable_by_op[op] += 1
                 else:
                     app_unresolved_by_op[op].append(f"{op}:{code}:{svc}")
             else:
                 pair_distinct += 1
 
+    norm_dup_total = sum(len(v) for v in normalized_dup_by_op.values())
     print("\n--- (a) Directional O/I Pairs ---")
     print(f"Total non-circular O/I pairs: {pair_total} (circular skipped: {circular_count})")
-    print(f"DB distinct dest pairs: {pair_distinct} | DB identical dest pairs: {pair_total - pair_distinct}")
+    print(f"DB distinct dest pairs: {pair_distinct} | DB identical/norm-dup dest pairs: {pair_total - pair_distinct} (incl. {norm_dup_total} parenthetical variants like NR88/84M)")
     for op in sorted(identical_dest_by_op):
         items = identical_dest_by_op[op]
         resolved = app_resolvable_by_op[op]
         unresolved = len(app_unresolved_by_op[op])
         sample = ", ".join(items[:5])
-        print(f"  [{op}] identical_in_DB={len(items)} | app_resolved={resolved} | unresolved={unresolved} | samples={sample}")
+        norm_items = normalized_dup_by_op.get(op, [])
+        norm_note = f" | norm_dup={','.join(norm_items)}" if norm_items else ""
+        print(f"  [{op}] identical_or_norm_dup={len(items)} | app_resolved={resolved} | unresolved={unresolved} | samples={sample}{norm_note}")
 
     # (b) Fare data
     fare_stage_uids = {

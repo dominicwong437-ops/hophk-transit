@@ -42,6 +42,11 @@ bool isCircularRoute(TransitRoute route) {
 /// `FERRY`, `LRTFeeder`).
 ///
 /// Circular routes always return `'循環線'` with no fabricated destination.
+String _normHeaderDestKey(String s) {
+  final stripped = s.replaceAll(RegExp(r'[\(（][^\)）]*[\)）]'), '');
+  return stripped.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+}
+
 String resolveRouteHeaderDestination(
   TransitRoute route,
   List<TransitRoute> siblingDirections,
@@ -54,14 +59,16 @@ String resolveRouteHeaderDestination(
   final orig = stripConcessionParenthetical(
     route.origZh.isNotEmpty ? route.origZh : route.origEn,
   );
-  final hasDuplicateSiblingDest = dest.isNotEmpty &&
+  final destKey = _normHeaderDestKey(dest);
+  final origKey = _normHeaderDestKey(orig);
+  final hasDuplicateSiblingDest = destKey.isNotEmpty &&
       siblingDirections.any((s) {
         if (s.routeUid == route.routeUid) return false;
         if (s.bound.toUpperCase() == route.bound.toUpperCase()) return false;
         final sDest = stripConcessionParenthetical(
           s.destZh.isNotEmpty ? s.destZh : s.destEn,
         );
-        return sDest == dest;
+        return _normHeaderDestKey(sDest) == destKey;
       });
 
   if (hasDuplicateSiblingDest) {
@@ -72,7 +79,8 @@ String resolveRouteHeaderDestination(
                 : stops.last.stop.nameEn,
           )
         : '';
-    if (orig.isNotEmpty && orig != dest) {
+    final lastKey = _normHeaderDestKey(lastName);
+    if (orig.isNotEmpty && origKey != destKey) {
       if (lastName.isNotEmpty &&
           (lastName.contains(orig) || orig.contains(lastName))) {
         return orig;
@@ -85,7 +93,7 @@ String resolveRouteHeaderDestination(
         return orig;
       }
     }
-    if (lastName.isNotEmpty && lastName != dest) {
+    if (lastName.isNotEmpty && lastKey != destKey) {
       return lastName;
     }
   }
@@ -199,6 +207,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
   int? _selectedStopSeq;
   String? _pendingHeaderDest;
   bool _showTimetable = false;
+  String? _selectedTimetableDayType;
   bool _loading = true;
   String? _error;
 
@@ -258,14 +267,41 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
       final detail = _detail;
       if (!mounted || !_isForeground || detail == null) return;
       if (_etaRefreshInFlight || _loadingEtas.isNotEmpty) return;
-      _etaRefreshInFlight = true;
-      try {
-        // Keep last-known _stopEtas intact on refresh/error (never wipe blank).
-        _fetchEtasForStops(detail);
-      } finally {
+      unawaited(_runGuardedEtaRefresh(detail, resetNonWindow: false));
+    });
+  }
+
+  Future<void> _runGuardedEtaRefresh(
+    RouteDetail detail, {
+    required bool resetNonWindow,
+  }) async {
+    if (_etaRefreshInFlight) return;
+    _etaRefreshInFlight = true;
+    final gen = _etaGeneration;
+    try {
+      await _fetchEtasForStops(
+        detail,
+        gen: gen,
+        resetNonWindow: resetNonWindow,
+      );
+    } finally {
+      if (mounted && gen == _etaGeneration) {
+        setState(() => _etaRefreshInFlight = false);
+      } else {
         _etaRefreshInFlight = false;
       }
-    });
+    }
+  }
+
+  /// Manual single-button refresh (Item 5): reloads ETA for window stops first,
+  /// clears tap-to-load state on remaining stops so window/tap-load rules remain
+  /// intact after refresh, and guards strictly against overlapping auto-refresh.
+  Future<void> _refreshAllEtas() async {
+    final detail = _detail;
+    if (!mounted || detail == null) return;
+    if (_etaRefreshInFlight) return;
+    setState(() {});
+    await _runGuardedEtaRefresh(detail, resetNonWindow: true);
   }
 
   void _stopEtaRefreshTimer() {
@@ -389,8 +425,12 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
     }
   }
 
-  void _fetchEtasForStops(RouteDetail detail) {
-    final gen = _etaGeneration;
+  Future<void> _fetchEtasForStops(
+    RouteDetail detail, {
+    int? gen,
+    bool resetNonWindow = false,
+  }) async {
+    final effectiveGen = gen ?? _etaGeneration;
     final route = detail.route;
     final capable = <RouteStopEntry>[
       for (final entry in detail.stops)
@@ -424,10 +464,22 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
     }
 
     final window = capable.sublist(start, end);
-    for (final entry in window) {
-      _etaWindowStopUids.add(entry.stop.stopUid);
-      _fetchSingleStopEta(route, entry, gen);
+    final windowUids = {for (final entry in window) entry.stop.stopUid};
+    if (resetNonWindow && mounted && effectiveGen == _etaGeneration) {
+      setState(() {
+        _etaWindowStopUids
+          ..clear()
+          ..addAll(windowUids);
+        _stopEtas.removeWhere((uid, _) => !windowUids.contains(uid));
+      });
+    } else {
+      _etaWindowStopUids.addAll(windowUids);
     }
+
+    await Future.wait([
+      for (final entry in window)
+        _fetchSingleStopEta(route, entry, effectiveGen),
+    ]);
   }
 
   void _switchDirection(TransitRoute targetSibling) {
@@ -530,6 +582,25 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
                 ],
               ),
         actions: [
+          if (route != null)
+            IconButton(
+              key: const Key('route_detail_refresh_eta_button'),
+              tooltip: '重新整理班次',
+              onPressed: _etaRefreshInFlight ? null : _refreshAllEtas,
+              icon: _etaRefreshInFlight
+                  ? SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: colors.textSecondary,
+                      ),
+                    )
+                  : Icon(
+                      Icons.refresh_rounded,
+                      color: colors.textSecondary,
+                    ),
+            ),
           if (prefs != null && route != null)
             IconButton(
               key: const Key('route_detail_fav_button'),
@@ -588,19 +659,23 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
     // Resolve active disruption or special service arrangement for this route.
     ServiceStatusTone? effectiveDisruptionTone = widget.disruptionTone;
     String? specialArrangementLabel;
+    final matchingIncidents = <TrafficIncident>[];
     final snap = widget.disruptionSnapshot ??
         widget.disruptionCoordinator?.currentSnapshot;
-    if (snap != null && effectiveDisruptionTone == null) {
+    if (snap != null) {
       final activeIncidents = snap.activeAt(refTime.toUtc());
       for (final inc in activeIncidents) {
         if (inc.isRail && inc.matchesRailLine(route.routeCode)) {
-          if (inc.severity == DisruptionSeverity.suspended) {
-            effectiveDisruptionTone = ServiceStatusTone.red;
-            break;
-          }
-          effectiveDisruptionTone = ServiceStatusTone.amber;
-          if (inc.isSpecialArrangement) {
-            specialArrangementLabel = '特別服務安排';
+          matchingIncidents.add(inc);
+          if (widget.disruptionTone == null) {
+            if (inc.severity == DisruptionSeverity.suspended) {
+              effectiveDisruptionTone = ServiceStatusTone.red;
+            } else if (effectiveDisruptionTone != ServiceStatusTone.red) {
+              effectiveDisruptionTone = ServiceStatusTone.amber;
+              if (inc.isSpecialArrangement) {
+                specialArrangementLabel = '特別服務安排';
+              }
+            }
           }
         }
       }
@@ -713,33 +788,52 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
       padding: const EdgeInsets.only(bottom: 28),
       children: [
         // Second line: 4-state indicator (dot-only) + dynamic service-day copy.
-        // Zero buttons under the status bar (BATCH B locked rule).
-        Container(
+        // Tapping opens the status / special-arrangement detail sheet.
+        Material(
           color: colors.cardSurface,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-          child: Row(
-            children: [
-              ServiceStatusIndicator(
-                key: const Key('route_detail_status_indicator'),
-                tone: status.tone,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  status.copy.isNotEmpty
-                      ? status.copy
-                      : '${detail.stops.length} 站',
-                  key: const Key('route_detail_status_copy'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: colors.textSecondary,
+          child: InkWell(
+            key: const Key('route_detail_status_row'),
+            onTap: () => _showStatusDetailSheet(
+              context,
+              colors: colors,
+              status: status,
+              incidents: matchingIncidents,
+              route: route,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+              child: Row(
+                children: [
+                  ServiceStatusIndicator(
+                    key: const Key('route_detail_status_indicator'),
+                    tone: status.tone,
                   ),
-                ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      status.copy.isNotEmpty
+                          ? status.copy
+                          : '${detail.stops.length} 站',
+                      key: const Key('route_detail_status_copy'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ),
+                  if (matchingIncidents.isNotEmpty)
+                    Icon(
+                      Icons.info_outline_rounded,
+                      key: const Key('route_detail_status_info_icon'),
+                      size: 16,
+                      color: colors.textMuted,
+                    ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
         if (_routeShape != null)
@@ -950,12 +1044,165 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
                   frequencies: detail.frequencies,
                   firstLast: detail.firstLast,
                   referenceTime: refTime,
+                  selectedDayType: _selectedTimetableDayType,
+                  onDayTypeChanged: (dt) =>
+                      setState(() => _selectedTimetableDayType = dt),
                 )
               : Column(
                   children: listItems,
                 ),
         ),
       ],
+    );
+  }
+
+  void _showStatusDetailSheet(
+    BuildContext context, {
+    required HopHkColors colors,
+    required RouteServiceStatusResult status,
+    required List<TrafficIncident> incidents,
+    required TransitRoute route,
+  }) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: colors.cardSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: Padding(
+            key: const Key('route_detail_status_sheet'),
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: colors.cardBorder,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    ServiceStatusIndicator(tone: status.tone),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        incidents.isNotEmpty ? '服務狀況及特別安排' : '服務時間與班次',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: Icon(Icons.close_rounded, color: colors.textMuted),
+                      onPressed: () => Navigator.of(sheetCtx).pop(),
+                    ),
+                  ],
+                ),
+                if (status.copy.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    status.copy,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                if (incidents.isEmpty)
+                  Text(
+                    '此路線目前未有特別交通安排或服務受阻通告。',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.5,
+                      color: colors.textSecondary,
+                    ),
+                  )
+                else
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final inc in incidents) ...[
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: colors.surfaceBg,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: colors.cardBorder),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    inc.isSpecialArrangement
+                                        ? '特別服務安排'
+                                        : (inc.severity ==
+                                                DisruptionSeverity.suspended
+                                            ? '服務暫停'
+                                            : '服務延誤'),
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: inc.severity ==
+                                              DisruptionSeverity.suspended
+                                          ? const Color(0xFFDC2626)
+                                          : const Color(0xFFD97706),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  if ((inc.titleCn.isNotEmpty
+                                          ? inc.titleCn
+                                          : inc.titleEn)
+                                      .isNotEmpty)
+                                    Text(
+                                      inc.titleCn.isNotEmpty
+                                          ? inc.titleCn
+                                          : inc.titleEn,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: colors.textPrimary,
+                                      ),
+                                    ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    inc.contentCn.isNotEmpty
+                                        ? inc.contentCn
+                                        : inc.contentEn,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      height: 1.5,
+                                      color: colors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 

@@ -755,10 +755,11 @@ void main() {
       await tester.tap(find.byKey(const Key('route_detail_timetable_btn')));
       await tester.pumpAndSettle();
 
+      expect(find.byKey(const Key('route_timetable_tab_WEEKDAY')), findsOneWidget);
+      expect(find.byKey(const Key('route_timetable_tab_SAT')), findsOneWidget);
+      expect(find.byKey(const Key('route_timetable_tab_SUN_PH')), findsOneWidget);
       expect(find.byKey(const Key('route_timetable_section_WEEKDAY')), findsOneWidget);
-      expect(find.byKey(const Key('route_timetable_section_SAT')), findsOneWidget);
-      expect(find.byKey(const Key('route_timetable_section_SUN_PH')), findsOneWidget);
-      expect(find.text('星期一至五'), findsOneWidget);
+      expect(find.textContaining('星期一至五'), findsWidgets);
       expect(find.text('星期六'), findsOneWidget);
       expect(find.text('星期日及公眾假期'), findsOneWidget);
       // Active band highlighted matches status row (5 min).
@@ -776,10 +777,14 @@ void main() {
         tester.widget<Text>(find.byKey(const Key('route_detail_status_copy'))).data,
         contains('約 10 分鐘一班'),
       );
+      await tester.tap(find.byKey(const Key('route_timetable_tab_SAT')));
+      await tester.pumpAndSettle();
       expect(
         find.byKey(const Key('route_timetable_first_last_only_SAT')),
         findsOneWidget,
       );
+      await tester.tap(find.byKey(const Key('route_timetable_tab_SUN_PH')));
+      await tester.pumpAndSettle();
       expect(
         find.byKey(const Key('route_timetable_first_last_only_SUN_PH')),
         findsOneWidget,

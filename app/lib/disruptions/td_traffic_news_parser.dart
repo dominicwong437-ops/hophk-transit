@@ -462,7 +462,6 @@ class TdTrafficNewsParser {
   }
 
   static List<(String, String)> _matchAllRailLines(String lowerEn, String cn) {
-    // Handle festive MTR notices such as "多條本地鐵路綫（不包括機場快綫及迪士尼綫）".
     final matches = <(String, String)>[];
     final seen = <String>{};
 
@@ -473,6 +472,24 @@ class TdTrafficNewsParser {
             .firstMatch(lowerEn);
     final exclEn = exclMatchEn?.group(1) ?? '';
 
+    // 1. Always match explicitly named line(s) first. When a notice names
+    //    specific line(s) (e.g. East Rail NYE extra service), special
+    //    arrangement scope MUST apply strictly to those named line(s) only.
+    for (final (op, line, patterns) in _railLinePatterns) {
+      final isMatched =
+          patterns.any((p) => lowerEn.contains(p) || cn.contains(p));
+      final isExcluded =
+          patterns.any((p) => exclCn.contains(p) || exclEn.contains(p));
+      if (isMatched && !isExcluded && seen.add(line)) {
+        matches.add((op, line));
+      }
+    }
+    if (matches.isNotEmpty) {
+      return matches;
+    }
+
+    // 2. Only when NO specific line is named, handle festive notices such as
+    //    "多條本地鐵路綫（不包括機場快綫及迪士尼綫）".
     final allLocalLines = cn.contains('本地鐵路綫') ||
         cn.contains('本地鐵路線') ||
         cn.contains('多條鐵路綫') ||
@@ -487,17 +504,6 @@ class TdTrafficNewsParser {
         if (!isExcluded && seen.add(line)) {
           matches.add((op, line));
         }
-      }
-      return matches;
-    }
-
-    for (final (op, line, patterns) in _railLinePatterns) {
-      final isMatched =
-          patterns.any((p) => lowerEn.contains(p) || cn.contains(p));
-      final isExcluded =
-          patterns.any((p) => exclCn.contains(p) || exclEn.contains(p));
-      if (isMatched && !isExcluded && seen.add(line)) {
-        matches.add((op, line));
       }
     }
     return matches;

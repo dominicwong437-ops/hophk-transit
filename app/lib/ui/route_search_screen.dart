@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../config/app_config.dart';
@@ -103,6 +105,8 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
   List<RouteSearchEntry> _entries = const [];
   final Map<String, String> _preferredBoundByKey = {};
   final Map<String, List<RouteSearchEntry>> _searchCache = {};
+  Timer? _debounceTimer;
+  int _searchSeq = 0;
   bool _gpsEnabled = true;
   bool _didInitSearch = false;
   bool _loading = true;
@@ -145,8 +149,16 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
 
   @override
   void dispose() {
+    _debounceTimer?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _scheduleDebouncedSearch() {
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(const Duration(milliseconds: 180), () {
+      if (mounted) _runSearch();
+    });
   }
 
   String _cacheKey(String query, String operatorFilter, bool gpsEnabled) {
@@ -160,6 +172,8 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
   }
 
   Future<void> _runSearch() async {
+    _debounceTimer?.cancel();
+    final seq = ++_searchSeq;
     final query = _searchController.text;
     final op = _selectedOperator;
     final gpsEnabled = _gpsEnabled;
@@ -179,6 +193,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
         query: query,
         operatorFilter: op,
       );
+      if (!mounted || seq != _searchSeq) return;
       Map<String, double> distances = const {};
       if (gpsEnabled &&
           widget.userLat != null &&
@@ -194,6 +209,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
           distances = const {};
         }
       }
+      if (!mounted || seq != _searchSeq) return;
       final built = buildRouteSearchEntries(
         routes: results,
         query: query,
@@ -201,13 +217,12 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
         distancesByRouteUid: distances,
       );
       _searchCache[key] = built;
-      if (!mounted) return;
       setState(() {
         _entries = built;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _searchSeq) return;
       setState(() {
         _loading = false;
         _statusBanner = '搜尋失敗，請稍後重試';
@@ -269,7 +284,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '搜尋路線及車站',
+              '搜尋路線',
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
@@ -392,7 +407,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                   key: const Key('route_search_input'),
                   controller: _searchController,
                   textInputAction: TextInputAction.search,
-                  onChanged: (_) => _runSearch(),
+                  onChanged: (_) => _scheduleDebouncedSearch(),
                   onSubmitted: (q) {
                     AppPreferencesScope.maybeOf(context)?.addRecentSearch(q);
                     _runSearch();

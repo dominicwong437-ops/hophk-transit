@@ -10,6 +10,7 @@ import '../data/models.dart';
 import '../data/transit_repository.dart';
 import '../disruptions/disruption_coordinator.dart';
 import '../eta/eta_coordinator.dart';
+import '../eta/eta_models.dart';
 import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
 import '../map/offline_pmtiles_theme.dart';
@@ -161,7 +162,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
     }
     if (oldWidget.dbRevision != widget.dbRevision &&
         widget.initialDepartures == null) {
-      _loadNearby();
+      _loadNearby(resetSearchCenter: false);
     }
   }
 
@@ -218,12 +219,54 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
     return 2 * r * math.asin(math.min(1.0, math.sqrt(h)));
   }
 
-  Future<void> _loadNearby({bool isCustomAreaSearch = false}) async {
+  int _nearbyLoadSeq = 0;
+
+  String _formatNearbyEtaMinutes(EtaResult result) {
+    final mins = <int>[];
+    final now = DateTime.now().toUtc();
+    for (final e in result.entries) {
+      final diff = e.etaTime?.difference(now);
+      final m = diff != null
+          ? diff.inMinutes
+          : e.minutes;
+      if (m == null) continue;
+      if (m < -1) continue;
+      mins.add(m < 0 ? 0 : m);
+      if (mins.length >= 2) break;
+    }
+    if (mins.isEmpty) return '班次未提供';
+    if (mins.first == 0) {
+      return mins.length > 1 ? '即將 · ${mins[1]} 分' : '即將到達';
+    }
+    return '${mins.join(' · ')} 分';
+  }
+
+  EtaQuery _etaQueryForNearbyRow(NearbyDepartureRow row) => EtaQuery(
+        operatorCode: row.route.operatorCode,
+        routeCode: row.route.routeCode,
+        bound: row.route.bound,
+        stopCode: row.stop.stopCode,
+        stopUid: row.stop.stopUid,
+        svcType: row.route.svcType,
+        hasEta: true,
+        origEn: row.route.origEn,
+        destEn: row.route.destEn,
+        origZh: row.route.origZh,
+        destZh: row.route.destZh,
+      );
+
+  Future<void> _loadNearby({
+    bool isCustomAreaSearch = false,
+    bool resetSearchCenter = true,
+  }) async {
+    final seq = ++_nearbyLoadSeq;
     final targetCenter = _center;
     setState(() {
       _loading = true;
-      _lastSearchedCenter = targetCenter;
-      _showSearchThisArea = false;
+      if (resetSearchCenter || isCustomAreaSearch) {
+        _lastSearchedCenter = targetCenter;
+        _showSearchThisArea = false;
+      }
       if (isCustomAreaSearch) {
         _hasSearchedCustomArea = true;
       }
@@ -238,20 +281,33 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
         limit: 12,
         includeRoutes: true,
       );
+      if (!mounted || seq != _nearbyLoadSeq) return;
       final rows = <NearbyDepartureRow>[];
       for (final info in nearby.take(8)) {
         final dist = info.distanceMeters.round().clamp(0, 9999);
         final walkMin = math.max(1, (dist / (walkSpeed * 60.0)).ceil());
         for (final route in info.servingRoutes.take(2)) {
+          final draft = NearbyDepartureRow(
+            stop: info.stop,
+            route: route,
+            distanceMeters: dist,
+            walkMinutes: walkMin,
+            etaLabel: '班次未提供',
+            statusTone: ServiceStatusTone.normal,
+            isLive: false,
+          );
+          final isBound =
+              widget.etaCoordinator.resolveAdapter(_etaQueryForNearbyRow(draft)) !=
+                  null;
           rows.add(
             NearbyDepartureRow(
               stop: info.stop,
               route: route,
               distanceMeters: dist,
               walkMinutes: walkMin,
-              etaLabel: route.supportsLiveEta ? '— 分' : '班次表',
+              etaLabel: isBound ? '載入中…' : '班次未提供',
               statusTone: ServiceStatusTone.normal,
-              isLive: route.supportsLiveEta,
+              isLive: isBound,
             ),
           );
           if (rows.length >= 16) break;
@@ -259,14 +315,56 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
         if (rows.length >= 16) break;
       }
       final dedupedRows = deduplicateNearbyDepartures(rows);
-      if (!mounted) return;
       setState(() {
         _nearbyStops = nearby.map((e) => e.stop).toList(growable: false);
         _departures = dedupedRows;
         _loading = false;
       });
+
+      // Fetch live ETAs concurrently for every bound nearby row.
+      final boundIndices = <int>[];
+      final queries = <EtaQuery>[];
+      for (var i = 0; i < dedupedRows.length; i++) {
+        final q = _etaQueryForNearbyRow(dedupedRows[i]);
+        if (widget.etaCoordinator.resolveAdapter(q) != null) {
+          boundIndices.add(i);
+          queries.add(q);
+        }
+      }
+      if (queries.isEmpty) return;
+
+      final results = await widget.etaCoordinator.fetchBatch(queries);
+      if (!mounted || seq != _nearbyLoadSeq) return;
+      final updated = [...dedupedRows];
+      for (var k = 0; k < boundIndices.length; k++) {
+        final idx = boundIndices[k];
+        final prev = updated[idx];
+        final res = results[k];
+        if (res.status == EtaStatus.live && res.entries.isNotEmpty) {
+          updated[idx] = NearbyDepartureRow(
+            stop: prev.stop,
+            route: prev.route,
+            distanceMeters: prev.distanceMeters,
+            walkMinutes: prev.walkMinutes,
+            etaLabel: _formatNearbyEtaMinutes(res),
+            statusTone: prev.statusTone,
+            isLive: true,
+          );
+        } else {
+          updated[idx] = NearbyDepartureRow(
+            stop: prev.stop,
+            route: prev.route,
+            distanceMeters: prev.distanceMeters,
+            walkMinutes: prev.walkMinutes,
+            etaLabel: '班次未提供',
+            statusTone: prev.statusTone,
+            isLive: false,
+          );
+        }
+      }
+      setState(() => _departures = updated);
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || seq != _nearbyLoadSeq) return;
       setState(() => _loading = false);
     }
   }
@@ -345,6 +443,20 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                 )
               else
                 _OfflineNeutralGridLayer(isDark: isDark),
+              if (_hasSearchedCustomArea)
+                CircleLayer(
+                  key: const Key('home_search_area_ring'),
+                  circles: [
+                    CircleMarker(
+                      point: _lastSearchedCenter,
+                      radius: 600,
+                      useRadiusInMeter: true,
+                      color: colors.accentTeal.withValues(alpha: 0.10),
+                      borderColor: colors.accentTeal.withValues(alpha: 0.65),
+                      borderStrokeWidth: 2,
+                    ),
+                  ],
+                ),
               MarkerLayer(
                 markers: [
                   ..._nearbyStops.take(20).map(
@@ -367,10 +479,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                           ),
                         ),
                       ),
-                  if (_hasSearchedCustomArea &&
-                      (_userLocation == null ||
-                          _approxDistanceM(_lastSearchedCenter, _userLocation!) >=
-                              30.0))
+                  if (_hasSearchedCustomArea)
                     Marker(
                       key: const Key('home_search_center_marker'),
                       point: _lastSearchedCenter,

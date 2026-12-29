@@ -270,8 +270,9 @@ class TransitRepository {
     }
 
     // 3. Normalized `stop_alias(alias_norm)` substring search (critical for 2-char CJK
-    //    and HK variant folds like 邨→村 / Rd→Road).
-    if (normQuery.isNotEmpty) {
+    //    and HK variant folds like 邨→村 / Rd→Road). Short-circuit when direct+FTS5
+    //    already satisfied the limit to avoid full-table scans on live DBs.
+    if (byUid.length < limit && normQuery.isNotEmpty) {
       final aliasRows = await _db.rawQuery(
         '''
         SELECT r.route_uid, r.operator, r.mode, r.route_code, r.bound,
@@ -280,7 +281,7 @@ class TransitRepository {
                MIN(s.name_en || CASE WHEN s.name_zh != '' THEN ' · ' || s.name_zh ELSE '' END)
                  AS matched_stop_name
         FROM stop_alias a
-        JOIN stop s ON s.stop_uid = a.stop_uid
+        CROSS JOIN stop s ON s.stop_uid = a.stop_uid
         JOIN route_stop rs ON rs.stop_uid = s.stop_uid
         JOIN route r ON r.route_uid = rs.route_uid
         WHERE a.alias_norm LIKE ?
@@ -430,15 +431,41 @@ class TransitRepository {
       }
     }
 
-    // 2. Portable 2-char CJK & HK-normalized stop_alias(alias_norm) LIKE fallback.
+    // 2. Direct stop name LIKE fallback (handles 2-char CJK even if alias missing).
+    //    Short-circuit when FTS5 already satisfied the requested limit.
+    if (byUid.length < limit) {
+      final directRows = await _db.rawQuery(
+        '''
+        SELECT stop_uid, operator, mode, stop_code, name_zh, name_en, lat, lon, coord_source
+        FROM stop
+        WHERE active = 1
+          $modeClause
+          AND (LOWER(name_en) LIKE ? OR name_zh LIKE ? OR UPPER(stop_code) = ?)
+        ORDER BY name_en, operator, stop_uid
+        LIMIT ?;
+        ''',
+        ['%${trimmed.toLowerCase()}%', '%$trimmed%', trimmed.toUpperCase(), limit],
+      );
+      for (final row in directRows) {
+        final stop = TransitStop.fromRow(row);
+        final exact = stop.nameZh == trimmed ||
+            stop.nameEn.toLowerCase() == trimmed.toLowerCase() ||
+            stop.stopCode.toUpperCase() == trimmed.toUpperCase();
+        addStop(stop, exact ? 0 : 30);
+      }
+    }
+
+    // 3. Portable 2-char CJK & HK-normalized stop_alias(alias_norm) LIKE fallback.
+    //    Uses CROSS JOIN so SQLite scans stop_alias with a Bloom filter on stop
+    //    instead of a slow nested-loop scan over all stops.
     final normQuery = normalizeSearchQuery(trimmed);
-    if (normQuery.isNotEmpty) {
+    if (byUid.length < limit && normQuery.isNotEmpty) {
       final aliasRows = await _db.rawQuery(
         '''
         SELECT DISTINCT s.stop_uid, s.operator, s.mode, s.stop_code,
                         s.name_zh, s.name_en, s.lat, s.lon, s.coord_source
         FROM stop_alias a
-        JOIN stop s ON s.stop_uid = a.stop_uid
+        CROSS JOIN stop s ON s.stop_uid = a.stop_uid
         WHERE a.alias_norm LIKE ?
           AND s.active = 1
           $modeClauseS
@@ -450,27 +477,6 @@ class TransitRepository {
       for (final row in aliasRows) {
         addStop(TransitStop.fromRow(row), 20);
       }
-    }
-
-    // 3. Direct stop name LIKE fallback (handles 2-char CJK even if alias missing).
-    final directRows = await _db.rawQuery(
-      '''
-      SELECT stop_uid, operator, mode, stop_code, name_zh, name_en, lat, lon, coord_source
-      FROM stop
-      WHERE active = 1
-        $modeClause
-        AND (LOWER(name_en) LIKE ? OR name_zh LIKE ? OR UPPER(stop_code) = ?)
-      ORDER BY name_en, operator, stop_uid
-      LIMIT ?;
-      ''',
-      ['%${trimmed.toLowerCase()}%', '%$trimmed%', trimmed.toUpperCase(), limit],
-    );
-    for (final row in directRows) {
-      final stop = TransitStop.fromRow(row);
-      final exact = stop.nameZh == trimmed ||
-          stop.nameEn.toLowerCase() == trimmed.toLowerCase() ||
-          stop.stopCode.toUpperCase() == trimmed.toUpperCase();
-      addStop(stop, exact ? 0 : 30);
     }
 
     int modePriority(TransitStop s) {
@@ -746,31 +752,74 @@ class TransitRepository {
         )
         .toList();
 
-    List<Map<String, Object?>> freqRows;
-    try {
-      freqRows = await _db.rawQuery(
-        '''
-        SELECT f.service_id, f.start_time, f.end_time, f.headway_sec,
-               sc.mon, sc.tue, sc.wed, sc.thu, sc.fri, sc.sat, sc.sun, sc.ph
-        FROM frequency f
-        LEFT JOIN service_calendar sc
-          ON sc.route_uid = f.route_uid AND sc.service_id = f.service_id
-        WHERE f.route_uid = ? AND f.headway_sec IS NOT NULL AND f.headway_sec > 0
-        ORDER BY f.start_time ASC;
-        ''',
-        [routeUid],
-      );
-    } catch (_) {
-      freqRows = await _db.rawQuery(
-        '''
-        SELECT service_id, start_time, end_time, headway_sec
-        FROM frequency
-        WHERE route_uid = ? AND headway_sec IS NOT NULL AND headway_sec > 0
-        ORDER BY start_time ASC;
-        ''',
-        [routeUid],
-      );
+    Future<List<Map<String, Object?>>> queryFrequencyForUid(String uid) async {
+      try {
+        return await _db.rawQuery(
+          '''
+          SELECT f.service_id, f.start_time, f.end_time, f.headway_sec,
+                 sc.mon, sc.tue, sc.wed, sc.thu, sc.fri, sc.sat, sc.sun, sc.ph
+          FROM frequency f
+          LEFT JOIN service_calendar sc
+            ON sc.route_uid = f.route_uid AND sc.service_id = f.service_id
+          WHERE f.route_uid = ? AND f.headway_sec IS NOT NULL AND f.headway_sec > 0
+          ORDER BY f.start_time ASC;
+          ''',
+          [uid],
+        );
+      } catch (_) {
+        return await _db.rawQuery(
+          '''
+          SELECT service_id, start_time, end_time, headway_sec
+          FROM frequency
+          WHERE route_uid = ? AND headway_sec IS NOT NULL AND headway_sec > 0
+          ORDER BY start_time ASC;
+          ''',
+          [uid],
+        );
+      }
     }
+
+    var freqRows = await queryFrequencyForUid(routeUid);
+    if (freqRows.isEmpty) {
+      // Root-cause fix (Item 3): variant/short-working routes (e.g.
+      // KMB+CTB:101:O:2 -> KMB+CTB:101:O:1) often have 0 direct frequency rows
+      // while their canonical active sibling shares the route's headway bands.
+      // Prefer same-bound canonical sibling (svc_type = '1' first), then any bound.
+      final sibSameBound = await _db.rawQuery(
+        '''
+        SELECT DISTINCT r.route_uid
+        FROM route r
+        INNER JOIN frequency f ON f.route_uid = r.route_uid
+        WHERE r.operator = ? AND r.route_code = ? AND UPPER(r.bound) = ?
+          AND r.active = 1 AND f.headway_sec IS NOT NULL AND f.headway_sec > 0
+        ORDER BY CASE WHEN r.svc_type = '1' THEN 0 ELSE 1 END, r.svc_type
+        LIMIT 1;
+        ''',
+        [route.operatorCode, route.routeCode, route.bound.toUpperCase()],
+      );
+      String? fallbackUid =
+          sibSameBound.isNotEmpty ? sibSameBound.first['route_uid'] as String? : null;
+      if (fallbackUid == null) {
+        final sibAnyBound = await _db.rawQuery(
+          '''
+          SELECT DISTINCT r.route_uid
+          FROM route r
+          INNER JOIN frequency f ON f.route_uid = r.route_uid
+          WHERE r.operator = ? AND r.route_code = ?
+            AND r.active = 1 AND f.headway_sec IS NOT NULL AND f.headway_sec > 0
+          ORDER BY CASE WHEN r.svc_type = '1' THEN 0 ELSE 1 END, r.svc_type
+          LIMIT 1;
+          ''',
+          [route.operatorCode, route.routeCode],
+        );
+        fallbackUid =
+            sibAnyBound.isNotEmpty ? sibAnyBound.first['route_uid'] as String? : null;
+      }
+      if (fallbackUid != null && fallbackUid.isNotEmpty) {
+        freqRows = await queryFrequencyForUid(fallbackUid);
+      }
+    }
+
     final frequencies = <FrequencyInfo>[];
     final seenFreqKeys = <String>{};
     for (final r in freqRows) {
@@ -781,13 +830,30 @@ class TransitRepository {
       if (headwaySec <= 0 || startTime.isEmpty || endTime.isEmpty) continue;
 
       final mon = (r['mon'] as num?)?.toInt();
+      final tue = (r['tue'] as num?)?.toInt();
+      final wed = (r['wed'] as num?)?.toInt();
+      final thu = (r['thu'] as num?)?.toInt();
+      final fri = (r['fri'] as num?)?.toInt();
       final sat = (r['sat'] as num?)?.toInt();
       final sun = (r['sun'] as num?)?.toInt();
       final ph = (r['ph'] as num?)?.toInt();
 
       final dayTypes = <String>[];
-      if (mon != null || sat != null || sun != null || ph != null) {
-        if ((mon ?? 0) == 1) dayTypes.add('WEEKDAY');
+      if (mon != null ||
+          tue != null ||
+          wed != null ||
+          thu != null ||
+          fri != null ||
+          sat != null ||
+          sun != null ||
+          ph != null) {
+        if ((mon ?? 0) == 1 ||
+            (tue ?? 0) == 1 ||
+            (wed ?? 0) == 1 ||
+            (thu ?? 0) == 1 ||
+            (fri ?? 0) == 1) {
+          dayTypes.add('WEEKDAY');
+        }
         if ((sat ?? 0) == 1) dayTypes.add('SAT');
         if ((sun ?? 0) == 1 || (ph ?? 0) == 1) dayTypes.add('SUN_PH');
       }

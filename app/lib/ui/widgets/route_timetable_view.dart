@@ -4,25 +4,62 @@ import '../../data/models.dart';
 import '../route_service_status.dart';
 import '../theme/hophk_theme.dart';
 
-/// Displays a route direction's timetable grouped into the 3 canonical Hong Kong
-/// day-type sections (`星期一至五`, `星期六`, `星期日及公眾假期`).
+/// Displays a route direction's timetable with interactive tabs for the 3
+/// canonical Hong Kong day types (`星期一至五`, `星期六`, `星期日及公眾假期`).
 ///
 /// Shares [activeFrequencyBand] as the single source of truth with the Route
 /// Detail status row interval, and never invents headway bands when only
 /// first/last service times exist.
-class RouteTimetableView extends StatelessWidget {
+class RouteTimetableView extends StatefulWidget {
   const RouteTimetableView({
     super.key,
     required this.frequencies,
     required this.firstLast,
     required this.referenceTime,
+    this.selectedDayType,
+    this.onDayTypeChanged,
   });
 
   final List<FrequencyInfo> frequencies;
   final List<FirstLastInfo> firstLast;
   final DateTime referenceTime;
 
-  static const List<String> _sectionOrder = ['WEEKDAY', 'SAT', 'SUN_PH'];
+  /// Optional controlled day-type key (`WEEKDAY`, `SAT`, `SUN_PH`) so parent
+  /// screens preserve the selected tab across direction toggles.
+  final String? selectedDayType;
+  final ValueChanged<String>? onDayTypeChanged;
+
+  static const List<String> sectionOrder = ['WEEKDAY', 'SAT', 'SUN_PH'];
+
+  @override
+  State<RouteTimetableView> createState() => _RouteTimetableViewState();
+}
+
+class _RouteTimetableViewState extends State<RouteTimetableView> {
+  late String _localDayType;
+
+  @override
+  void initState() {
+    super.initState();
+    _localDayType = widget.selectedDayType ??
+        resolveDayTypeForDate(widget.referenceTime);
+  }
+
+  @override
+  void didUpdateWidget(covariant RouteTimetableView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selectedDayType != null &&
+        widget.selectedDayType != _localDayType) {
+      _localDayType = widget.selectedDayType!;
+    }
+  }
+
+  String get _effectiveDayType => widget.selectedDayType ?? _localDayType;
+
+  void _selectDayType(String dayType) {
+    setState(() => _localDayType = dayType);
+    widget.onDayTypeChanged?.call(dayType);
+  }
 
   bool _isSameBand(FrequencyInfo a, FrequencyInfo? b) {
     if (b == null) return false;
@@ -32,6 +69,27 @@ class RouteTimetableView extends StatelessWidget {
         inferFrequencyDayType(a) == inferFrequencyDayType(b);
   }
 
+  FrequencyInfo? _activeBandForTab(String dayType, List<FrequencyInfo> bands) {
+    if (bands.isEmpty) return null;
+    if (dayType == resolveDayTypeForDate(widget.referenceTime)) {
+      return activeFrequencyBand(widget.frequencies, widget.referenceTime);
+    }
+    final refSec = dateTimeToServiceSec(widget.referenceTime);
+    for (final f in bands) {
+      final s = parseServiceTimeSec(f.startTime);
+      final e = parseServiceTimeSec(f.endTime);
+      if (s == null || e == null || f.headwaySec <= 0) continue;
+      final normEnd = e < s ? e + 24 * 3600 : e;
+      if (refSec >= s && refSec <= normEnd) return f;
+      if (s >= 24 * 3600 &&
+          refSec + 24 * 3600 >= s &&
+          refSec + 24 * 3600 <= normEnd) {
+        return f;
+      }
+    }
+    return null;
+  }
+
   FirstLastInfo? _firstLastForSection(String dayType) {
     final keys = switch (dayType) {
       'SAT' => const ['SAT', 'SATURDAY', 'ALL', 'DAILY'],
@@ -39,7 +97,7 @@ class RouteTimetableView extends StatelessWidget {
       _ => const ['WEEKDAY', 'WK', 'MF', 'ALL', 'DAILY'],
     };
     for (final k in keys) {
-      for (final row in firstLast) {
+      for (final row in widget.firstLast) {
         if (row.dayType.trim().toUpperCase() == k &&
             row.firstTime.trim().isNotEmpty &&
             row.lastTime.trim().isNotEmpty) {
@@ -53,13 +111,13 @@ class RouteTimetableView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = HopHkColors.of(context);
-    final grouped = groupTimetableByDayType(frequencies);
-    final activeDayType = resolveDayTypeForDate(referenceTime);
-    final activeBand = activeFrequencyBand(frequencies, referenceTime);
+    final grouped = groupTimetableByDayType(widget.frequencies);
+    final activeDayType = resolveDayTypeForDate(widget.referenceTime);
+    final selected = _effectiveDayType;
 
     final hasAnyFreq =
         grouped.values.any((bands) => bands.isNotEmpty);
-    final hasAnyFl = firstLast.any(
+    final hasAnyFl = widget.firstLast.any(
       (r) => r.firstTime.trim().isNotEmpty && r.lastTime.trim().isNotEmpty,
     );
 
@@ -85,20 +143,81 @@ class RouteTimetableView extends StatelessWidget {
       );
     }
 
+    final selectedBands = grouped[selected] ?? const [];
+    final selectedActiveBand = _activeBandForTab(selected, selectedBands);
+
     return Column(
       key: const Key('route_timetable_view'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final dayType in _sectionOrder)
-          _buildDaySection(
-            colors: colors,
-            dayType: dayType,
-            bands: grouped[dayType] ?? const [],
-            fl: _firstLastForSection(dayType),
-            isActiveDay: dayType == activeDayType,
-            activeBand: dayType == activeDayType ? activeBand : null,
+        Container(
+          key: const Key('route_timetable_tabs'),
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: colors.cardSurface,
+            borderRadius: BorderRadius.circular(HopHkTheme.radiusChip),
+            border: Border.all(color: colors.cardBorder),
           ),
+          child: Row(
+            children: [
+              for (final dayType in RouteTimetableView.sectionOrder)
+                Expanded(
+                  child: _buildTabButton(
+                    colors: colors,
+                    dayType: dayType,
+                    isSelected: dayType == selected,
+                    isToday: dayType == activeDayType,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        _buildDaySection(
+          colors: colors,
+          dayType: selected,
+          bands: selectedBands,
+          fl: _firstLastForSection(selected),
+          isActiveDay: selected == activeDayType,
+          activeBand: selectedActiveBand,
+        ),
       ],
+    );
+  }
+
+  Widget _buildTabButton({
+    required HopHkColors colors,
+    required String dayType,
+    required bool isSelected,
+    required bool isToday,
+  }) {
+    final label = switch (dayType) {
+      'SAT' => '星期六',
+      'SUN_PH' => '星期日及公眾假期',
+      _ => '星期一至五',
+    };
+    return Material(
+      color: isSelected ? colors.selectedBg : Colors.transparent,
+      borderRadius: BorderRadius.circular(HopHkTheme.radiusChip - 3),
+      child: InkWell(
+        key: Key('route_timetable_tab_$dayType'),
+        onTap: () => _selectDayType(dayType),
+        borderRadius: BorderRadius.circular(HopHkTheme.radiusChip - 3),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          child: Text(
+            isToday ? '$label · 今日' : label,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+              color: isSelected ? colors.selectedFg : colors.textSecondary,
+            ),
+          ),
+        ),
+      ),
     );
   }
 

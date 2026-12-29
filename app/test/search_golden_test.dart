@@ -164,7 +164,7 @@ void main() {
       );
       await settleWithRealAsync(tester);
 
-      expect(find.text('搜尋路線及車站'), findsOneWidget);
+      expect(find.text('搜尋路線'), findsOneWidget);
       expect(find.textContaining('DB: seed-fixture-v3'), findsOneWidget);
 
       await expectLater(

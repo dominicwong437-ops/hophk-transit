@@ -57,9 +57,39 @@ void main() {
   });
 
   group('UI-ALL-8-fix3 / fix4 verification tests', () {
-    test('Item 1 & 2: PMTiles maxZoom cap and progressive label declutter (Light + Dark)', () {
-      expect(kOfflineMapMaxZoom, 15.0);
+    test('Item 1 & 2: PMTiles overzoom z10-z18 (tile maxZoom 15) and progressive label declutter (Light + Dark)', () {
+      expect(kOfflineMapMinZoom, 10.0);
+      expect(kOfflineMapTileMinZoom, 10);
       expect(kOfflineMapTileMaxZoom, 15);
+      expect(kOfflineMapMaxZoom, 18.0);
+      expect(clampOfflineMapZoom(8.0), 10.0);
+      expect(clampOfflineMapZoom(14.5), 14.5);
+      expect(clampOfflineMapZoom(20.0), 18.0);
+
+      final styleJson = buildHopHkLightStyleJson();
+      final layers = (styleJson['layers'] as List).cast<Map<String, Object?>>();
+      final styleById = {for (final l in layers) l['id'] as String: l};
+
+      expect(styleJson.containsKey('glyphs'), isFalse);
+      expect(styleById.containsKey('pois'), isFalse);
+      expect((styleById['roads_labels_minor']!['minzoom'] as num).toDouble(), 17.0);
+      expect((styleById['roads_labels_major']!['minzoom'] as num).toDouble(), 12.0);
+      expect((styleById['places_locality']!['minzoom'] as num).toDouble(), 10.0);
+      expect((styleById['places_subplace']!['minzoom'] as num).toDouble(), 12.0);
+
+      for (final id in ['places_locality', 'places_subplace', 'water_label_ocean']) {
+        final layout = styleById[id]!['layout'] as Map<String, Object?>;
+        expect(layout['text-rotation-alignment'], 'viewport');
+        expect(layout['text-allow-overlap'], isFalse);
+        expect(layout['text-field'].toString(), contains('name:zh-Hant'));
+      }
+      for (final id in ['roads_labels_major', 'roads_labels_minor']) {
+        final paint = styleById[id]!['paint'] as Map<String, Object?>;
+        final layout = styleById[id]!['layout'] as Map<String, Object?>;
+        expect(paint['text-halo-blur'], 0);
+        expect(layout['text-allow-overlap'], isFalse);
+        expect(layout['text-field'].toString(), contains('name:zh-Hant'));
+      }
 
       for (final brightness in [Brightness.light, Brightness.dark]) {
         final theme = buildDeclutteredProtomapsTheme(brightness: brightness);
@@ -80,7 +110,7 @@ void main() {
         expect(minor.minzoom, isNotNull);
         expect(loc.minzoom!, lessThanOrEqualTo(major.minzoom!));
         expect(major.minzoom!, lessThan(minor.minzoom!));
-        expect(minor.minzoom!, greaterThanOrEqualTo(14.5));
+        expect(minor.minzoom!, greaterThanOrEqualTo(17.0));
       }
     });
 

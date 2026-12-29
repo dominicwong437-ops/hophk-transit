@@ -16,6 +16,7 @@ import 'package:hophk_transit/map/route_shape.dart';
 import 'package:hophk_transit/ui/nearby_map_screen.dart';
 import 'package:hophk_transit/ui/route_detail_screen.dart';
 import 'package:hophk_transit/ui/widgets/route_shape_map_card.dart';
+import 'package:hophk_transit/ui/widgets/walk_leg_map_sheet.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -525,9 +526,10 @@ void main() {
     mgr.dispose();
   });
 
-  test('UI-S4g: zero online HTTP TileLayer in HomeMapFirstScreen, RouteShapeMapCard, and WalkLegMapSheet', () {
+  test('BATCH MAP-IMPL: all 4 map surfaces use HopHkOfflineVectorLayer with zero online TileLayer/HTTP', () {
     for (final rel in [
       'lib/ui/home_map_first_screen.dart',
+      'lib/ui/nearby_map_screen.dart',
       'lib/ui/widgets/route_shape_map_card.dart',
       'lib/ui/widgets/walk_leg_map_sheet.dart',
     ]) {
@@ -537,8 +539,37 @@ void main() {
         isFalse,
         reason: 'Unexpected online TileLayer found in $rel',
       );
-      expect(src, contains('buildDeclutteredProtomapsTheme'));
+      expect(
+        RegExp(r'package:vector_map_tiles').hasMatch(src),
+        isFalse,
+        reason: 'Legacy vector_map_tiles import found in $rel',
+      );
+      expect(
+        RegExp(r'https?://.*(tile|landsd|protomaps|glyph)').hasMatch(src),
+        isFalse,
+        reason: 'Unexpected HTTP tile/glyph URL found in $rel',
+      );
+      expect(src, contains('HopHkOfflineVectorLayer'));
+      expect(src, contains('kOfflineMapMinZoom'));
+      expect(src, contains('kOfflineMapMaxZoom'));
+      expect(src, contains('clampOfflineMapZoom'));
     }
+
+    final adapterSrc = File('lib/map/offline_vector_map_adapter.dart').readAsStringSync();
+    expect(adapterSrc, contains('glyphs: null'));
+    expect(adapterSrc, contains('labelMode: LabelMode.screen'));
+    expect(adapterSrc, contains('diskCacheMaximumSizeInBytes: 0'));
+    expect(adapterSrc, contains('cacheBytesToDisk => false'));
+    expect(adapterSrc, contains('brightness: Brightness.light'));
+  });
+
+  test('BATCH MAP-IMPL: shouldDeclutterWalkMarkers separates close endpoints and keeps distant ones centered', () {
+    const start = LatLng(22.2819, 114.1581);
+    const closeEnd = LatLng(22.2821, 114.1582); // ~24 m
+    const farEnd = LatLng(22.2840, 114.1600); // ~300 m
+
+    expect(shouldDeclutterWalkMarkers(start, closeEnd), isTrue);
+    expect(shouldDeclutterWalkMarkers(start, farEnd), isFalse);
   });
 
   test('UI-S4g-fix1: fetchManifest retries once against map-v1 fallback on HTTP 404 from map-latest', () async {

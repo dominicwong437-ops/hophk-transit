@@ -3,13 +3,12 @@ import 'dart:async';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:vector_map_tiles/vector_map_tiles.dart';
-import 'package:vector_map_tiles_pmtiles/vector_map_tiles_pmtiles.dart';
 
 import '../../config/app_config.dart';
 import '../../map/offline_map_manager.dart';
 import '../../map/offline_ped_graph_manager.dart';
 import '../../map/offline_pmtiles_theme.dart';
+import '../../map/offline_vector_map_adapter.dart';
 import '../../map/pedestrian_pathfinder.dart';
 import '../../places/smart_search_utils.dart';
 import '../theme/hophk_theme.dart';
@@ -26,6 +25,17 @@ bool _isValidCoord(double? lat, double? lon) {
   if (!lat.isFinite || !lon.isFinite) return false;
   if (lat == 0.0 && lon == 0.0) return false;
   return lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+}
+
+/// Returns `true` when walk start/end coordinates are close enough that
+/// 32 px endpoint pins would visually collide at normal street zoom.
+bool shouldDeclutterWalkMarkers(
+  LatLng start,
+  LatLng end, {
+  double thresholdMeters = 60.0,
+}) {
+  final meters = const Distance().as(LengthUnit.Meter, start, end);
+  return meters < thresholdMeters;
 }
 
 /// Returns `true` for outdoor walk legs with valid distinct start/end coordinates.
@@ -138,7 +148,7 @@ class WalkLegMapSheet extends StatelessWidget {
 
 class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
   final MapController _mapController = MapController();
-  PmTilesVectorTileProvider? _pmTilesProvider;
+  LocalPmTilesVectorTileProvider? _pmTilesProvider;
   String? _loadedPmTilesPath;
   WalkPathResult? _resolvedPath;
 
@@ -147,6 +157,12 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
     super.initState();
     _syncPmTiles();
     _resolveFootpath();
+  }
+
+  @override
+  void dispose() {
+    _pmTilesProvider?.dispose();
+    super.dispose();
   }
 
   @override
@@ -167,16 +183,26 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
     final mgr = widget.offlineMapManager;
     if (mgr == null) return;
     final st = mgr.state;
-    if (!st.isReady || st.packPath == null) return;
+    if (!st.isReady || st.packPath == null) {
+      _pmTilesProvider?.dispose();
+      _pmTilesProvider = null;
+      _loadedPmTilesPath = null;
+      return;
+    }
     if (_loadedPmTilesPath == st.packPath && _pmTilesProvider != null) return;
     final path = st.packPath!;
     _loadedPmTilesPath = path;
     unawaited(
-      PmTilesVectorTileProvider.fromSource(path).then((provider) {
-        if (!mounted || _loadedPmTilesPath != path) return;
+      LocalPmTilesVectorTileProvider.fromSource(path).then((provider) {
+        if (!mounted || _loadedPmTilesPath != path) {
+          provider.dispose();
+          return;
+        }
+        _pmTilesProvider?.dispose();
         setState(() => _pmTilesProvider = provider);
       }).catchError((_) {
         if (!mounted || _loadedPmTilesPath != path) return;
+        _pmTilesProvider?.dispose();
         setState(() => _pmTilesProvider = null);
       }),
     );
@@ -215,7 +241,7 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
   void _zoomBy(double delta) {
     try {
       final cam = _mapController.camera;
-      final nextZoom = (cam.zoom + delta).clamp(10.0, 15.0).toDouble();
+      final nextZoom = clampOfflineMapZoom(cam.zoom + delta);
       _mapController.move(cam.center, nextZoom);
     } catch (_) {
       // Safe when MapController is not yet attached in headless tests.
@@ -269,8 +295,8 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                   bounds: bounds,
                   padding: const EdgeInsets.fromLTRB(56, 72, 56, 180),
                 ),
-                minZoom: 10.0,
-                maxZoom: 15.0,
+                minZoom: kOfflineMapMinZoom,
+                maxZoom: kOfflineMapMaxZoom,
                 interactionOptions: const InteractionOptions(
                   flags: InteractiveFlag.all,
                 ),
@@ -278,15 +304,9 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
               ),
               children: [
                 if (usePmTiles)
-                  VectorTileLayer(
+                  HopHkOfflineVectorLayer(
                     key: const Key('walk_leg_pmtiles_layer'),
-                    theme: buildDeclutteredProtomapsTheme(
-                      brightness: Brightness.light,
-                    ),
-                    tileProviders: TileProviders({
-                      'protomaps': _pmTilesProvider!,
-                    }),
-                    maximumZoom: 15,
+                    provider: _pmTilesProvider!,
                   ),
                 PolylineLayer(
                   key: const Key('walk_leg_polyline_layer'),
@@ -308,24 +328,33 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                       point: widget.start,
                       width: 32,
                       height: 32,
-                      child: Container(
-                        key: const Key('walk_map_start_marker'),
-                        decoration: BoxDecoration(
-                          color: HopHkTheme.accentTeal,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2.2),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x33000000),
-                              blurRadius: 4,
-                              offset: Offset(0, 1),
-                            ),
-                          ],
-                        ),
-                        child: const Icon(
-                          Icons.directions_walk_rounded,
-                          size: 18,
-                          color: Colors.white,
+                      alignment: Alignment.center,
+                      child: Transform.translate(
+                        offset: shouldDeclutterWalkMarkers(
+                          widget.start,
+                          widget.end,
+                        )
+                            ? const Offset(-18, 0)
+                            : Offset.zero,
+                        child: Container(
+                          key: const Key('walk_map_start_marker'),
+                          decoration: BoxDecoration(
+                            color: HopHkTheme.accentTeal,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2.2),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x33000000),
+                                blurRadius: 4,
+                                offset: Offset(0, 1),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.directions_walk_rounded,
+                            size: 18,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ),
@@ -333,24 +362,33 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                       point: widget.end,
                       width: 32,
                       height: 32,
-                      child: Container(
-                        key: const Key('walk_map_end_marker'),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF15803D),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2.2),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x33000000),
-                              blurRadius: 4,
-                              offset: Offset(0, 1),
-                            ),
-                          ],
-                        ),
-                        child: const Icon(
-                          Icons.place_rounded,
-                          size: 18,
-                          color: Colors.white,
+                      alignment: Alignment.center,
+                      child: Transform.translate(
+                        offset: shouldDeclutterWalkMarkers(
+                          widget.start,
+                          widget.end,
+                        )
+                            ? const Offset(18, 0)
+                            : Offset.zero,
+                        child: Container(
+                          key: const Key('walk_map_end_marker'),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF15803D),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2.2),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x33000000),
+                                blurRadius: 4,
+                                offset: Offset(0, 1),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.place_rounded,
+                            size: 18,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ),

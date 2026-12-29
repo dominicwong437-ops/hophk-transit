@@ -16,14 +16,13 @@ import 'dart:math' as math;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:vector_map_tiles/vector_map_tiles.dart';
-import 'package:vector_map_tiles_pmtiles/vector_map_tiles_pmtiles.dart';
 
 import '../config/app_config.dart';
 import '../data/app_preferences.dart';
 import '../data/models.dart';
 import '../data/transit_repository.dart';
 import '../map/offline_pmtiles_theme.dart';
+import '../map/offline_vector_map_adapter.dart';
 import '../eta/eta_coordinator.dart';
 import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
@@ -196,8 +195,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
   late final LocationProvider _locationProvider;
   late final PlaceSearchService _placeSearchService;
   late final OfflineMapManager _offlineMapManager;
-  TileProvider? _ownedTileProvider;
-  PmTilesVectorTileProvider? _pmTilesProvider;
+  LocalPmTilesVectorTileProvider? _pmTilesProvider;
   String? _loadedPmTilesPath;
   bool _pmTilesOpenFailed = false;
 
@@ -210,7 +208,6 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
   List<NearbyStopInfo> _nearbyStops = const [];
   bool _loading = true;
   bool _locating = false;
-  bool _tileErrorSeen = false;
   bool _sheetExpanded = false;
   LatLng? _userLocation;
   PlaceResult? _selectedPlace;
@@ -229,15 +226,6 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
     _offlineMapManager.addListener(_onOfflineMapChanged);
     _center = widget.initialCenter;
     _zoom = widget.initialZoom;
-    if (widget.enableTiles && widget.tileProvider == null) {
-      _ownedTileProvider = NetworkTileProvider(
-        silenceExceptions: true,
-        abortObsoleteRequests: true,
-        cachingProvider: BuiltInMapCachingProvider.getOrCreateInstance(
-          maxCacheSize: AppConfig.mapTileMaxMemoryCacheBytes,
-        ),
-      );
-    }
     if (widget.offlineMapManager == null) {
       unawaited(_offlineMapManager.initialize());
     } else {
@@ -254,6 +242,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
   void _syncPmTilesProvider() {
     final st = _offlineMapManager.state;
     if (!st.isReady || st.packPath == null) {
+      _pmTilesProvider?.dispose();
       _pmTilesProvider = null;
       _loadedPmTilesPath = null;
       _pmTilesOpenFailed = false;
@@ -264,14 +253,19 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
     _loadedPmTilesPath = path;
     _pmTilesOpenFailed = false;
     unawaited(
-      PmTilesVectorTileProvider.fromSource(path).then((provider) {
-        if (!mounted || _loadedPmTilesPath != path) return;
+      LocalPmTilesVectorTileProvider.fromSource(path).then((provider) {
+        if (!mounted || _loadedPmTilesPath != path) {
+          provider.dispose();
+          return;
+        }
+        _pmTilesProvider?.dispose();
         setState(() {
           _pmTilesProvider = provider;
           _pmTilesOpenFailed = false;
         });
       }).catchError((_) {
         if (!mounted || _loadedPmTilesPath != path) return;
+        _pmTilesProvider?.dispose();
         setState(() {
           _pmTilesProvider = null;
           _pmTilesOpenFailed = true;
@@ -286,7 +280,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
     _offlineMapManager.removeListener(_onOfflineMapChanged);
     if (widget.offlineMapManager == null) _offlineMapManager.dispose();
     if (widget.placeSearchService == null) _placeSearchService.dispose();
-    _ownedTileProvider?.dispose();
+    _pmTilesProvider?.dispose();
     _mapController.dispose();
     super.dispose();
   }
@@ -759,14 +753,10 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final activeTileProvider = widget.tileProvider ?? _ownedTileProvider;
     final offlineSt = _offlineMapManager.state;
     final usePmTiles = offlineSt.isReady && _pmTilesProvider != null && !_pmTilesOpenFailed;
     final showOfflineBadge = !usePmTiles &&
-        (offlineSt.status == OfflineMapStatus.corrupt ||
-            _pmTilesOpenFailed ||
-            !widget.enableTiles ||
-            _tileErrorSeen);
+        (offlineSt.status == OfflineMapStatus.corrupt || _pmTilesOpenFailed);
 
     return Scaffold(
       appBar: AppBar(
@@ -861,35 +851,15 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                   options: MapOptions(
                     initialCenter: _center,
                     initialZoom: _zoom,
-                    minZoom: 10.0,
-                    maxZoom: 15.0,
+                    minZoom: kOfflineMapMinZoom,
+                    maxZoom: kOfflineMapMaxZoom,
                     onMapEvent: _onMapEvent,
                   ),
                   children: [
                     if (usePmTiles)
-                      VectorTileLayer(
-                        theme: buildDeclutteredProtomapsTheme(
-                          brightness: Brightness.light,
-                        ),
-                        tileProviders: TileProviders({
-                          'protomaps': _pmTilesProvider!,
-                        }),
-                        maximumZoom: 15,
-                      )
-                    else if (widget.enableTiles && activeTileProvider != null)
-                      TileLayer(
-                        urlTemplate: widget.tileUrlTemplate,
-                        userAgentPackageName:
-                            AppConfig.mapTileUserAgentPackageName,
-                        tileProvider: activeTileProvider,
-                        maxNativeZoom: 19,
-                        keepBuffer: 1,
-                        panBuffer: 0,
-                        errorTileCallback: (tile, error, stackTrace) {
-                          if (!_tileErrorSeen && mounted) {
-                            setState(() => _tileErrorSeen = true);
-                          }
-                        },
+                      HopHkOfflineVectorLayer(
+                        key: const Key('nearby_map_pmtiles_layer'),
+                        provider: _pmTilesProvider!,
                       ),
                     MarkerLayer(
                       markers: [
@@ -1045,7 +1015,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                         key: const Key('nearby_zoom_in'),
                         icon: Icons.add,
                         onPressed: () {
-                          final next = math.min(15.0, _zoom + 1.0);
+                          final next = clampOfflineMapZoom(_zoom + 1.0);
                           _reclusterTo(_center, next);
                         },
                       ),
@@ -1054,7 +1024,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                         key: const Key('nearby_zoom_out'),
                         icon: Icons.remove,
                         onPressed: () {
-                          final next = math.max(10.0, _zoom - 1.0);
+                          final next = clampOfflineMapZoom(_zoom - 1.0);
                           _reclusterTo(_center, next);
                         },
                       ),

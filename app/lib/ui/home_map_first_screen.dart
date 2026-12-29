@@ -4,8 +4,6 @@ import 'dart:math' as math;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:vector_map_tiles/vector_map_tiles.dart';
-import 'package:vector_map_tiles_pmtiles/vector_map_tiles_pmtiles.dart';
 
 import '../data/app_preferences.dart';
 import '../data/models.dart';
@@ -14,6 +12,7 @@ import '../eta/eta_coordinator.dart';
 import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
 import '../map/offline_pmtiles_theme.dart';
+import '../map/offline_vector_map_adapter.dart';
 import 'route_detail_screen.dart';
 import 'theme/hophk_theme.dart';
 import 'timeline_formatters.dart';
@@ -98,7 +97,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
   List<TransitStop> _nearbyStops = const [];
   List<NearbyDepartureRow> _departures = const [];
   bool _loading = true;
-  PmTilesVectorTileProvider? _pmTilesProvider;
+  LocalPmTilesVectorTileProvider? _pmTilesProvider;
   String? _loadedPmTilesPath;
 
   @override
@@ -133,6 +132,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
   @override
   void dispose() {
     widget.offlineMapManager?.removeListener(_syncPmTiles);
+    _pmTilesProvider?.dispose();
     super.dispose();
   }
 
@@ -142,6 +142,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
     final st = mgr.state;
     if (!st.isReady || st.packPath == null) {
       if (_pmTilesProvider != null && mounted) {
+        _pmTilesProvider?.dispose();
         setState(() {
           _pmTilesProvider = null;
           _loadedPmTilesPath = null;
@@ -153,8 +154,12 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
     final path = st.packPath!;
     _loadedPmTilesPath = path;
     unawaited(
-      PmTilesVectorTileProvider.fromSource(path).then((provider) {
-        if (!mounted || _loadedPmTilesPath != path) return;
+      LocalPmTilesVectorTileProvider.fromSource(path).then((provider) {
+        if (!mounted || _loadedPmTilesPath != path) {
+          provider.dispose();
+          return;
+        }
+        _pmTilesProvider?.dispose();
         setState(() => _pmTilesProvider = provider);
       }).catchError((_) {
         if (!mounted || _loadedPmTilesPath != path) return;
@@ -274,23 +279,17 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
             options: MapOptions(
               initialCenter: _center,
               initialZoom: 15.0,
-              minZoom: 10.0,
-              maxZoom: 15.0,
+              minZoom: kOfflineMapMinZoom,
+              maxZoom: kOfflineMapMaxZoom,
               onMapEvent: _onMapEvent,
               backgroundColor: mapBg,
             ),
             children: [
               // 100% offline: local PMTiles when ready, neutral grid fallback otherwise.
               if (_pmTilesProvider != null)
-                VectorTileLayer(
+                HopHkOfflineVectorLayer(
                   key: const Key('home_map_first_pmtiles_layer'),
-                  theme: buildDeclutteredProtomapsTheme(
-                    brightness: Brightness.light,
-                  ),
-                  tileProviders: TileProviders({
-                    'protomaps': _pmTilesProvider!,
-                  }),
-                  maximumZoom: 15,
+                  provider: _pmTilesProvider!,
                 )
               else
                 _OfflineNeutralGridLayer(isDark: isDark),
@@ -472,7 +471,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                     final cam = _mapController.camera;
                     _mapController.move(
                       cam.center,
-                      (cam.zoom + 1.0).clamp(10.0, 15.0).toDouble(),
+                      clampOfflineMapZoom(cam.zoom + 1.0),
                     );
                   } catch (_) {}
                 },
@@ -487,7 +486,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                     final cam = _mapController.camera;
                     _mapController.move(
                       cam.center,
-                      (cam.zoom - 1.0).clamp(10.0, 15.0).toDouble(),
+                      clampOfflineMapZoom(cam.zoom - 1.0),
                     );
                   } catch (_) {}
                 },

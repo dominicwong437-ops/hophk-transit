@@ -1,14 +1,24 @@
 import 'dart:ui' show Brightness;
 
-import 'package:vector_map_tiles_pmtiles/vector_map_tiles_pmtiles.dart';
-import 'package:vector_tile_renderer/vector_tile_renderer.dart';
+import 'package:flutter_map_vector_tiles/flutter_map_vector_tiles.dart';
+
+/// Minimum supported zoom across all HopHK map surfaces.
+const double kOfflineMapMinZoom = 10.0;
+const int kOfflineMapTileMinZoom = 10;
+
+/// Highest native zoom stored inside `hk_z10_z15.pmtiles`.
+/// Vector tiles are overzoomed smoothly beyond this up to [kOfflineMapMaxZoom].
+const int kOfflineMapTileMaxZoom = 15;
+
+/// Deep overzoom display ceiling across all 4 HopHK map surfaces.
+const double kOfflineMapMaxZoom = 18.0;
+
+/// Clamps any map zoom target strictly to `[kOfflineMapMinZoom, kOfflineMapMaxZoom]`.
+double clampOfflineMapZoom(double zoom) =>
+    zoom.clamp(kOfflineMapMinZoom, kOfflineMapMaxZoom).toDouble();
 
 /// Returns `true` ONLY for Protomaps commercial POI / shop layers that should
 /// be omitted for an uncluttered transit-first basemap.
-///
-/// Explicitly preserves all roads, buildings, parks, water, waterways, and
-/// street / district / place labels (`roads_labels_*`, `places_*`,
-/// `water_label_*`, `water_waterway_label`).
 bool isExcludedPoiLayerId(String layerId) {
   final lower = layerId.trim().toLowerCase();
   if (lower.startsWith('roads_label') ||
@@ -25,7 +35,7 @@ bool isExcludedPoiLayerId(String layerId) {
       lower.contains('shop');
 }
 
-/// Core non-POI layer IDs that MUST remain present in the decluttered theme.
+/// Core non-POI layer IDs present in the decluttered HopHK light style.
 const List<String> kRequiredBasemapLayerIds = [
   'earth',
   'water',
@@ -40,90 +50,192 @@ const List<String> kRequiredBasemapLayerIds = [
   'places_locality',
 ];
 
-/// Layer IDs whose Protomaps v4 `symbol` definitions are replaced with clean
-/// `ThemeReader`-parsed layers using `coalesce(name:zh-Hant, name:zh, name)`
-/// and system default font fallback (no missing `"Noto Sans Regular"`).
-const Set<String> _kReplacedLabelLayerIds = {
-  'roads_labels_minor',
-  'roads_labels_major',
-  'places_subplace',
-  'places_locality',
-  'places_region',
-  'places_country',
-  'water_label_ocean',
-  'water_label_lakes',
-  'water_waterway_label',
-};
-
-const List<Object> _kZhPrimaryTextField = <Object>[
+const List<Object> _kZhHantPrimaryTextField = <Object>[
   'coalesce',
   <String>['get', 'name:zh-Hant'],
   <String>['get', 'name:zh'],
   <String>['get', 'name'],
 ];
 
-/// Highest native zoom available in `hk_z10_z15.pmtiles`. All map surfaces
-/// cap `maxZoom` here so zooming never drops into an empty grid fallback.
-const double kOfflineMapMaxZoom = 15.0;
-const int kOfflineMapTileMaxZoom = 15;
-
-Theme _buildCleanLabelLayers({required bool isDark}) {
-  final roadText = isDark ? '#E5E7EB' : '#1F2937';
-  final roadHalo = isDark ? '#111827' : '#FFFFFF';
-  final placeText = isDark ? '#F3F4F6' : '#111827';
-  final placeHalo = isDark ? '#0F172A' : '#FFFFFF';
-  final subplaceText = isDark ? '#CBD5E1' : '#334155';
-  final waterText = isDark ? '#7DD3FC' : '#0369A1';
-  final waterHalo = isDark ? '#0F172A' : '#E0F2FE';
-
-  return ThemeReader().read(<String, dynamic>{
+/// Builds the raw MapLibre v8 **LIGHT-only** style document for Protomaps v4
+/// Hong Kong offline `.pmtiles` (`hk_z10_z15.pmtiles`).
+///
+/// Enforces the BATCH MAP Mandatory Label & CJK Spec:
+/// - `zh-Hant` primary names (no remote `glyphs` URL -> native Flutter/Android
+///   system CJK font rendering with zero tofu boxes and zero HTTP calls).
+/// - Minor street labels (`roads_labels_minor`) appear at `minzoom: 17` ONLY.
+/// - Major roads (`minzoom: 12`) & places (`minzoom: 10`/`12`) prioritized first.
+/// - Thin halo (`text-halo-width: 0.75`) with **zero** shadow blur (`0`).
+/// - Wide `symbol-spacing: 450` and generous `text-padding` to prevent repeats.
+/// - Place labels strictly horizontal (`text-rotation-alignment: viewport`).
+/// - Zero commercial POI / shop layers.
+/// - LIGHT basemap palette ALWAYS regardless of app theme.
+Map<String, Object?> buildHopHkLightStyleJson() {
+  return <String, Object?>{
     'version': 8,
-    'id': isDark ? 'hophk_labels_dark' : 'hophk_labels_light',
-    'sources': <String, dynamic>{},
-    'layers': <Map<String, dynamic>>[
-      <String, dynamic>{
+    'id': 'hophk_protomaps_light_v4',
+    'sources': <String, Object?>{
+      'protomaps': <String, Object?>{
+        'type': 'vector',
+        'minzoom': kOfflineMapTileMinZoom,
+        'maxzoom': kOfflineMapTileMaxZoom,
+      },
+    },
+    'layers': <Map<String, Object?>>[
+      <String, Object?>{
+        'id': 'background',
+        'type': 'background',
+        'paint': <String, Object?>{'background-color': '#DCE8F2'},
+      },
+      <String, Object?>{
+        'id': 'earth',
+        'type': 'fill',
+        'source': 'protomaps',
+        'source-layer': 'earth',
+        'paint': <String, Object?>{'fill-color': '#F3F4F1'},
+      },
+      <String, Object?>{
+        'id': 'landuse_park',
+        'type': 'fill',
+        'source': 'protomaps',
+        'source-layer': 'landuse',
+        'filter': <Object>[
+          'in',
+          'kind',
+          'park',
+          'nature_reserve',
+          'forest',
+          'wood',
+          'grass',
+          'garden',
+          'playground',
+          'recreation_ground',
+        ],
+        'paint': <String, Object?>{'fill-color': '#D9EAD3'},
+      },
+      <String, Object?>{
+        'id': 'water',
+        'type': 'fill',
+        'source': 'protomaps',
+        'source-layer': 'water',
+        'paint': <String, Object?>{'fill-color': '#BDDDF2'},
+      },
+      <String, Object?>{
+        'id': 'buildings',
+        'type': 'fill',
+        'source': 'protomaps',
+        'source-layer': 'buildings',
+        'minzoom': 13,
+        'paint': <String, Object?>{
+          'fill-color': '#E3E5E8',
+          'fill-outline-color': '#CBD5E1',
+        },
+      },
+      <String, Object?>{
+        'id': 'roads_minor',
+        'type': 'line',
+        'source': 'protomaps',
+        'source-layer': 'roads',
+        'minzoom': 13,
+        'filter': <Object>['in', 'kind', 'minor_road', 'other', 'path'],
+        'layout': <String, Object?>{
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        'paint': <String, Object?>{
+          'line-color': '#FFFFFF',
+          'line-width': <Object>[
+            'interpolate',
+            <Object>['linear'],
+            <Object>['zoom'],
+            13,
+            0.8,
+            15,
+            2.0,
+            18,
+            5.0,
+          ],
+        },
+      },
+      <String, Object?>{
+        'id': 'roads_major',
+        'type': 'line',
+        'source': 'protomaps',
+        'source-layer': 'roads',
+        'minzoom': 11,
+        'filter': <Object>['==', 'kind', 'major_road'],
+        'layout': <String, Object?>{
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        'paint': <String, Object?>{
+          'line-color': '#FFFFFF',
+          'line-width': <Object>[
+            'interpolate',
+            <Object>['linear'],
+            <Object>['zoom'],
+            11,
+            1.2,
+            15,
+            3.5,
+            18,
+            7.5,
+          ],
+        },
+      },
+      <String, Object?>{
+        'id': 'roads_highway',
+        'type': 'line',
+        'source': 'protomaps',
+        'source-layer': 'roads',
+        'minzoom': 10,
+        'filter': <Object>['==', 'kind', 'highway'],
+        'layout': <String, Object?>{
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        'paint': <String, Object?>{
+          'line-color': '#FDE68A',
+          'line-width': <Object>[
+            'interpolate',
+            <Object>['linear'],
+            <Object>['zoom'],
+            10,
+            1.4,
+            15,
+            4.5,
+            18,
+            9.0,
+          ],
+        },
+      },
+      // Labels ordered lowest -> highest priority for screen-space collision.
+      // Minor street labels strictly at z17+ overzoom ONLY.
+      <String, Object?>{
         'id': 'roads_labels_minor',
         'type': 'symbol',
         'source': 'protomaps',
         'source-layer': 'roads',
-        'minzoom': 14.5,
+        'minzoom': 17,
         'filter': <Object>['in', 'kind', 'minor_road', 'other', 'path'],
-        'layout': <String, dynamic>{
+        'layout': <String, Object?>{
           'symbol-placement': 'line',
-          'symbol-spacing': 320,
-          'text-field': _kZhPrimaryTextField,
+          'symbol-spacing': 450,
+          'text-field': _kZhHantPrimaryTextField,
           'text-size': 10.5,
-          'text-padding': 8,
-          'text-max-angle': 30,
+          'text-padding': 10,
+          'text-max-angle': 25,
+          'text-keep-upright': true,
+          'text-allow-overlap': false,
         },
-        'paint': <String, dynamic>{
-          'text-color': roadText,
-          'text-halo-color': roadHalo,
-          'text-halo-width': 0.9,
-        },
-      },
-      <String, dynamic>{
-        'id': 'roads_labels_major',
-        'type': 'symbol',
-        'source': 'protomaps',
-        'source-layer': 'roads',
-        'minzoom': 12,
-        'filter': <Object>['in', 'kind', 'highway', 'major_road'],
-        'layout': <String, dynamic>{
-          'symbol-placement': 'line',
-          'symbol-spacing': 300,
-          'text-field': _kZhPrimaryTextField,
-          'text-size': 11.5,
-          'text-padding': 8,
-          'text-max-angle': 30,
-        },
-        'paint': <String, dynamic>{
-          'text-color': roadText,
-          'text-halo-color': roadHalo,
-          'text-halo-width': 1.0,
+        'paint': <String, Object?>{
+          'text-color': '#334155',
+          'text-halo-color': '#FFFFFF',
+          'text-halo-width': 0.75,
+          'text-halo-blur': 0,
         },
       },
-      <String, dynamic>{
+      <String, Object?>{
         'id': 'water_label_ocean',
         'type': 'symbol',
         'source': 'protomaps',
@@ -138,18 +250,45 @@ Theme _buildCleanLabelLayers({required bool isDark}) {
           'strait',
           'water',
         ],
-        'layout': <String, dynamic>{
-          'text-field': _kZhPrimaryTextField,
+        'layout': <String, Object?>{
+          'text-field': _kZhHantPrimaryTextField,
           'text-size': 11.5,
-          'text-padding': 10,
+          'text-padding': 14,
+          'text-rotation-alignment': 'viewport',
+          'text-allow-overlap': false,
         },
-        'paint': <String, dynamic>{
-          'text-color': waterText,
-          'text-halo-color': waterHalo,
-          'text-halo-width': 0.9,
+        'paint': <String, Object?>{
+          'text-color': '#0369A1',
+          'text-halo-color': '#E0F2FE',
+          'text-halo-width': 0.75,
+          'text-halo-blur': 0,
         },
       },
-      <String, dynamic>{
+      <String, Object?>{
+        'id': 'roads_labels_major',
+        'type': 'symbol',
+        'source': 'protomaps',
+        'source-layer': 'roads',
+        'minzoom': 12,
+        'filter': <Object>['in', 'kind', 'highway', 'major_road'],
+        'layout': <String, Object?>{
+          'symbol-placement': 'line',
+          'symbol-spacing': 450,
+          'text-field': _kZhHantPrimaryTextField,
+          'text-size': 11.5,
+          'text-padding': 10,
+          'text-max-angle': 25,
+          'text-keep-upright': true,
+          'text-allow-overlap': false,
+        },
+        'paint': <String, Object?>{
+          'text-color': '#1F2937',
+          'text-halo-color': '#FFFFFF',
+          'text-halo-width': 0.75,
+          'text-halo-blur': 0,
+        },
+      },
+      <String, Object?>{
         'id': 'places_subplace',
         'type': 'symbol',
         'source': 'protomaps',
@@ -164,66 +303,54 @@ Theme _buildCleanLabelLayers({required bool isDark}) {
           'hamlet',
           'village',
         ],
-        'layout': <String, dynamic>{
-          'text-field': _kZhPrimaryTextField,
-          'text-size': 11.5,
-          'text-padding': 8,
+        'layout': <String, Object?>{
+          'text-field': _kZhHantPrimaryTextField,
+          'text-size': 12.0,
+          'text-padding': 12,
+          'text-rotation-alignment': 'viewport',
+          'text-allow-overlap': false,
         },
-        'paint': <String, dynamic>{
-          'text-color': subplaceText,
-          'text-halo-color': placeHalo,
-          'text-halo-width': 1.0,
+        'paint': <String, Object?>{
+          'text-color': '#334155',
+          'text-halo-color': '#FFFFFF',
+          'text-halo-width': 0.75,
+          'text-halo-blur': 0,
         },
       },
-      <String, dynamic>{
+      <String, Object?>{
         'id': 'places_locality',
         'type': 'symbol',
         'source': 'protomaps',
         'source-layer': 'places',
         'minzoom': 10,
         'filter': <Object>['in', 'kind', 'locality', 'town', 'city'],
-        'layout': <String, dynamic>{
-          'text-field': _kZhPrimaryTextField,
-          'text-size': 13.5,
-          'text-padding': 10,
+        'layout': <String, Object?>{
+          'text-field': _kZhHantPrimaryTextField,
+          'text-size': 14.0,
+          'text-padding': 14,
+          'text-rotation-alignment': 'viewport',
+          'text-allow-overlap': false,
         },
-        'paint': <String, dynamic>{
-          'text-color': placeText,
-          'text-halo-color': placeHalo,
-          'text-halo-width': 1.2,
+        'paint': <String, Object?>{
+          'text-color': '#0F172A',
+          'text-halo-color': '#FFFFFF',
+          'text-halo-width': 0.75,
+          'text-halo-blur': 0,
         },
       },
     ],
-  });
+  };
 }
 
-/// Builds a decluttered Protomaps v4 vector style [Theme] with ONLY shop &
-/// commercial POI layers (`pois`) removed, preserving land, water, parks,
-/// buildings, roads, and street/district/place labels clearly in both light
-/// and dark mode.
+/// Compiles the decluttered **LIGHT-only** Protomaps v4 vector style [Theme]
+/// using `flutter_map_vector_tiles`'s [ThemeReader].
 ///
-/// Road, water, and place symbol layers are rebuilt via [ThemeReader] using
-/// `coalesce(name:zh-Hant, name:zh, name)` and system font fallback so
-/// `vector_tile_renderer` 6.1.0 renders Traditional Chinese labels on Android
-/// Skia instead of dropping Protomaps v4's `pgf:name` / `"Noto Sans Regular"`
-/// symbol layers.
+/// Always forces LIGHT basemap styling regardless of [brightness] (kept for
+/// backward compatibility with existing callers/tests).
 Theme buildDeclutteredProtomapsTheme({
   Theme? baseTheme,
   Brightness brightness = Brightness.light,
 }) {
-  final isDark = brightness == Brightness.dark;
-  final base = baseTheme ??
-      (isDark ? ProtomapsThemes.darkV4() : ProtomapsThemes.lightV4());
-  final filtered = base.layers
-      .where((layer) =>
-          !isExcludedPoiLayerId(layer.id) &&
-          !_kReplacedLabelLayerIds.contains(layer.id))
-      .toList(growable: true);
-  filtered.addAll(_buildCleanLabelLayers(isDark: isDark).layers);
-  return Theme(
-    id: '${base.id}_no_pois',
-    version: base.version,
-    layers: List.unmodifiable(filtered),
-  );
+  if (baseTheme != null) return baseTheme;
+  return const ThemeReader().read(buildHopHkLightStyleJson());
 }
-

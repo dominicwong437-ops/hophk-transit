@@ -3,13 +3,12 @@ import 'dart:async';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:vector_map_tiles/vector_map_tiles.dart';
-import 'package:vector_map_tiles_pmtiles/vector_map_tiles_pmtiles.dart';
 
 import '../../data/models.dart';
 import '../../map/location_provider.dart';
 import '../../map/offline_map_manager.dart';
 import '../../map/offline_pmtiles_theme.dart';
+import '../../map/offline_vector_map_adapter.dart';
 import '../../map/route_shape.dart';
 import '../theme/hophk_theme.dart';
 
@@ -59,7 +58,7 @@ class RouteShapeMapCard extends StatefulWidget {
 
 class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
   final MapController _mapController = MapController();
-  PmTilesVectorTileProvider? _pmTilesProvider;
+  LocalPmTilesVectorTileProvider? _pmTilesProvider;
   String? _loadedPath;
   LatLng? _userLocation;
 
@@ -87,6 +86,7 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
   @override
   void dispose() {
     widget.offlineMapManager?.removeListener(_syncPmTiles);
+    _pmTilesProvider?.dispose();
     super.dispose();
   }
 
@@ -95,11 +95,15 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
     if (mgr == null) return;
     final st = mgr.state;
     if (!st.isReady || st.packPath == null) {
+      _pmTilesProvider?.dispose();
       if (_pmTilesProvider != null && mounted) {
         setState(() {
           _pmTilesProvider = null;
           _loadedPath = null;
         });
+      } else {
+        _pmTilesProvider = null;
+        _loadedPath = null;
       }
       return;
     }
@@ -107,11 +111,16 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
     final path = st.packPath!;
     _loadedPath = path;
     unawaited(
-      PmTilesVectorTileProvider.fromSource(path).then((provider) {
-        if (!mounted || _loadedPath != path) return;
+      LocalPmTilesVectorTileProvider.fromSource(path).then((provider) {
+        if (!mounted || _loadedPath != path) {
+          provider.dispose();
+          return;
+        }
+        _pmTilesProvider?.dispose();
         setState(() => _pmTilesProvider = provider);
       }).catchError((_) {
         if (!mounted || _loadedPath != path) return;
+        _pmTilesProvider?.dispose();
         setState(() => _pmTilesProvider = null);
       }),
     );
@@ -141,7 +150,7 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
   void _zoomBy(double delta) {
     try {
       final cam = _mapController.camera;
-      final nextZoom = (cam.zoom + delta).clamp(10.0, 15.0).toDouble();
+      final nextZoom = clampOfflineMapZoom(cam.zoom + delta);
       _mapController.move(cam.center, nextZoom);
     } catch (_) {
       // Safe when MapController is not yet attached.
@@ -433,8 +442,8 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
               bounds: bounds,
               padding: const EdgeInsets.all(24),
             ),
-            minZoom: 10.0,
-            maxZoom: 15.0,
+            minZoom: kOfflineMapMinZoom,
+            maxZoom: kOfflineMapMaxZoom,
             interactionOptions: const InteractionOptions(
               flags: InteractiveFlag.all,
             ),
@@ -442,15 +451,9 @@ class _RouteShapeMapCardState extends State<RouteShapeMapCard> {
           ),
           children: [
             if (_pmTilesProvider != null)
-              VectorTileLayer(
+              HopHkOfflineVectorLayer(
                 key: const Key('route_shape_pmtiles_layer'),
-                theme: buildDeclutteredProtomapsTheme(
-                  brightness: Brightness.light,
-                ),
-                tileProviders: TileProviders({
-                  'protomaps': _pmTilesProvider!,
-                }),
-                maximumZoom: 15,
+                provider: _pmTilesProvider!,
               ),
             PolylineLayer(
               key: const Key('route_shape_polyline_layer'),

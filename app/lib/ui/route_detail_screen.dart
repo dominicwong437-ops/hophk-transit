@@ -426,11 +426,12 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                           size: 16,
                           color: colors.textPrimary,
                         ),
-                        label: const Text(
+                        label: Text(
                           '往返切換',
                           style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w700,
+                            color: colors.textPrimary,
                           ),
                         ),
                         style: OutlinedButton.styleFrom(

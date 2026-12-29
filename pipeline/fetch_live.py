@@ -1021,6 +1021,28 @@ def fetch_all_tier_a_snapshots(
         progress.stage_done("gtfs", len(recs))
         return recs
 
+    def _stage_td_routes_fares_xml() -> list[dict[str, Any]]:
+        progress.stage_start("td_routes_fares_xml")
+        recs: list[dict[str, Any]] = []
+        items = (
+            ("td_route_bus_xml", "ROUTE_BUS.xml"),
+            ("td_route_gmb_xml", "ROUTE_GMB.xml"),
+            ("td_route_ferry_xml", "ROUTE_FERRY.xml"),
+            ("td_route_tram_xml", "ROUTE_TRAM.xml"),
+        )
+        for idx, (sid, fname) in enumerate(items, 1):
+            rec = fetcher.fetch_one(
+                sid,
+                f"snapshots/td_routes_fares_xml/{fname}",
+                use_cache=use_cache,
+                abort_event=abort_event,
+            )
+            recs.append(rec)
+            host = (urllib.parse.urlparse(rec["url"]).hostname or "").lower()
+            progress.tick(sid, host, idx, len(items))
+        progress.stage_done("td_routes_fares_xml", len(recs))
+        return recs
+
     def _stage_kmb() -> list[dict[str, Any]]:
         nonlocal kmb_fallback_meta
         progress.stage_start("kmb")
@@ -1572,6 +1594,7 @@ def fetch_all_tier_a_snapshots(
     # Fixed stage order ensures deterministic raw_manifest.json ordering across runs.
     stages: list[tuple[str, Callable[[], list[dict[str, Any]]]]] = [
         ("gtfs", _stage_gtfs),
+        ("td_routes_fares_xml", _stage_td_routes_fares_xml),
         ("kmb", _stage_kmb),
         ("ctb", _stage_ctb),
         ("nlb", _stage_nlb),

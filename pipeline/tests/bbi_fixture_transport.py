@@ -67,4 +67,10 @@ def mock_bbi_fixture_response(url: str) -> tuple[int, bytes, dict[str, str]] | N
         return 200, _HKBUS_WIKI_BYTES, {"content-type": "application/json"}
     if "hkrail.fandom.com" in url:
         return 200, _HKRAIL_WIKI_BYTES, {"content-type": "application/json"}
+    if "static.data.gov.hk/td/routes-fares-xml/" in url:
+        return (
+            200,
+            b'<?xml version="1.0" encoding="UTF-8"?><dataroot><ROUTE><ROUTE_ID>1001</ROUTE_ID><JOURNEY_TIME>37</JOURNEY_TIME></ROUTE></dataroot>',
+            {"content-type": "application/xml"},
+        )
     return None

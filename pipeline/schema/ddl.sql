@@ -1,4 +1,4 @@
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
 PRAGMA page_size = 4096;
 PRAGMA journal_mode = DELETE;
 
@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS route (
     start_date TEXT,
     end_date TEXT,
     source_id TEXT,
-    bbi_scheme_id TEXT
+    bbi_scheme_id TEXT,
+    journey_time_min INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS route_alias (

@@ -168,6 +168,17 @@ def test_build_db_prod_clean_emits_dry_run_false(tmp_path: Path):
     kmb_rs["data"] = [r for r in kmb_rs["data"] if r.get("stop") != "ORPHAN999"]
     (clean_dir / "kmb" / "route_stops.json").write_text(json.dumps(kmb_rs), encoding="utf-8")
 
+    # Provide TD Routes & Fares XML covering fixture GTFS route_ids so journey_time_populated passes.
+    jt_dir = clean_dir / "td_routes_fares_xml"
+    jt_dir.mkdir(parents=True, exist_ok=True)
+    jt_items = "".join(
+        f"<ROUTE><ROUTE_ID>{rid}</ROUTE_ID><JOURNEY_TIME>35</JOURNEY_TIME></ROUTE>"
+        for rid in ("1001", "1002", "1003", "1005", "1006", "1007", "1008", "1009", "1010", "2002337", "2006408", "4001", "4002", "7005", "7006")
+    )
+    (jt_dir / "ROUTE_BUS.xml").write_bytes(
+        f'<?xml version="1.0" encoding="UTF-8"?><dataroot>{jt_items}</dataroot>'.encode("utf-8")
+    )
+
     out_db = tmp_path / "ok.db"
     out_mf = tmp_path / "ok_manifest.json"
     mf = build_database(

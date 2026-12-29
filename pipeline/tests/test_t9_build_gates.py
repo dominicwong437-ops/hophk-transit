@@ -43,7 +43,7 @@ def test_ddl_v2_columns_fk_and_indexes():
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.executescript(DDL_PATH.read_text(encoding="utf-8"))
 
-    assert conn.execute("PRAGMA user_version;").fetchone()[0] == 3
+    assert conn.execute("PRAGMA user_version;").fetchone()[0] == 4
 
     alias_cols = {r[1] for r in conn.execute("PRAGMA table_info(stop_alias)").fetchall()}
     assert {"stop_uid", "alias", "alias_norm", "lang", "kind", "source_id"}.issubset(alias_cols)
@@ -132,7 +132,7 @@ def test_fixture_build_e2e_manifest_hashes_and_golden(tmp_path: Path):
     assert out_db.exists() and out_gz.exists() and out_mf.exists()
 
     mf = json.loads(out_mf.read_text(encoding="utf-8"))
-    assert mf["schema_version"] == EXPECTED_SCHEMA_VERSION == 3
+    assert mf["schema_version"] == EXPECTED_SCHEMA_VERSION == 4
     assert mf["min_app_version"] == "0.2.0"
     assert mf["data_version"] == "t9-dryrun-1"
     assert mf["dry_run"] is True
@@ -198,7 +198,7 @@ def test_fixture_build_e2e_manifest_hashes_and_golden(tmp_path: Path):
 
     conn = sqlite3.connect(str(out_db))
     try:
-        assert conn.execute("PRAGMA user_version;").fetchone()[0] == 3
+        assert conn.execute("PRAGMA user_version;").fetchone()[0] == 4
         assert conn.execute("PRAGMA journal_mode;").fetchone()[0].lower() == "delete"
         assert conn.execute("PRAGMA integrity_check;").fetchall() == [("ok",)]
         assert conn.execute("PRAGMA foreign_key_check;").fetchall() == []

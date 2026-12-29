@@ -215,6 +215,24 @@ def test_delta_gate_allow_schema_bump(tmp_path: Path):
     assert res_wrong_bump["passed"] is False
     assert any(h["reason"] == "schema_version_changed" for h in res_wrong_bump["holds"])
 
+    # 3 -> 4 passes ONLY with exact 3:4 allowlist
+    res_3_to_4_ok = evaluate_delta_gate(curr_v4, prev_v3, allow_schema_bump=(3, 4))
+    assert res_3_to_4_ok["passed"] is True
+    assert res_3_to_4_ok["holds"] == []
+    assert res_3_to_4_ok["deltas"]["schema_version_bump_allowed"] == {"prev": 3, "curr": 4}
+
+    # 3 -> 4 without allowlist holds
+    res_3_to_4_no_flag = evaluate_delta_gate(curr_v4, prev_v3)
+    assert res_3_to_4_no_flag["passed"] is False
+    assert any(h["reason"] == "schema_version_changed" for h in res_3_to_4_no_flag["holds"])
+
+    # 4 -> 5 with 3:4 allowlist still holds
+    prev_v4 = _base_prod_manifest("v4", schema_version=4, min_app_version="0.1.0")
+    curr_v5 = _base_prod_manifest("v5", schema_version=5, min_app_version="0.1.0")
+    res_4_to_5_wrong = evaluate_delta_gate(curr_v5, prev_v4, allow_schema_bump=(3, 4))
+    assert res_4_to_5_wrong["passed"] is False
+    assert any(h["reason"] == "schema_version_changed" for h in res_4_to_5_wrong["holds"])
+
     # min_app_version change still holds even when schema bump matches
     res_app_change = evaluate_delta_gate(curr_v3_app, prev_v2, allow_schema_bump=(2, 3))
     assert res_app_change["passed"] is False

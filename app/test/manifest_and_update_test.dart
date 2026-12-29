@@ -288,11 +288,13 @@ void main() {
       );
     });
 
-    test('accepts schema_version 2/3, rejects v1/v4+ and newer min_app_version', () async {
+    test('accepts schema_version 2/3/4, rejects v1/v5+ and newer min_app_version', () async {
       final v2 = _baseProdManifest(schemaVersion: 2);
       final v3 = _baseProdManifest(schemaVersion: 3);
+      final v4 = _baseProdManifest(schemaVersion: 4);
       expect((await verifier.verifyManifest(await _signTestManifest(v2, k1Pair, 'k1'))).schemaVersion, equals(2));
       expect((await verifier.verifyManifest(await _signTestManifest(v3, k1Pair, 'k1'))).schemaVersion, equals(3));
+      expect((await verifier.verifyManifest(await _signTestManifest(v4, k1Pair, 'k1'))).schemaVersion, equals(4));
 
       final badV1 = _baseProdManifest(schemaVersion: 1);
       await expectLater(
@@ -308,10 +310,10 @@ void main() {
         ),
       );
 
-      final badV4 = _baseProdManifest(schemaVersion: 4);
+      final badV5 = _baseProdManifest(schemaVersion: 5);
       await expectLater(
         verifier.verifyManifest(
-          await _signTestManifest(badV4, k1Pair, 'k1'),
+          await _signTestManifest(badV5, k1Pair, 'k1'),
         ),
         throwsA(
           isA<ManifestVerificationException>().having(

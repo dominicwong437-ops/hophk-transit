@@ -49,6 +49,10 @@ from pipeline.etl.mtr import load_mtr_x4_to_sqlite
 from pipeline.etl.nlb import load_nlb_to_sqlite
 from pipeline.etl.td_gtfs import load_gtfs_to_sqlite
 from pipeline.etl.td_gtfs_fares import apply_td_gtfs_fares_to_sqlite
+from pipeline.etl.td_journey_time import (
+    join_journey_times_to_routes,
+    load_journey_times_from_dir,
+)
 from pipeline.etl.tram_ferry import load_tram_ferry_to_sqlite
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -56,7 +60,7 @@ DEFAULT_REGISTER_PATH = REPO_ROOT / "pipeline" / "source_register.yaml"
 DEFAULT_DDL_PATH = REPO_ROOT / "pipeline" / "schema" / "ddl.sql"
 DEFAULT_FIXTURES_DIR = REPO_ROOT / "pipeline" / "fixtures"
 
-EXPECTED_SCHEMA_VERSION = 3
+EXPECTED_SCHEMA_VERSION = 4
 DEFAULT_MIN_APP_VERSION = "0.1.0"
 
 HK_LAT_MIN, HK_LAT_MAX = 22.1, 22.6
@@ -827,6 +831,7 @@ def evaluate_gates(
     waypoints_gate_status: dict[str, Any] | None = None,
     fare_gate_status: dict[str, Any] | None = None,
     bbi_gate_status: dict[str, Any] | None = None,
+    journey_time_gate_status: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Run all fail-closed T9 quality gates and return structured results."""
     gates: list[dict[str, Any]] = []
@@ -1165,6 +1170,14 @@ def evaluate_gates(
             bbi_gate_status,
         )
 
+    # 20. journey_time_populated (JT-4-SCHEMA-V4: fail-closed in prod when <95% or <3000 rows, or empty XML dir)
+    if journey_time_gate_status is not None:
+        record(
+            "journey_time_populated",
+            bool(journey_time_gate_status.get("passed", False)),
+            journey_time_gate_status,
+        )
+
     return gates
 
 
@@ -1373,6 +1386,115 @@ def build_database(
         print(
             f"[build_db] td_gtfs_fares inserted_rows={fare_rows_inserted} "
             f"exceptions={fare_gate_status['exceptions_count']}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+        # JT-4-SCHEMA-V4: Populate nullable route.journey_time_min from Tier-A
+        # TD Routes & Fares XML (ROUTE_ID -> route.gtfs_id).
+        jt_xml_dir = fixtures_dir / "td_routes_fares_xml"
+        jt_by_gtfs_id = load_journey_times_from_dir(jt_xml_dir) if jt_xml_dir.is_dir() else {}
+        jt_xml_sources = (
+            ("td_route_bus_xml", "ROUTE_BUS.xml"),
+            ("td_route_gmb_xml", "ROUTE_GMB.xml"),
+            ("td_route_ferry_xml", "ROUTE_FERRY.xml"),
+            ("td_route_tram_xml", "ROUTE_TRAM.xml"),
+        )
+        reg_by_id: dict[str, dict[str, Any]] = {}
+        try:
+            reg_entries = yaml.safe_load(Path(register_path).read_text(encoding="utf-8"))
+            if isinstance(reg_entries, list):
+                reg_by_id = {str(e.get("source_id")): e for e in reg_entries if isinstance(e, dict)}
+        except OSError:
+            reg_by_id = {}
+        for sid, fname in jt_xml_sources:
+            fp = jt_xml_dir / fname
+            if fp.is_file():
+                meta = reg_by_id.get(sid) or {}
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO source_provenance (
+                        source_id, operator, licence_tier, licence_url, checked_at, fetched_at, raw_sha256
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        sid,
+                        str(meta.get("operator", "TD")),
+                        str(meta.get("licence_tier", "A")),
+                        str(meta.get("licence_url", "")),
+                        str(meta.get("checked_at", built_at)),
+                        built_at,
+                        _sha256_file(fp),
+                    ),
+                )
+
+        route_rows_for_jt = conn.execute(
+            "SELECT route_uid, gtfs_id, operator FROM route ORDER BY route_uid"
+        ).fetchall()
+        routes_with_gtfs = [
+            (r[0], r[1])
+            for r in route_rows_for_jt
+            if r[1] is not None and str(r[1]).strip()
+        ]
+        jt_matched_map, jt_matched_count, jt_total_count = join_journey_times_to_routes(
+            routes_with_gtfs,
+            jt_by_gtfs_id,
+        )
+        if jt_matched_map:
+            conn.executemany(
+                "UPDATE route SET journey_time_min = ? WHERE route_uid = ?",
+                [(mins, uid) for uid, mins in jt_matched_map.items()],
+            )
+        jt_by_op: dict[str, dict[str, int]] = {}
+        for uid, gid, op in route_rows_for_jt:
+            if gid is None or not str(gid).strip():
+                continue
+            op_key = str(op or "UNKNOWN")
+            bucket = jt_by_op.setdefault(op_key, {"matched": 0, "total": 0})
+            bucket["total"] += 1
+            if uid in jt_matched_map:
+                bucket["matched"] += 1
+        jt_coverage_pct = (
+            round(100.0 * jt_matched_count / jt_total_count, 2)
+            if jt_total_count > 0
+            else 0.0
+        )
+        journey_time_summary: dict[str, Any] = {
+            "matched": jt_matched_count,
+            "total": jt_total_count,
+            "coverage_pct": jt_coverage_pct,
+            "by_operator": dict(sorted(jt_by_op.items())),
+        }
+        jt_gate_passed = True
+        jt_gate_error: str | None = None
+        if prod:
+            jt_min_rows = 3000 if operator_floors is None else 1
+            if jt_total_count == 0 or jt_matched_count < jt_min_rows or (jt_matched_count / jt_total_count) < 0.95:
+                jt_gate_passed = False
+                jt_gate_error = "below_prod_threshold"
+        elif jt_xml_dir.is_dir() and not jt_by_gtfs_id:
+            jt_gate_passed = False
+            jt_gate_error = "empty_xml_dir"
+        journey_time_gate_status: dict[str, Any] = {
+            "passed": jt_gate_passed,
+            "matched": jt_matched_count,
+            "total": jt_total_count,
+            "coverage_pct": jt_coverage_pct,
+            "xml_dir_present": jt_xml_dir.is_dir(),
+            "xml_entries_loaded": len(jt_by_gtfs_id),
+            "prod": bool(prod),
+            **({"error": jt_gate_error} if jt_gate_error else {}),
+        }
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+            VALUES (?, ?, ?, ?, 0)
+            """,
+            ("td_journey_time", dv, built_at, jt_matched_count),
+        )
+        print(
+            f"[build_db] td_journey_time matched={jt_matched_count}/{jt_total_count} "
+            f"({jt_coverage_pct:.2f}%) xml_entries={len(jt_by_gtfs_id)} gate_passed={jt_gate_passed}",
             file=sys.stderr,
             flush=True,
         )
@@ -1820,6 +1942,7 @@ def build_database(
                 waypoints_gate_status=waypoints_gate_status,
                 fare_gate_status=fare_gate_status,
                 bbi_gate_status=bbi_gate_status,
+                journey_time_gate_status=journey_time_gate_status,
             )
             table_counts = _collect_table_counts(check_conn)
             op_route_counts = dict(
@@ -1879,6 +2002,7 @@ def build_database(
             "group_summary": group_summary,
             "bbi_summary": bbi_summary,
             "route_shape_summary": route_shape_summary,
+            "journey_time_summary": journey_time_summary,
             "quarantine_count": len(quarantine),
             "quarantine_by_module": dict(sorted(quarantine_by_module.items())),
             "allow_quarantine": bool(allow_quarantine),

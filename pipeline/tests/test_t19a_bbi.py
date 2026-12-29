@@ -34,10 +34,10 @@ BBI_FIXTURES_DIR = FIXTURES_DIR / "bbi"
 
 
 def test_ddl_v3_bbi_rule_and_register_isolation():
-    assert EXPECTED_SCHEMA_VERSION == 3
+    assert EXPECTED_SCHEMA_VERSION == 4
     conn = sqlite3.connect(":memory:")
     conn.executescript(DDL_PATH.read_text(encoding="utf-8"))
-    assert conn.execute("PRAGMA user_version;").fetchone()[0] == 3
+    assert conn.execute("PRAGMA user_version;").fetchone()[0] == 4
 
     cols = {r[1] for r in conn.execute("PRAGMA table_info(bbi_rule)").fetchall()}
     required = {
@@ -212,7 +212,7 @@ def test_build_db_v3_with_bbi_and_non_blocking_degrade(tmp_path: Path):
         fixtures_dir=FIXTURES_DIR,
         allow_quarantine=True,
     )
-    assert mf["schema_version"] == 3
+    assert mf["schema_version"] == 4
     assert mf["failed_gates"] == []
     assert mf["table_counts"]["bbi_rule"] >= 10
     assert mf["bbi_summary"]["degraded"] is False

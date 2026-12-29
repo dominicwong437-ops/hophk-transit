@@ -1126,7 +1126,7 @@ class AboutLicencesScreen extends StatelessWidget {
                   ),
                   SizedBox(height: 6),
                   Text(
-                    '公共交通靜態資料及實時到站預報來自香港特別行政區政府「資料一線通」DATA.GOV.HK 及各營辦商開放數據介面。社群轉乘優惠參考資料 © Hong Kong Bus/Rail Wiki contributors (CC BY-SA)。',
+                    '公共交通靜態資料及實時到站預報來自香港特別行政區政府「資料一線通」DATA.GOV.HK 及各營辦商開放數據介面。預算行車時間資料來源：Transport Department (Routes & Fares XML)。社群轉乘優惠參考資料 © Hong Kong Bus/Rail Wiki contributors (CC BY-SA)。',
                   ),
                 ],
               ),

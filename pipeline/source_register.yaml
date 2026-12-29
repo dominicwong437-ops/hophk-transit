@@ -20,6 +20,50 @@
   http_status: 200
   notes: "Traditional Chinese counterpart of td_gtfs_en. Same agency coverage (no MTR heavy/AEL/LRT-rail)."
 
+- source_id: td_route_bus_xml
+  operator: TD
+  data_type: static
+  url: https://static.data.gov.hk/td/routes-fares-xml/ROUTE_BUS.xml
+  method: GET
+  licence_tier: A
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_14-routes-fares-xml
+  checked_at: "2026-12-29T00:00:00Z"
+  http_status: 200
+  notes: "TD Routes & Fares XML (bus JOURNEY_TIME). Attribution: \"Transport Department (Routes & Fares XML)\"."
+
+- source_id: td_route_gmb_xml
+  operator: TD
+  data_type: static
+  url: https://static.data.gov.hk/td/routes-fares-xml/ROUTE_GMB.xml
+  method: GET
+  licence_tier: A
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_14-routes-fares-xml
+  checked_at: "2026-12-29T00:00:00Z"
+  http_status: 200
+  notes: "TD Routes & Fares XML (GMB JOURNEY_TIME). Attribution: \"Transport Department (Routes & Fares XML)\"."
+
+- source_id: td_route_ferry_xml
+  operator: TD
+  data_type: static
+  url: https://static.data.gov.hk/td/routes-fares-xml/ROUTE_FERRY.xml
+  method: GET
+  licence_tier: A
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_14-routes-fares-xml
+  checked_at: "2026-12-29T00:00:00Z"
+  http_status: 200
+  notes: "TD Routes & Fares XML (ferry JOURNEY_TIME). Attribution: \"Transport Department (Routes & Fares XML)\"."
+
+- source_id: td_route_tram_xml
+  operator: TD
+  data_type: static
+  url: https://static.data.gov.hk/td/routes-fares-xml/ROUTE_TRAM.xml
+  method: GET
+  licence_tier: A
+  licence_url: https://data.gov.hk/en-data/dataset/hk-td-tis_14-routes-fares-xml
+  checked_at: "2026-12-29T00:00:00Z"
+  http_status: 200
+  notes: "TD Routes & Fares XML (tram JOURNEY_TIME). Attribution: \"Transport Department (Routes & Fares XML)\"."
+
 - source_id: kmb_route
   operator: KMB/LWB
   data_type: static

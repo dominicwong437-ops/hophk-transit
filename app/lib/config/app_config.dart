@@ -8,7 +8,7 @@ class AppConfig {
   AppConfig._();
 
   static const String appVersion = '0.1.0';
-  static const int supportedSchemaVersion = 3;
+  static const int supportedSchemaVersion = 4;
   static const int minSupportedSchemaVersion = 2;
 
   static const String githubRepository = 'dominicwong437-ops/hophk-transit';

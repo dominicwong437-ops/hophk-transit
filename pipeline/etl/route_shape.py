@@ -31,10 +31,22 @@ CSDI_LICENCE = "CSDI TNC cl.3"
 CSDI_LICENCE_URL = "https://portal.csdi.gov.hk/csdi-webpage/doc/TNC"
 CSDI_ATTRIBUTION = "Route geometry: Government of HKSAR / CSDI Portal / Transport Department"
 
-BUS_GMB_OPERATORS = frozenset({"KMB", "LWB", "CTB", "NLB", "KMB+CTB", "LWB+CTB", "GMB"})
+BUS_GMB_OPERATORS = frozenset({
+    "KMB",
+    "LWB",
+    "CTB",
+    "NLB",
+    "KMB+CTB",
+    "LWB+CTB",
+    "GMB",
+    "LRTFeeder",
+    "MTR_BUS",
+})
 
 DEFAULT_SIMPLIFY_TOLERANCE_M = 12.0
 ALT_SEQ_MAX_ENDPOINT_SUM_M = 400.0
+RECOVERY_MAX_MEDIAN_M = 60.0
+RECOVERY_MAX_P95_M = 250.0
 DEFAULT_ROUTE_SHAPE_SEED = (
     Path(__file__).resolve().parent.parent / "data" / "route_shape_seed.json"
 )
@@ -443,12 +455,34 @@ def build_route_shapes(
     raw_csdi_by_uid: dict[str, list[tuple[float, float]]] = {}
     row_idx_by_uid: dict[str, int] = {}
 
+    # Pre-index LRTFeeder gtfs_id by route_code so MTR_BUS routes (gtfs_id=NULL)
+    # can look up real CSDI FB_ROUTE_LINE geometry subject to strict fit guard.
+    lrt_feeder_gid_by_code: dict[str, str] = {}
+    for r in routes:
+        if r.get("operator") == "LRTFeeder" and r.get("gtfs_id") is not None and r.get("route_code"):
+            lrt_feeder_gid_by_code.setdefault(str(r["route_code"]).strip(), str(r["gtfs_id"]))
+
+    def _resolve_gtfs_id(r: dict[str, Any]) -> str | None:
+        raw = r.get("gtfs_id")
+        if raw is not None and str(raw).strip():
+            return str(raw).strip()
+        if r.get("operator") == "MTR_BUS":
+            rc = str(r.get("route_code") or "").strip()
+            for cand in (rc, rc.split("-", 1)[0].strip() if "-" in rc else ""):
+                if cand and cand in lrt_feeder_gid_by_code:
+                    return lrt_feeder_gid_by_code[cand]
+            if len(rc) >= 5 and rc[-1] == "1" and rc[-2].isalpha():
+                base = rc[:-1]
+                if base in lrt_feeder_gid_by_code:
+                    return lrt_feeder_gid_by_code[base]
+        return None
+
     for r in sorted(routes, key=lambda x: x["route_uid"]):
         uid = r["route_uid"]
         route_by_uid[uid] = r
         op = r["operator"]
         bound = r.get("bound") or ""
-        gid = str(r["gtfs_id"]) if r.get("gtfs_id") is not None else None
+        gid = _resolve_gtfs_id(r)
         stops = stops_by_route.get(uid) or []
         stats_by_op[op]["total"] += 1
 
@@ -480,13 +514,16 @@ def build_route_shapes(
                 alt_seq = "2" if want_seq == "1" else "1"
                 if (gid, alt_seq) in csdi_index:
                     orig = csdi_index[(gid, alt_seq)]
-                    oriented, rev_flag = orient_polyline(orig, stops)
+                    oriented, rev_flag = _orient_with_guard(orig, stops)
                     end_sum = haversine_m(
                         stops[0][0], stops[0][1], oriented[0][0], oriented[0][1]
                     ) + haversine_m(
                         stops[-1][0], stops[-1][1], oriented[-1][0], oriented[-1][1]
                     )
-                    if end_sum <= alt_seq_max_endpoint_sum_m:
+                    fit = _score_polyline_fit(stops, oriented)
+                    if end_sum <= alt_seq_max_endpoint_sum_m or (
+                        fit[0] <= RECOVERY_MAX_MEDIAN_M and fit[1] <= RECOVERY_MAX_P95_M
+                    ):
                         matched_coords = oriented
                         was_reversed = rev_flag
                         match_kind = "csdi_alt_seq_rev" if rev_flag else "csdi_alt_seq_fwd"
@@ -609,6 +646,58 @@ def build_route_shapes(
             stats_by_op[r["operator"]]["csdi_sibling_reassigned"] += 1
             sibling_reassigned_count += 1
 
+    # Pass 3 (DATA-1 Item 2): recover remaining `schematic` bus/GMB/LRTFeeder/MTR_BUS
+    # routes ONLY when a real CSDI sibling sharing (operator, route_code) passes
+    # the strict Batch L fit guard (median <= 60m AND p95 <= 250m).
+    schematic_recovered_count = 0
+    for uid, idx in list(row_idx_by_uid.items()):
+        if rows[idx]["source_type"] != "schematic":
+            continue
+        r = route_by_uid[uid]
+        op = r["operator"]
+        if op not in BUS_GMB_OPERATORS:
+            continue
+        stops = stops_by_route.get(uid) or []
+        if len(stops) < 2:
+            continue
+        rc = str(r.get("route_code") or "")
+        if not rc:
+            continue
+        best_sib_uid: str | None = None
+        best_fit: tuple[float, float, float] | None = None
+        best_coords: list[tuple[float, float]] | None = None
+        best_rev = False
+        for sib_uid, sib_coords in csdi_by_op_rc.get((op, rc), ()):
+            cand_coords, cand_rev = _orient_with_guard(sib_coords, stops)
+            cand_fit = _score_polyline_fit(stops, cand_coords)
+            if cand_fit[0] <= RECOVERY_MAX_MEDIAN_M and cand_fit[1] <= RECOVERY_MAX_P95_M:
+                if best_fit is None or (cand_fit[0], cand_fit[1]) < (best_fit[0], best_fit[1]):
+                    best_sib_uid = sib_uid
+                    best_fit = cand_fit
+                    best_coords = cand_coords
+                    best_rev = cand_rev
+        if best_coords is not None and best_sib_uid is not None:
+            simp = simplify_douglas_peucker(best_coords, tolerance_m=tolerance_m)
+            if len(simp) < 2:
+                simp = [best_coords[0], best_coords[-1]]
+            rows[idx] = {
+                "route_uid": uid,
+                "polyline": encode_polyline(simp),
+                "source_type": "csdi",
+                "point_count": len(simp),
+                "length_m": round(polyline_length_m(simp), 1),
+            }
+            row_offsets[uid] = {
+                "source_type": "csdi",
+                "reversed": best_rev,
+                "recovered_from": best_sib_uid,
+                **_compute_stop_offsets(stops, simp),
+            }
+            stats_by_op[op]["csdi"] += 1
+            stats_by_op[op]["schematic"] -= 1
+            stats_by_op[op]["csdi_schematic_recovered"] += 1
+            schematic_recovered_count += 1
+
     total_routes = len(routes)
     csdi_total = sum(1 for r in rows if r["source_type"] == "csdi")
     schematic_total = sum(1 for r in rows if r["source_type"] == "schematic")
@@ -621,6 +710,7 @@ def build_route_shapes(
         "reversed_count": reversed_count,
         "alt_fit_swapped_count": alt_fit_swapped_count,
         "sibling_reassigned_count": sibling_reassigned_count,
+        "schematic_recovered_count": schematic_recovered_count,
         "tolerance_m": tolerance_m,
         "raw_vertices": raw_vertex_total,
         "simplified_vertices": simp_vertex_total,

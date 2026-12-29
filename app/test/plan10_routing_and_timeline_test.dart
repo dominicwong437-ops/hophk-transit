@@ -269,12 +269,38 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.byKey(const Key('timeline_wait_row_1')), findsOneWidget);
-    expect(find.text('22:04 到站 · 候車 5 分鐘'), findsOneWidget);
-    expect(find.text('22:09'), findsOneWidget);
-    expect(find.byKey(const Key('timeline_alight_row_1')), findsOneWidget);
-    expect(find.text('22:39 · 於 荃景花園 下車'), findsOneWidget);
+    // Prose wait/alight rows MUST be absent (JT-4).
+    expect(find.byKey(const Key('timeline_wait_row_1')), findsNothing);
+    expect(find.byKey(const Key('timeline_alight_row_1')), findsNothing);
+    expect(find.textContaining('到站'), findsNothing);
+    expect(find.textContaining('候車'), findsNothing);
+    expect(find.textContaining('下車'), findsNothing);
+
+    // Top/bottom timeline nodes on the spine present with clocks + stop labels.
+    final boardNode = find.byKey(const Key('timeline_board_node_1'));
+    final alightNode = find.byKey(const Key('timeline_alight_node_1'));
+    expect(boardNode, findsOneWidget);
+    expect(alightNode, findsOneWidget);
+    expect(find.descendant(of: boardNode, matching: find.text('22:04')), findsOneWidget);
+    expect(find.descendant(of: boardNode, matching: find.text('大興站')), findsOneWidget);
+    expect(find.descendant(of: alightNode, matching: find.text('22:39')), findsOneWidget);
+    expect(find.descendant(of: alightNode, matching: find.text('荃景花園')), findsOneWidget);
+
+    // Summary & ETA chip still agree (single-source wait untouched).
     expect(find.textContaining('12 分鐘後有車'), findsOneWidget);
     expect(find.text("12'"), findsOneWidget);
+
+    // Semantics announces arrive / wait / board / alight for screen readers.
+    final semWidget = tester.widget<Semantics>(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Semantics &&
+            (w.properties.label?.contains('22:04 到達 大興站') ?? false) &&
+            (w.properties.label?.contains('候車 5 分鐘') ?? false) &&
+            (w.properties.label?.contains('22:09 乘搭 66M') ?? false) &&
+            (w.properties.label?.contains('22:39 於 荃景花園 下車') ?? false),
+      ),
+    );
+    expect(semWidget.properties.label, isNotNull);
   });
 }

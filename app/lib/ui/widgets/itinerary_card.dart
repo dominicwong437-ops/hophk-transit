@@ -957,84 +957,106 @@ class _TimelineLegRow extends StatelessWidget {
     final icon = leg.modeIcon ?? Icons.directions_bus_rounded;
     final cleanPlatform = leg.platformLabel?.trim() ?? '';
 
-    return Padding(
-      padding: const EdgeInsets.only(top: 2, bottom: 8),
-      child: IntrinsicHeight(
-        child: Row(
+    final arriveClock = (leg.arriveStopTimeLabel != null &&
+            leg.arriveStopTimeLabel!.trim().isNotEmpty)
+        ? leg.arriveStopTimeLabel!.trim()
+        : leg.startTimeLabel;
+    final waitSemantic = (leg.waitDurationLabel != null &&
+            leg.waitDurationLabel!.trim().isNotEmpty)
+        ? leg.waitDurationLabel!.trim()
+        : '';
+    final semanticParts = <String>[
+      if (arriveClock.isNotEmpty) '$arriveClock 到達 ${leg.fromStopName}',
+      if (waitSemantic.isNotEmpty) waitSemantic,
+      '${leg.startTimeLabel} 乘搭 ${leg.badgeLabel} ${leg.directionLabel}',
+      if (leg.endTimeLabel.isNotEmpty)
+        '${leg.endTimeLabel} 於 ${leg.toStopName} 下車',
+    ];
+
+    return Semantics(
+      label: semanticParts.join('，'),
+      child: Padding(
+        padding: const EdgeInsets.only(top: 2, bottom: 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Left rail: boarding HH:MM timestamp
-            SizedBox(
-              width: 46,
-              child: Align(
-                alignment: Alignment.topRight,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text(
-                    leg.startTimeLabel,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: p.textPrimary,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+            // Top node: arrive-boarding-stop HH:mm + boarding stop name on spine
+            Row(
+              key: Key('timeline_board_node_$legIndex'),
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                SizedBox(
+                  width: 46,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      arriveClock,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: p.textPrimary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            // Center rail: solid colored node + thick official-color line
-            SizedBox(
-              width: 16,
-              child: Column(
-                children: [
-                  const SizedBox(height: 5),
-                  Container(
-                    width: 10,
-                    height: 10,
-                    decoration: BoxDecoration(
-                      color: leg.color,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  Expanded(
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: Center(
                     child: Container(
-                      width: 3.5,
-                      margin: const EdgeInsets.only(top: 2),
+                      width: 10,
+                      height: 10,
                       decoration: BoxDecoration(
                         color: leg.color,
-                        borderRadius: BorderRadius.circular(2),
+                        shape: BoxShape.circle,
                       ),
                     ),
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    leg.fromStopName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: p.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: 10),
-            // Right column: uniform transit segment
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (leg.waitDurationLabel != null &&
-                      leg.waitDurationLabel!.isNotEmpty) ...[
-                    Padding(
-                      key: Key('timeline_wait_row_$legIndex'),
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Text(
-                        leg.arriveStopTimeLabel != null &&
-                                leg.arriveStopTimeLabel!.isNotEmpty
-                            ? '${leg.arriveStopTimeLabel} 到站 · ${leg.waitDurationLabel}'
-                            : leg.waitDurationLabel!,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: p.textMuted,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                  const SizedBox(width: 46),
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: 16,
+                    child: Center(
+                      child: Container(
+                        width: 3.5,
+                        decoration: BoxDecoration(
+                          color: leg.color,
+                          borderRadius: BorderRadius.circular(2),
                         ),
                       ),
                     ),
-                  ],
+                  ),
+                  const SizedBox(width: 10),
+                  // Right column: uniform transit segment
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                   // Row 1: Tappable official-color pill + 往 <headsign> + optional real platform + tappable · N 站 ›
                   Wrap(
                     spacing: 6,
@@ -1217,23 +1239,66 @@ class _TimelineLegRow extends StatelessWidget {
                       ),
                     ),
                   ],
-                  if (leg.endTimeLabel.trim().isNotEmpty &&
-                      leg.toStopName.trim().isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      '${leg.endTimeLabel} · 於 ${leg.toStopName} 下車',
-                      key: Key('timeline_alight_row_$legIndex'),
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: p.textSecondary,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                        ],
                       ),
                     ),
-                  ],
+                  ),
                 ],
               ),
             ),
+            // Bottom node: alight HH:mm + alighting stop name on spine
+            if (leg.endTimeLabel.trim().isNotEmpty &&
+                leg.toStopName.trim().isNotEmpty)
+              Row(
+                key: Key('timeline_alight_node_$legIndex'),
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 46,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        leg.endTimeLabel,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: p.textPrimary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: Center(
+                      child: Container(
+                        width: 10,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: p.cardBg,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: leg.color, width: 2.5),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      leg.toStopName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: p.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
           ],
         ),
       ),

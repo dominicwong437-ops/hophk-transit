@@ -31,6 +31,7 @@ import '../routing/walk_penalty.dart';
 import 'route_detail_screen.dart';
 import 'route_service_status.dart';
 import 'theme/hophk_theme.dart';
+import '../places/smart_search_utils.dart';
 import 'timeline_formatters.dart';
 import 'widgets/itinerary_card.dart';
 import 'widgets/operator_badge.dart';
@@ -720,35 +721,38 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   /// Resolves a stop/place ID to its Traditional Chinese primary name when
   /// available in the loaded graph or selected origin/destination.
   String _zhStopLabel(String id, String fallback) {
+    String clean(String raw) =>
+        simplifyTransitDisplayName(stripConcessionParenthetical(raw));
+
     if (id.isNotEmpty) {
       final gStop = (_cachedGraph ?? widget.initialGraph)?.stops[id];
       if (gStop != null && gStop.nameZh.trim().isNotEmpty) {
-        return gStop.nameZh.trim();
+        return clean(gStop.nameZh.trim());
       }
       if (_origin != null &&
           _origin!.stopUid == id &&
           _origin!.nameZh.trim().isNotEmpty) {
-        return _origin!.nameZh.trim();
+        return clean(_origin!.nameZh.trim());
       }
       if (_destination != null &&
           _destination!.stopUid == id &&
           _destination!.nameZh.trim().isNotEmpty) {
-        return _destination!.nameZh.trim();
+        return clean(_destination!.nameZh.trim());
       }
     }
     if (fallback.isNotEmpty) {
       if (_origin != null &&
           fallback == _origin!.nameEn &&
           _origin!.nameZh.trim().isNotEmpty) {
-        return _origin!.nameZh.trim();
+        return clean(_origin!.nameZh.trim());
       }
       if (_destination != null &&
           fallback == _destination!.nameEn &&
           _destination!.nameZh.trim().isNotEmpty) {
-        return _destination!.nameZh.trim();
+        return clean(_destination!.nameZh.trim());
       }
     }
-    return fallback;
+    return clean(fallback);
   }
 
   Future<void> _refreshTyphoonWarning() async {
@@ -1990,7 +1994,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                                 children: [
                                   Flexible(
                                     child: Text(
-                                      '${tLeg.operatorCode} ${tLeg.routeCode}',
+                                      '${tLeg.operatorCode} ${stripGmbRegionPrefix(tLeg.operatorCode, tLeg.routeCode)}',
                                       key: Key('leg_est_arrival_${tLeg.routeCode}'),
                                       style: const TextStyle(fontSize: 12),
                                     ),
@@ -2045,7 +2049,14 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                     ),
                   if (excludedLegs.isNotEmpty)
                     Text(
-                      '長者優惠不適用：${excludedLegs.map((l) => l.deluxeConcessionExcluded ? '${l.routeCode} 豪華位' : (l.cautionBadges.isNotEmpty ? l.cautionBadges.first : '${l.routeCode}（除外路線）')).join('、')}',
+                      '長者優惠不適用：${excludedLegs.map((l) {
+                        final code = stripGmbRegionPrefix(l.operatorCode, l.routeCode);
+                        return l.deluxeConcessionExcluded
+                            ? '$code 豪華位'
+                            : (l.cautionBadges.isNotEmpty
+                                ? l.cautionBadges.first
+                                : '$code（除外路線）');
+                      }).join('、')}',
                       key: const Key('fare_breakdown_joyyou_excluded'),
                       style: TextStyle(
                         fontSize: 11,
@@ -2157,7 +2168,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       _origin = null;
       _originPlace = PlaceResult(
         id: 'gps_current',
-        nameEn: 'Current location',
+        nameEn: '目前位置',
         nameZh: '目前位置',
         addressEn: '${res.lat!.toStringAsFixed(5)}, ${res.lon!.toStringAsFixed(5)}',
         addressZh: '${res.lat!.toStringAsFixed(5)}, ${res.lon!.toStringAsFixed(5)}',

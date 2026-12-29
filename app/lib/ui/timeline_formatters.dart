@@ -26,7 +26,7 @@ String formatSectionFareNote({
 /// 1. Catchable live ETAs (non-custom departure, `minutes >= minEta`, up to 3):
 ///    `下個班次 X · Y · Z 分鐘`
 /// 2. Custom departure time:
-///    `預約時段 · 預計候車約 X 分鐘`
+///    `自訂時間 · 預計候車約 X 分鐘`
 /// 3. Live ETAs exist but none catchable:
 ///    `約 X 分鐘（估算）` (or `超出預報範圍（抵站時班次尚未公佈）` if no headway)
 /// 4. ETA checked, empty result:
@@ -49,7 +49,7 @@ String? formatNextDeparturesLabel({
   // State 2: Custom departure suppresses live ETAs.
   if (isCustomDeparture) {
     final wait = estimatedWaitMinutes < 0 ? 0 : estimatedWaitMinutes;
-    return '預約時段 · 預計候車約 $wait 分鐘';
+    return '自訂時間 · 預計候車約 $wait 分鐘';
   }
 
   // State 1: Catchable live ETAs (up to 3).
@@ -94,6 +94,17 @@ String formatTransitLegFareLabel({
     return '轉乘免費';
   }
   return 'HK\$${(fareCents / 100.0).toStringAsFixed(1)}';
+}
+
+/// Strips GMB region prefixes (`HK-`, `NT-`, `KLN-`) for display only.
+/// NEVER mutates `route_uid`, DB keys, or underlying route data.
+String stripGmbRegionPrefix(String operatorCode, String routeCode) {
+  final code = routeCode.trim();
+  if (operatorCode.trim().toUpperCase() != 'GMB') return code;
+  return code.replaceFirst(
+    RegExp(r'^(?:HK|NT|KLN)-', caseSensitive: false),
+    '',
+  );
 }
 
 /// Strips concession parenthetical text such as `（持有樂悠卡…）` / `(持有樂悠卡…)`
@@ -225,7 +236,7 @@ String formatTransitBadgeLabel({
     final lineName = formatMtrLineName(code);
     if (lineName != null) return lineName;
   }
-  return code;
+  return stripGmbRegionPrefix(op, code);
 }
 
 /// Returns the matching Material icon for a Hong Kong transit mode/operator.

@@ -5,6 +5,7 @@ import '../data/transit_repository.dart';
 import '../eta/eta_coordinator.dart';
 import 'route_detail_screen.dart';
 import 'theme/hophk_theme.dart';
+import 'timeline_formatters.dart';
 import 'widgets/operator_badge.dart';
 import 'widgets/ui_state_views.dart';
 
@@ -133,7 +134,9 @@ class FavouritesTabScreen extends StatelessWidget {
                         compact: true,
                       ),
                       title: Text(
-                        r.destZh.isNotEmpty ? '往 ${r.destZh}' : '往 ${r.destEn}',
+                        '往 ${stripConcessionParenthetical(r.destZh.isNotEmpty ? r.destZh : r.destEn)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontWeight: FontWeight.w600,
                           color: colors.textPrimary,
@@ -210,7 +213,11 @@ class FavouritesTabScreen extends StatelessWidget {
                         ),
                       ),
                       title: Text(
-                        s.nameZh.isNotEmpty ? s.nameZh : s.nameEn,
+                        stripConcessionParenthetical(
+                          s.nameZh.isNotEmpty ? s.nameZh : s.nameEn,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontWeight: FontWeight.w600,
                           color: colors.textPrimary,
@@ -218,8 +225,10 @@ class FavouritesTabScreen extends StatelessWidget {
                       ),
                       subtitle: Text(
                         s.nameEn.isNotEmpty && s.nameEn != s.nameZh
-                            ? s.nameEn
+                            ? stripConcessionParenthetical(s.nameEn)
                             : s.operatorCode,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 12,
                           color: colors.textSecondary,

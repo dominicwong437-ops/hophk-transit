@@ -32,6 +32,7 @@ import '../places/place_models.dart';
 import '../places/place_search_service.dart';
 import 'stop_eta_screen.dart';
 import 'theme.dart';
+import 'timeline_formatters.dart';
 import 'widgets/operator_badge.dart';
 import 'widgets/unified_place_stop_picker.dart';
 
@@ -870,7 +871,7 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                     if (usePmTiles)
                       VectorTileLayer(
                         theme: buildDeclutteredProtomapsTheme(
-                          brightness: Theme.of(context).brightness,
+                          brightness: Brightness.light,
                         ),
                         tileProviders: TileProviders({
                           'protomaps': _pmTilesProvider!,
@@ -1488,7 +1489,7 @@ class _PoleDetailSheet extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${s.nameEn.isNotEmpty ? s.nameEn : s.stopUid} '
+                        '${stripConcessionParenthetical(s.nameEn.isNotEmpty ? s.nameEn : s.stopUid)} '
                         '[${_shortModeSuffix(s.mode)}]',
                         style: const TextStyle(
                           fontSize: 14,
@@ -1497,7 +1498,7 @@ class _PoleDetailSheet extends StatelessWidget {
                       ),
                       if (s.nameZh.isNotEmpty && s.nameZh != s.nameEn)
                         Text(
-                          s.nameZh,
+                          stripConcessionParenthetical(s.nameZh),
                           style: const TextStyle(
                             fontSize: 12,
                             color: Color(0xFF475569),

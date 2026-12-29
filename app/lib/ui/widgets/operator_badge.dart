@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/hophk_theme.dart';
+import '../timeline_formatters.dart';
 
 /// Distinct transit mode pictograms rendered via [CustomPainter] matching the
 /// Doll-approved Route Search redesign (`ui-route-search-redesign.png`).
@@ -420,7 +421,7 @@ class OperatorRouteBadge extends StatelessWidget {
     final large = HopHkTheme.isLargeText(context);
     final label = isMtr
         ? _mtrLineNameZh(op == 'AEL' ? 'AEL' : routeCode)
-        : routeCode;
+        : stripGmbRegionPrefix(op, routeCode);
     final mode = modePictogramForOperator(operatorCode);
 
     return Container(

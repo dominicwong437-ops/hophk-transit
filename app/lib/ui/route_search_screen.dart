@@ -16,6 +16,7 @@ import '../reminders/journey_reminder_service.dart';
 import 'route_detail_screen.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
+import 'timeline_formatters.dart';
 import 'widgets/eta_status_chip.dart';
 import 'widgets/operator_badge.dart';
 
@@ -291,8 +292,8 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                     ? Icons.format_size
                     : Icons.text_fields,
                 color: prefs.largeTextMode
-                    ? const Color(0xFFFDE68A)
-                    : Colors.white,
+                    ? colors.etaSchedFg
+                    : colors.textPrimary,
               ),
             ),
           if (ver.hasLastKnownGood)
@@ -306,12 +307,12 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
             tooltip: 'Check for signed DB update',
             onPressed: _updating ? null : _checkForUpdates,
             icon: _updating
-                ? const SizedBox(
+                ? SizedBox(
                     width: 18,
                     height: 18,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: Colors.white,
+                      color: colors.textPrimary,
                     ),
                   )
                 : const Icon(Icons.system_update_alt),
@@ -342,7 +343,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
             Container(
               key: const Key('search_fav_routes_bar'),
               width: double.infinity,
-              color: const Color(0xFFF8FAFC),
+              color: colors.cardSurface,
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
               child: Wrap(
                 spacing: 6,
@@ -353,7 +354,9 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                   for (final r in prefs.favouriteRoutes)
                     ActionChip(
                       key: Key('search_fav_route_${r.routeUid}'),
-                      label: Text('${r.operatorCode} ${r.routeCode}'),
+                      label: Text(
+                        '${r.operatorCode} ${stripGmbRegionPrefix(r.operatorCode, r.routeCode)}',
+                      ),
                       onPressed: () {
                         Navigator.of(context).push(
                           MaterialPageRoute<void>(
@@ -374,7 +377,8 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
               ),
             ),
           Container(
-            color: Colors.white,
+            key: const Key('search_header_container'),
+            color: colors.cardSurface,
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -462,13 +466,18 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                                           Expanded(
                                             child: Text(
                                               simplifyTransitDisplayName(
-                                                s.nameZh.isNotEmpty
-                                                    ? s.nameZh
-                                                    : s.nameEn,
+                                                stripConcessionParenthetical(
+                                                  s.nameZh.isNotEmpty
+                                                      ? s.nameZh
+                                                      : s.nameEn,
+                                                ),
                                               ),
-                                              style: const TextStyle(
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
                                                 fontSize: 13,
                                                 fontWeight: FontWeight.w600,
+                                                color: colors.textPrimary,
                                               ),
                                             ),
                                           ),
@@ -483,9 +492,9 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                                                 ),
                                               ),
                                               key: Key('search_stop_dist_${s.stopUid}'),
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                 fontSize: 11,
-                                                color: Color(0xFF475569),
+                                                color: colors.textSecondary,
                                               ),
                                             ),
                                         ],
@@ -561,7 +570,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                     Icon(
                       ver.isSeed ? Icons.storage_outlined : Icons.verified_user,
                       size: 14,
-                      color: Colors.grey.shade600,
+                      color: colors.textMuted,
                     ),
                     const SizedBox(width: 6),
                     Expanded(
@@ -573,7 +582,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                             : TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 11,
-                          color: Colors.grey.shade700,
+                          color: colors.textSecondary,
                         ),
                       ),
                     ),
@@ -582,7 +591,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade700,
+                        color: colors.textSecondary,
                       ),
                     ),
                   ],
@@ -597,8 +606,8 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                     ),
                     decoration: BoxDecoration(
                       color: _statusIsError
-                          ? const Color(0xFFFEE2E2)
-                          : const Color(0xFFE0F2FE),
+                          ? colors.dangerBg
+                          : colors.etaLiveBg,
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
@@ -606,8 +615,8 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                       style: TextStyle(
                         fontSize: 12,
                         color: _statusIsError
-                            ? const Color(0xFF991B1B)
-                            : const Color(0xFF075985),
+                            ? colors.dangerFg
+                            : colors.etaLiveFg,
                       ),
                     ),
                   ),
@@ -630,25 +639,25 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                           Icon(
                             Icons.search_off_outlined,
                             size: 36,
-                            color: Colors.grey.shade500,
+                            color: colors.textMuted,
                           ),
                           const SizedBox(height: 10),
-                          const Text(
+                          Text(
                             'No matching routes or stops found.',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
-                              color: Color(0xFF334155),
+                              color: colors.textPrimary,
                             ),
                           ),
                           const SizedBox(height: 6),
                           Text(
                             'Active data: ${ver.dataVersion}${ver.isSeed || ver.dataVersion == AppConfig.seedDataVersion ? ' (sample/fixture DB)' : ''}',
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12,
-                              color: Color(0xFF64748B),
+                              color: colors.textSecondary,
                             ),
                           ),
                           const SizedBox(height: 14),
@@ -656,12 +665,14 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                             key: const Key('empty_search_update_button'),
                             onPressed: _updating ? null : _checkForUpdates,
                             icon: _updating
-                                ? const SizedBox(
+                                ? SizedBox(
                                     width: 16,
                                     height: 16,
                                     child: CircularProgressIndicator(
                                       strokeWidth: 2,
-                                      color: Colors.white,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onPrimary,
                                     ),
                                   )
                                 : const Icon(Icons.system_update_alt),
@@ -698,10 +709,14 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
 
   Widget _buildRouteCard(RouteSearchEntry entry) {
     final route = entry.routeForPreferredBound(_preferredBoundByKey[entry.key]);
-    final origEnDisp = simplifyTransitDisplayName(route.origEn);
-    final destEnDisp = simplifyTransitDisplayName(route.destEn);
-    final origZhDisp = simplifyTransitDisplayName(route.origZh);
-    final destZhDisp = simplifyTransitDisplayName(route.destZh);
+    final origEnDisp =
+        simplifyTransitDisplayName(stripConcessionParenthetical(route.origEn));
+    final destEnDisp =
+        simplifyTransitDisplayName(stripConcessionParenthetical(route.destEn));
+    final origZhDisp =
+        simplifyTransitDisplayName(stripConcessionParenthetical(route.origZh));
+    final destZhDisp =
+        simplifyTransitDisplayName(stripConcessionParenthetical(route.destZh));
     final distText = (_gpsEnabled && entry.nearestDistanceMeters != null)
         ? formatDistanceHint(entry.nearestDistanceMeters!)
         : '';
@@ -729,6 +744,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
           child: Builder(
             builder: (context) {
               final large = HopHkTheme.isLargeText(context);
+              final c = HopHkColors.of(context);
               final tagChips = entry.tags.isNotEmpty
                   ? Wrap(
                       spacing: 4,
@@ -742,15 +758,15 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                               vertical: 2,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFE2E8F0),
+                              color: c.etaStaleBg,
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
                               tag,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w600,
-                                color: Color(0xFF334155),
+                                color: c.textSecondary,
                               ),
                             ),
                           ),
@@ -780,14 +796,13 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                   ? Text(
                       distText,
                       key: Key('route_dist_${entry.key}'),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
-                        color: Color(0xFF0F766E),
+                        color: c.accentTeal,
                       ),
                     )
                   : null;
-              final c = HopHkColors.of(context);
               final routePrimary = (origZhDisp.isNotEmpty || destZhDisp.isNotEmpty)
                   ? '$origZhDisp → $destZhDisp'
                   : '$origEnDisp → $destEnDisp';

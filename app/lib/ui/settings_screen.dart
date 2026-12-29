@@ -409,22 +409,30 @@ class _SettingsScreenState extends State<SettingsScreen>
                               style: TextStyle(
                                 fontSize: 12,
                                 color: _updateIsError
-                                    ? const Color(0xFFB91C1C)
-                                    : const Color(0xFF075985),
+                                    ? HopHkColors.of(context).dangerFg
+                                    : Theme.of(context).colorScheme.primary,
                               ),
                             ),
                           ],
                           const SizedBox(height: 10),
                           FilledButton.icon(
                             key: const Key('settings_update_data_button'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor:
+                                  Theme.of(context).colorScheme.primary,
+                              foregroundColor:
+                                  Theme.of(context).colorScheme.onPrimary,
+                            ),
                             onPressed: _updating ? null : _updateTransitData,
                             icon: _updating
-                                ? const SizedBox(
+                                ? SizedBox(
                                     width: 16,
                                     height: 16,
                                     child: CircularProgressIndicator(
                                       strokeWidth: 2,
-                                      color: Colors.white,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onPrimary,
                                     ),
                                   )
                                 : const Icon(Icons.system_update_alt),
@@ -811,16 +819,20 @@ class _OfflineMapDataScreenState extends State<OfflineMapDataScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(
+                  Row(
                     children: [
-                      Icon(Icons.map_outlined, color: HopHkTheme.primaryInk),
-                      SizedBox(width: 8),
+                      Icon(
+                        Icons.map_outlined,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           '香港離線地圖 PMTiles z10–z15',
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
+                            color: HopHkColors.of(context).textPrimary,
                           ),
                         ),
                       ),
@@ -965,16 +977,20 @@ class _OfflineMapDataScreenState extends State<OfflineMapDataScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(
+                  Row(
                     children: [
-                      Icon(Icons.storage_outlined, color: HopHkTheme.primaryInk),
-                      SizedBox(width: 8),
+                      Icon(
+                        Icons.storage_outlined,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           '香港交通資料庫',
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
+                            color: HopHkColors.of(context).textPrimary,
                           ),
                         ),
                       ),
@@ -994,9 +1010,9 @@ class _OfflineMapDataScreenState extends State<OfflineMapDataScreen> {
                     const SizedBox(height: 6),
                     Text(
                       _statusMsg!,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: HopHkTheme.primaryInk,
+                        color: Theme.of(context).colorScheme.primary,
                       ),
                     ),
                   ],
@@ -1004,6 +1020,11 @@ class _OfflineMapDataScreenState extends State<OfflineMapDataScreen> {
                     const SizedBox(height: 12),
                     FilledButton.icon(
                       key: const Key('offline_check_data_update_button'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Theme.of(context).colorScheme.primary,
+                        foregroundColor:
+                            Theme.of(context).colorScheme.onPrimary,
+                      ),
                       onPressed: _updating ? null : _checkDbUpdate,
                       icon: const Icon(Icons.system_update_alt),
                       label: Text(_updating ? '更新中...' : '檢查資料更新'),

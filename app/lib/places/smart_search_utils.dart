@@ -219,8 +219,45 @@ final List<RegExp> _verboseTerminusSuffixes = [
   RegExp(r'\s*Bus Terminus$', caseSensitive: false),
 ];
 
-/// Display-only simplifier for verbose terminus suffixes and pipe-delimited
-/// ferry strings. NEVER use the returned string for IDs, deduplication, or routing.
+/// Unambiguous 1-to-1 place/direction display simplifications sourced directly
+/// from `pipeline/data/bbi-direction-alias-seed.json` (`destination_aliases`).
+/// Display-only: never used for IDs, deduplication, or routing.
+const Map<String, String> kDirectionAliasSimplifications = {
+  '灣仔 (香港會議展覽中心)': '灣仔(會展)',
+  '灣仔會議展覽中心': '灣仔(會展)',
+  '尖沙咀 (九龍站)': '九龍站',
+  '尖沙咀（九龍站）': '九龍站',
+  '中環 (渡輪碼頭)': '中環碼頭',
+  '中環(渡輪碼頭)': '中環碼頭',
+  '將軍澳 (康盛花園)': '康盛花園',
+  '將軍澳康盛花園': '康盛花園',
+  '銅鑼灣 (禮頓中心)': '銅鑼灣禮頓中心',
+  '銅鑼灣 (天后站)': '銅鑼灣(天后)',
+  '金鐘站 (東)': '金鐘(東)',
+  '屯門（菁田及和田）': '屯門(菁田邨)',
+  '中環 (交易廣場)': '中環(交易廣場)',
+  '中環 (機利民街)': '中環(機利文街)',
+  '中環 (永和街)': '中環(永和街)',
+  '中環 (港澳碼頭)': '中環(港澳碼頭)',
+  '中環 (香港站)': '中環(香港站)',
+  '北角 (健康中街)': '北角(健康中街)',
+  '北角 (百福道)': '北角(百福道)',
+  '啟德 (協調道)': '啟德(協調道)',
+  '太古 (康怡廣場)': '太古(康怡廣場)',
+  '小西灣 (藍灣半島)': '小西灣(藍灣半島)',
+  '慈雲山 (南)': '慈雲山(南)',
+  '東涌 (北)': '東涌(北)',
+  '柴灣 (東)': '柴灣(東)',
+  '華富 (中)': '華富(中)',
+  '跑馬地 (下)': '跑馬地(下)',
+  '金鐘站 (西)': '金鐘站(西)',
+  '銅鑼灣 (摩頓台)': '銅鑼灣(摩頓台)',
+  '銅鑼灣 (東院道)': '銅鑼灣(東院道)',
+};
+
+/// Display-only simplifier for verbose terminus suffixes, pipe-delimited
+/// ferry strings, and unambiguous `bbi-direction-alias-seed.json` aliases.
+/// NEVER use the returned string for IDs, deduplication, or routing.
 String simplifyTransitDisplayName(String raw) {
   var s = raw.trim();
   if (s.isEmpty) return s;
@@ -241,6 +278,11 @@ String simplifyTransitDisplayName(String raw) {
     if (shortened.isNotEmpty) {
       s = shortened;
     }
+  }
+
+  final alias = kDirectionAliasSimplifications[s];
+  if (alias != null) {
+    s = alias;
   }
   return s;
 }

@@ -11,7 +11,9 @@ import '../../map/offline_map_manager.dart';
 import '../../map/offline_ped_graph_manager.dart';
 import '../../map/offline_pmtiles_theme.dart';
 import '../../map/pedestrian_pathfinder.dart';
+import '../../places/smart_search_utils.dart';
 import '../theme/hophk_theme.dart';
+import '../timeline_formatters.dart';
 
 /// Label displayed when no offline pedestrian footpath path could be resolved.
 const String kWalkLegSchematicLabel = '示意步行方向';
@@ -279,7 +281,7 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                   VectorTileLayer(
                     key: const Key('walk_leg_pmtiles_layer'),
                     theme: buildDeclutteredProtomapsTheme(
-                      brightness: isDark ? Brightness.dark : Brightness.light,
+                      brightness: Brightness.light,
                     ),
                     tileProviders: TileProviders({
                       'protomaps': _pmTilesProvider!,
@@ -402,9 +404,9 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                 key: const Key('walk_map_info_card'),
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                 decoration: BoxDecoration(
-                  color: const Color(0xF7FFFFFF),
+                  color: colors.cardSurface.withValues(alpha: 0.96),
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: const Color(0xFFCBD5E1)),
+                  border: Border.all(color: colors.cardBorder),
                   boxShadow: const [
                     BoxShadow(
                       color: Color(0x1F000000),
@@ -418,7 +420,7 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${widget.fromLabel} → ${widget.toLabel}',
+                      '${simplifyTransitDisplayName(stripConcessionParenthetical(widget.fromLabel))} → ${simplifyTransitDisplayName(stripConcessionParenthetical(widget.toLabel))}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(

@@ -13,6 +13,7 @@ import '../map/route_shape.dart';
 import 'route_service_status.dart';
 import 'stop_eta_screen.dart';
 import 'theme/hophk_theme.dart';
+import 'timeline_formatters.dart';
 import 'widgets/bbi_query_sheet.dart';
 import 'widgets/operator_badge.dart';
 import 'widgets/route_shape_map_card.dart';
@@ -172,7 +173,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
         route != null && (prefs?.isFavouriteRoute(route.routeUid) ?? false);
     final destText = route == null
         ? '路線詳情'
-        : '往 ${route.destZh.isNotEmpty ? route.destZh : route.destEn}';
+        : '往 ${stripConcessionParenthetical(route.destZh.isNotEmpty ? route.destZh : route.destEn)}';
 
     return Scaffold(
       backgroundColor: colors.surfaceBg,
@@ -306,7 +307,9 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
       );
     }
 
-    final destText = route.destZh.isNotEmpty ? route.destZh : route.destEn;
+    final destText = stripConcessionParenthetical(
+      route.destZh.isNotEmpty ? route.destZh : route.destEn,
+    );
     final infoBarBg =
         isDark ? const Color(0xFF0C2A45) : const Color(0xFFE0F2FE);
     final infoBarFg =
@@ -369,7 +372,8 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                 AppPreferencesScope.maybeOf(context)?.gpsEnabled ?? true,
             boardingStopUid: widget.boardingStopUid,
             alightingStopUid: widget.alightingStopUid,
-            fullscreenTitle: '${route.routeCode} · 往 $destText',
+            fullscreenTitle:
+                '${stripGmbRegionPrefix(route.operatorCode, route.routeCode)} · 往 $destText',
           ),
         // Below map: slim blue 全程車費 bar + 往返切換 + neutral 轉乘優惠 › pill.
         Padding(
@@ -619,9 +623,11 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
       hasLiveEta ? EtaTrustStyle.live : EtaTrustStyle.offline,
     );
 
-    final title = stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn;
+    final title = stripConcessionParenthetical(
+      stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn,
+    );
     final subtitle = stop.nameEn.isNotEmpty && stop.nameEn != stop.nameZh
-        ? stop.nameEn
+        ? stripConcessionParenthetical(stop.nameEn)
         : '';
 
     void openStopEta() {

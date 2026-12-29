@@ -45,7 +45,7 @@ void main() {
           minEtaMinutes: 0,
           estimatedWaitMinutes: 7,
         ),
-        '預約時段 · 預計候車約 7 分鐘',
+        '自訂時間 · 預計候車約 7 分鐘',
       );
 
       // State 3a: live ETAs exist but none catchable, headway estimate available.

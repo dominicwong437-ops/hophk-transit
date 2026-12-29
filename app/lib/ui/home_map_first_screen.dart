@@ -17,6 +17,7 @@ import '../map/offline_pmtiles_theme.dart';
 import 'route_detail_screen.dart';
 import 'stop_eta_screen.dart';
 import 'theme/hophk_theme.dart';
+import 'timeline_formatters.dart';
 import 'widgets/operator_badge.dart';
 import 'widgets/ui_state_views.dart';
 
@@ -285,7 +286,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                 VectorTileLayer(
                   key: const Key('home_map_first_pmtiles_layer'),
                   theme: buildDeclutteredProtomapsTheme(
-                    brightness: isDark ? Brightness.dark : Brightness.light,
+                    brightness: Brightness.light,
                   ),
                   tileProviders: TileProviders({
                     'protomaps': _pmTilesProvider!,
@@ -713,11 +714,12 @@ class _DepartureRowCard extends StatelessWidget {
       context,
       item.isLive ? EtaTrustStyle.live : EtaTrustStyle.offline,
     );
-    final dest = item.route.destZh.isNotEmpty
-        ? item.route.destZh
-        : item.route.destEn;
-    final stopName =
-        item.stop.nameZh.isNotEmpty ? item.stop.nameZh : item.stop.nameEn;
+    final dest = stripConcessionParenthetical(
+      item.route.destZh.isNotEmpty ? item.route.destZh : item.route.destEn,
+    );
+    final stopName = stripConcessionParenthetical(
+      item.stop.nameZh.isNotEmpty ? item.stop.nameZh : item.stop.nameEn,
+    );
 
     return Material(
       color: colors.surfaceBg,

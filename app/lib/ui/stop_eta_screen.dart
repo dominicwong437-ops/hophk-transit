@@ -8,6 +8,7 @@ import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
 import '../eta/eta_trust.dart';
 import 'theme/hophk_theme.dart';
+import 'timeline_formatters.dart';
 import 'widgets/eta_status_chip.dart';
 import 'widgets/operator_badge.dart';
 import 'widgets/ui_state_views.dart';
@@ -269,10 +270,16 @@ class _StopEtaScreenState extends State<StopEtaScreen>
       lon: stop.lon,
     );
 
-    final stopPrimary = stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn;
+    final stopPrimary = stripConcessionParenthetical(
+      stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn,
+    );
     final stopSecondary =
-        stop.nameEn.isNotEmpty && stop.nameEn != stopPrimary ? stop.nameEn : '';
-    final routeDest = route.destZh.isNotEmpty ? route.destZh : route.destEn;
+        stop.nameEn.isNotEmpty && stop.nameEn != stopPrimary
+            ? stripConcessionParenthetical(stop.nameEn)
+            : '';
+    final routeDest = stripConcessionParenthetical(
+      route.destZh.isNotEmpty ? route.destZh : route.destEn,
+    );
 
     return Scaffold(
       backgroundColor: colors.surfaceBg,

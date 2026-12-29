@@ -136,13 +136,12 @@ class _GlassNavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final activeColor =
-        isDark ? HopHkDarkTokens.primaryInk : HopHkTheme.primaryInk;
-    final inactiveColor =
-        isDark ? HopHkDarkTokens.textSecondary : HopHkTheme.textSecondary;
+    final colors = HopHkColors.of(context);
+    final activeColor = colors.accentTeal;
+    final inactiveColor = colors.textSecondary;
     final activePill = isDark
-        ? HopHkDarkTokens.glassActivePill
-        : HopHkTheme.glassLightActivePill;
+        ? colors.accentTeal.withValues(alpha: 0.20)
+        : colors.accentTeal.withValues(alpha: 0.14);
     final color = selected ? activeColor : inactiveColor;
     return Material(
       color: Colors.transparent,
@@ -156,6 +155,12 @@ class _GlassNavItem extends StatelessWidget {
           decoration: BoxDecoration(
             color: selected ? activePill : Colors.transparent,
             borderRadius: BorderRadius.circular(26),
+            border: selected
+                ? Border.all(
+                    color: activeColor.withValues(alpha: isDark ? 0.45 : 0.28),
+                    width: 0.9,
+                  )
+                : null,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,

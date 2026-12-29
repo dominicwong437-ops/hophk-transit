@@ -869,7 +869,9 @@ class _NearbyMapScreenState extends State<NearbyMapScreen> {
                   children: [
                     if (usePmTiles)
                       VectorTileLayer(
-                        theme: buildDeclutteredProtomapsTheme(),
+                        theme: buildDeclutteredProtomapsTheme(
+                          brightness: Theme.of(context).brightness,
+                        ),
                         tileProviders: TileProviders({
                           'protomaps': _pmTilesProvider!,
                         }),

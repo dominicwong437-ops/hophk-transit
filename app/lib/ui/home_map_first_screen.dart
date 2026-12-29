@@ -18,6 +18,7 @@ import 'route_detail_screen.dart';
 import 'stop_eta_screen.dart';
 import 'theme/hophk_theme.dart';
 import 'widgets/operator_badge.dart';
+import 'widgets/ui_state_views.dart';
 
 /// Default Hong Kong Central fallback when location permission is denied and no
 /// prior map position has been viewed.
@@ -199,7 +200,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
               route: route,
               distanceMeters: dist,
               walkMinutes: walkMin,
-              etaLabel: route.supportsLiveEta ? '即時查詢' : '班次',
+              etaLabel: route.supportsLiveEta ? '— 分' : '班次表',
               statusTone: ServiceStatusTone.normal,
               isLive: route.supportsLiveEta,
             ),
@@ -257,7 +258,12 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final liveChip = HopHkTheme.etaChipColors(EtaTrustStyle.live);
+    final colors = HopHkColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final liveChip = HopHkTheme.etaChipColorsOf(context, EtaTrustStyle.live);
+    final mapBg = isDark ? const Color(0xFF0E1726) : const Color(0xFFEBF1F6);
+    final mapAbsent = _pmTilesProvider == null;
+
     return Stack(
       children: [
         // Top 45% uncluttered map (background fills behind rounded draggable sheet).
@@ -269,21 +275,23 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
               initialCenter: _center,
               initialZoom: 15.0,
               onMapEvent: _onMapEvent,
-              backgroundColor: const Color(0xFFEBF1F6),
+              backgroundColor: mapBg,
             ),
             children: [
               // 100% offline: local PMTiles when ready, neutral grid fallback otherwise.
               if (_pmTilesProvider != null)
                 VectorTileLayer(
                   key: const Key('home_map_first_pmtiles_layer'),
-                  theme: buildDeclutteredProtomapsTheme(),
+                  theme: buildDeclutteredProtomapsTheme(
+                    brightness: isDark ? Brightness.dark : Brightness.light,
+                  ),
                   tileProviders: TileProviders({
                     'protomaps': _pmTilesProvider!,
                   }),
                   maximumZoom: 18,
                 )
               else
-                const _OfflineNeutralGridLayer(),
+                _OfflineNeutralGridLayer(isDark: isDark),
               MarkerLayer(
                 markers: _nearbyStops
                     .take(20)
@@ -313,7 +321,8 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
           ),
         ),
 
-        // Floating top bar: Traditional Chinese search pill + Settings & Offline Map buttons.
+        // Floating top bar: Traditional Chinese search pill + Settings button
+        // + compact offline-map prompt banner when PMTiles pack is absent.
         Positioned(
           top: 0,
           left: 0,
@@ -322,45 +331,115 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
             bottom: false,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-              child: Row(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
-                    child: Material(
-                      key: const Key('home_search_pill'),
-                      color: const Color(0xEBFFFFFF),
-                      elevation: 2,
-                      shadowColor: HopHkTheme.glassShadow,
-                      borderRadius: BorderRadius.circular(28),
-                      child: InkWell(
-                        onTap: widget.onOpenSearch,
-                        borderRadius: BorderRadius.circular(28),
-                        child: Container(
-                          height: 48,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          decoration: BoxDecoration(
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Material(
+                          key: const Key('home_search_pill'),
+                          color: colors.cardSurface.withValues(alpha: 0.94),
+                          elevation: 2,
+                          shadowColor: HopHkTheme.glassShadow,
+                          borderRadius: BorderRadius.circular(28),
+                          child: InkWell(
+                            onTap: widget.onOpenSearch,
                             borderRadius: BorderRadius.circular(28),
-                            border: Border.all(
-                              color: HopHkTheme.cardBorder,
-                              width: 1,
+                            child: Container(
+                              height: 48,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 16),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(28),
+                                border: Border.all(
+                                  color: colors.cardBorder,
+                                  width: 1,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.search_rounded,
+                                    color: colors.textSecondary,
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      '搜尋車站、路線或地點',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        color: colors.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                          child: const Row(
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _FloatingCircleButton(
+                        key: const Key('home_settings_button'),
+                        icon: Icons.settings_outlined,
+                        tooltip: '設定',
+                        onTap: widget.onOpenSettings,
+                      ),
+                    ],
+                  ),
+                  if (mapAbsent) ...[
+                    const SizedBox(height: 8),
+                    Material(
+                      key: const Key('home_offline_map_prompt_banner'),
+                      color: colors.cardSurface.withValues(alpha: 0.94),
+                      elevation: 1,
+                      borderRadius:
+                          BorderRadius.circular(HopHkTheme.radiusChip),
+                      child: InkWell(
+                        onTap: widget.onOpenOfflineMap,
+                        borderRadius:
+                            BorderRadius.circular(HopHkTheme.radiusChip),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            borderRadius:
+                                BorderRadius.circular(HopHkTheme.radiusChip),
+                            border: Border.all(color: colors.cardBorder),
+                          ),
+                          child: Row(
                             children: [
                               Icon(
-                                Icons.search_rounded,
-                                color: HopHkTheme.textSecondary,
-                                size: 20,
+                                Icons.download_for_offline_outlined,
+                                size: 18,
+                                color: colors.accentTeal,
                               ),
-                              SizedBox(width: 10),
+                              const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  '搜尋車站、路線或地點',
+                                  '尚未下載香港離線地圖，點此下載以顯示街道及地名',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 15,
-                                    color: HopHkTheme.textSecondary,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: colors.textPrimary,
                                   ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '下載',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.accentTeal,
                                 ),
                               ),
                             ],
@@ -368,14 +447,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  _FloatingCircleButton(
-                    key: const Key('home_settings_button'),
-                    icon: Icons.settings_outlined,
-                    tooltip: '設定',
-                    onTap: widget.onOpenSettings,
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -402,12 +474,13 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
           maxChildSize: 0.85,
           builder: (context, scrollController) {
             return Container(
-              decoration: const BoxDecoration(
-                color: HopHkTheme.cardSurface,
-                borderRadius: BorderRadius.vertical(
+              decoration: BoxDecoration(
+                color: colors.cardSurface,
+                borderRadius: const BorderRadius.vertical(
                   top: Radius.circular(HopHkTheme.radiusSheet),
                 ),
-                boxShadow: [
+                border: Border(top: BorderSide(color: colors.cardBorder)),
+                boxShadow: const [
                   BoxShadow(
                     color: HopHkTheme.glassShadow,
                     blurRadius: 20,
@@ -426,7 +499,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                           width: 38,
                           height: 4,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFCBD5E1),
+                            color: colors.cardBorder,
                             borderRadius: BorderRadius.circular(4),
                           ),
                         ),
@@ -434,12 +507,12 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                           child: Row(
                             children: [
-                              const Text(
+                              Text(
                                 '附近班次',
                                 style: TextStyle(
                                   fontSize: 18,
                                   fontWeight: FontWeight.w700,
-                                  color: HopHkTheme.textPrimary,
+                                  color: colors.textPrimary,
                                 ),
                               ),
                               const SizedBox(width: 8),
@@ -468,54 +541,31 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                               IconButton(
                                 tooltip: '重新整理附近班次',
                                 onPressed: _loadNearby,
-                                icon: const Icon(Icons.refresh_rounded, size: 20),
+                                icon: Icon(
+                                  Icons.refresh_rounded,
+                                  size: 20,
+                                  color: colors.textSecondary,
+                                ),
                               ),
                             ],
                           ),
                         ),
-                        const Divider(height: 1, color: HopHkTheme.cardBorder),
+                        Divider(height: 1, color: colors.cardBorder),
                       ],
                     ),
                   ),
                   if (_loading)
                     const SliverFillRemaining(
                       hasScrollBody: false,
-                      child: Center(child: CircularProgressIndicator()),
+                      child: HopHkLoadingView(),
                     )
                   else if (_departures.isEmpty)
-                    SliverFillRemaining(
+                    const SliverFillRemaining(
                       hasScrollBody: false,
-                      child: Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.directions_bus_outlined,
-                                size: 36,
-                                color: HopHkTheme.textSecondary,
-                              ),
-                              const SizedBox(height: 8),
-                              const Text(
-                                '附近暫無班次資料',
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600,
-                                  color: HopHkTheme.textPrimary,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              const Text(
-                                '請點選上方搜尋列查找路線或車站',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: HopHkTheme.textSecondary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                      child: HopHkEmptyView(
+                        icon: Icons.directions_bus_outlined,
+                        title: '附近暫無班次資料',
+                        subtitle: '請點選上方搜尋列查找路線或車站',
                       ),
                     )
                   else
@@ -584,11 +634,14 @@ class _FloatingCircleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = HopHkColors.of(context);
     return Material(
-      color: const Color(0xEBFFFFFF),
+      color: colors.cardSurface.withValues(alpha: 0.94),
       elevation: 2,
       shadowColor: HopHkTheme.glassShadow,
-      shape: const CircleBorder(),
+      shape: CircleBorder(
+        side: BorderSide(color: colors.cardBorder, width: 0.8),
+      ),
       child: InkWell(
         onTap: onTap,
         customBorder: const CircleBorder(),
@@ -597,7 +650,7 @@ class _FloatingCircleButton extends StatelessWidget {
           child: SizedBox(
             width: 48,
             height: 48,
-            child: Icon(icon, color: HopHkTheme.primaryInk, size: 22),
+            child: Icon(icon, color: colors.textPrimary, size: 22),
           ),
         ),
       ),
@@ -618,6 +671,11 @@ class _DepartureRowCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = HopHkColors.of(context);
+    final etaColors = HopHkTheme.etaChipColorsOf(
+      context,
+      item.isLive ? EtaTrustStyle.live : EtaTrustStyle.offline,
+    );
     final dest = item.route.destZh.isNotEmpty
         ? item.route.destZh
         : item.route.destEn;
@@ -625,7 +683,7 @@ class _DepartureRowCard extends StatelessWidget {
         item.stop.nameZh.isNotEmpty ? item.stop.nameZh : item.stop.nameEn;
 
     return Material(
-      color: HopHkTheme.cardSurface,
+      color: colors.surfaceBg,
       borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
       child: InkWell(
         onTap: onTap,
@@ -634,7 +692,7 @@ class _DepartureRowCard extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
-            border: Border.all(color: HopHkTheme.cardBorder),
+            border: Border.all(color: colors.cardBorder),
           ),
           child: Row(
             children: [
@@ -655,10 +713,10 @@ class _DepartureRowCard extends StatelessWidget {
                       '往 $dest',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: HopHkTheme.textPrimary,
+                        color: colors.textPrimary,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -666,25 +724,25 @@ class _DepartureRowCard extends StatelessWidget {
                       stopName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: HopHkTheme.textSecondary,
+                        color: colors.textSecondary,
                       ),
                     ),
                     const SizedBox(height: 3),
                     Row(
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.directions_walk_rounded,
                           size: 14,
-                          color: HopHkTheme.textSecondary,
+                          color: colors.textMuted,
                         ),
                         const SizedBox(width: 3),
                         Text(
-                          '${item.walkMinutes} 分鐘 · ${item.distanceMeters}m',
-                          style: const TextStyle(
+                          '${item.walkMinutes} 分鐘 · ${item.distanceMeters} 米',
+                          style: TextStyle(
                             fontSize: 12,
-                            color: HopHkTheme.textSecondary,
+                            color: colors.textSecondary,
                           ),
                         ),
                       ],
@@ -702,27 +760,38 @@ class _DepartureRowCard extends StatelessWidget {
                     children: [
                       ServiceStatusIndicator(tone: item.statusTone),
                       const SizedBox(width: 5),
-                      Text(
-                        item.etaLabel,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: HopHkTheme.textPrimary,
-                          fontFeatures: [FontFeature.tabularFigures()],
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: etaColors.background,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          item.etaLabel,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: etaColors.foreground,
+                            fontFeatures: const [
+                              FontFeature.tabularFigures(),
+                            ],
+                          ),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    item.isLive ? '即時' : '預計班次',
+                    item.isLive ? '即時' : '預定班次',
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
                       color: item.isLive
-                          ? HopHkTheme.etaChipColors(EtaTrustStyle.live)
-                              .foreground
-                          : HopHkTheme.textSecondary,
+                          ? etaColors.foreground
+                          : colors.textMuted,
                     ),
                   ),
                 ],
@@ -737,22 +806,28 @@ class _DepartureRowCard extends StatelessWidget {
 
 /// Lightweight offline procedural grid drawn behind markers without network calls.
 class _OfflineNeutralGridLayer extends StatelessWidget {
-  const _OfflineNeutralGridLayer();
+  const _OfflineNeutralGridLayer({this.isDark = false});
+
+  final bool isDark;
 
   @override
   Widget build(BuildContext context) {
     return CustomPaint(
-      painter: _GridPainter(),
+      painter: _GridPainter(isDark: isDark),
       child: const SizedBox.expand(),
     );
   }
 }
 
 class _GridPainter extends CustomPainter {
+  _GridPainter({required this.isDark});
+
+  final bool isDark;
+
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = const Color(0xFFD6E2EC)
+      ..color = isDark ? const Color(0xFF1E293B) : const Color(0xFFD6E2EC)
       ..strokeWidth = 1;
     const step = 36.0;
     for (double x = 0; x < size.width; x += step) {
@@ -764,5 +839,6 @@ class _GridPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _GridPainter oldDelegate) =>
+      oldDelegate.isDark != isDark;
 }

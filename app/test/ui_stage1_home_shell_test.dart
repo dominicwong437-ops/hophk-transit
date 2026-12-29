@@ -204,7 +204,7 @@ void main() {
       expect(find.text('10'), findsOneWidget);
       expect(find.text('CTB'), findsOneWidget);
       expect(find.text('2 分鐘'), findsOneWidget);
-      expect(find.text('3 分鐘 · 180m'), findsOneWidget);
+      expect(find.text('3 分鐘 · 180 米'), findsOneWidget);
 
       // Verify actions fire cleanly and separate offline-map button is removed.
       await tester.tap(find.byKey(const Key('home_search_pill')));

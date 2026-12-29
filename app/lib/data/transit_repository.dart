@@ -644,16 +644,41 @@ class TransitRepository {
       '''
       SELECT MIN(fare_full_cents) AS min_c, MAX(fare_full_cents) AS max_c
       FROM fare_stage
-      WHERE route_uid = ? AND fare_full_cents IS NOT NULL;
+      WHERE route_uid = ? AND fare_full_cents IS NOT NULL AND fare_full_cents > 0;
       ''',
       [routeUid],
     );
     if (fareRows.isNotEmpty) {
-      minFare = fareRows.first['min_c'] as int?;
-      maxFare = fareRows.first['max_c'] as int?;
+      minFare = (fareRows.first['min_c'] as num?)?.toInt();
+      maxFare = (fareRows.first['max_c'] as num?)?.toInt();
+    }
+    if (minFare == null && maxFare == null) {
+      // Root-cause fix (Item 7): some joint-op or inbound routes (e.g. 101)
+      // lack direct fare_stage rows on their exact route_uid; fall back to
+      // sibling bound or same route_code joint-op/component operator rows.
+      final fallbackFareRows = await _db.rawQuery(
+        '''
+        SELECT MIN(fs.fare_full_cents) AS min_c, MAX(fs.fare_full_cents) AS max_c
+        FROM fare_stage fs
+        INNER JOIN route r ON r.route_uid = fs.route_uid
+        WHERE r.route_code = ?
+          AND fs.fare_full_cents IS NOT NULL
+          AND fs.fare_full_cents > 0
+          AND (
+            r.operator = ?
+            OR ? LIKE '%' || r.operator || '%'
+            OR r.operator LIKE '%' || ? || '%'
+          );
+        ''',
+        [route.routeCode, route.operatorCode, route.operatorCode, route.operatorCode],
+      );
+      if (fallbackFareRows.isNotEmpty) {
+        minFare = (fallbackFareRows.first['min_c'] as num?)?.toInt();
+        maxFare = (fallbackFareRows.first['max_c'] as num?)?.toInt();
+      }
     }
 
-    final flRows = await _db.rawQuery(
+    var flRows = await _db.rawQuery(
       '''
       SELECT day_type, first_time, last_time
       FROM first_last
@@ -662,6 +687,20 @@ class TransitRepository {
       ''',
       [routeUid],
     );
+    if (flRows.isEmpty) {
+      // Item 6: retain first/last service time after direction toggle when a
+      // sibling bound shares the route's operating-day metadata.
+      flRows = await _db.rawQuery(
+        '''
+        SELECT fl.day_type, fl.first_time, fl.last_time
+        FROM first_last fl
+        INNER JOIN route r ON r.route_uid = fl.route_uid
+        WHERE r.operator = ? AND r.route_code = ?
+        ORDER BY fl.day_type;
+        ''',
+        [route.operatorCode, route.routeCode],
+      );
+    }
     final firstLast = flRows
         .map(
           (r) => FirstLastInfo(
@@ -672,7 +711,7 @@ class TransitRepository {
         )
         .toList();
 
-    final freqRows = await _db.rawQuery(
+    var freqRows = await _db.rawQuery(
       '''
       SELECT service_id, start_time, end_time, headway_sec
       FROM frequency
@@ -681,6 +720,19 @@ class TransitRepository {
       ''',
       [routeUid],
     );
+    if (freqRows.isEmpty) {
+      freqRows = await _db.rawQuery(
+        '''
+        SELECT f.service_id, f.start_time, f.end_time, f.headway_sec
+        FROM frequency f
+        INNER JOIN route r ON r.route_uid = f.route_uid
+        WHERE r.operator = ? AND r.route_code = ?
+          AND f.headway_sec IS NOT NULL AND f.headway_sec > 0
+        ORDER BY f.start_time ASC;
+        ''',
+        [route.operatorCode, route.routeCode],
+      );
+    }
     final frequencies = freqRows
         .map(
           (r) => FrequencyInfo(
@@ -692,7 +744,7 @@ class TransitRepository {
         )
         .toList();
 
-    final sectionRows = await _db.rawQuery(
+    var sectionRows = await _db.rawQuery(
       '''
       SELECT from_seq, to_seq, day_type, fare_full_cents
       FROM fare_stage
@@ -701,6 +753,25 @@ class TransitRepository {
       ''',
       [routeUid],
     );
+    if (sectionRows.isEmpty) {
+      sectionRows = await _db.rawQuery(
+        '''
+        SELECT fs.from_seq, fs.to_seq, fs.day_type, fs.fare_full_cents
+        FROM fare_stage fs
+        INNER JOIN route r ON r.route_uid = fs.route_uid
+        WHERE r.route_code = ?
+          AND fs.fare_full_cents IS NOT NULL
+          AND fs.fare_full_cents > 0
+          AND (
+            r.operator = ?
+            OR ? LIKE '%' || r.operator || '%'
+            OR r.operator LIKE '%' || ? || '%'
+          )
+        ORDER BY fs.from_seq ASC, fs.fare_full_cents DESC;
+        ''',
+        [route.routeCode, route.operatorCode, route.operatorCode, route.operatorCode],
+      );
+    }
     final seenFrom = <int>{};
     final sectionFares = <SectionFareInfo>[];
     for (final r in sectionRows) {

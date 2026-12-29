@@ -85,43 +85,57 @@ class _TrafficNewsScreenState extends State<TrafficNewsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = HopHkColors.of(context);
     final nowUtc = _nowUtc();
     final allActive = _snapshot?.activeAt(nowUtc) ?? const <TrafficIncident>[];
     final hkIncidents = filterHkLocalIncidents(allActive);
     final roadAndNews = hkIncidents.toList(growable: false);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final secondaryColor =
-        isDark ? HopHkDarkTokens.textSecondary : HopHkTheme.textSecondary;
 
     return Scaffold(
+      backgroundColor: colors.surfaceBg,
       appBar: AppBar(
-        title: const Text('交通消息'),
+        backgroundColor: colors.cardSurface,
+        foregroundColor: colors.textPrimary,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        title: Text(
+          '交通消息',
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            color: colors.textPrimary,
+          ),
+        ),
         actions: [
           IconButton(
             key: const Key('traffic_news_refresh_button'),
             tooltip: '重新整理',
             onPressed: _loading ? null : () => _refresh(force: true),
             icon: _loading
-                ? const SizedBox(
+                ? SizedBox(
                     width: 18,
                     height: 18,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: Colors.white,
+                      color: colors.accentTeal,
                     ),
                   )
-                : const Icon(Icons.refresh_rounded),
+                : Icon(Icons.refresh_rounded, color: colors.textSecondary),
           ),
         ],
       ),
       body: RefreshIndicator(
         onRefresh: () => _refresh(force: true),
+        color: colors.accentTeal,
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),
           children: [
-            const Text(
+            Text(
               '港鐵重鐵',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: colors.textPrimary,
+              ),
             ),
             const SizedBox(height: 10),
             GridView.builder(
@@ -145,8 +159,13 @@ class _TrafficNewsScreenState extends State<TrafficNewsScreen> {
                         ? ServiceStatusTone.red
                         : ServiceStatusTone.amber);
 
-                return Card(
+                return Container(
                   key: Key('mtr_line_card_${line.code}'),
+                  decoration: BoxDecoration(
+                    color: colors.cardSurface,
+                    borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
+                    border: Border.all(color: colors.cardBorder),
+                  ),
                   clipBehavior: Clip.antiAlias,
                   child: Row(
                     children: [
@@ -161,9 +180,10 @@ class _TrafficNewsScreenState extends State<TrafficNewsScreen> {
                               line.nameZh,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w700,
+                                color: colors.textPrimary,
                               ),
                             ),
                             if (inc != null)
@@ -195,109 +215,124 @@ class _TrafficNewsScreenState extends State<TrafficNewsScreen> {
               },
             ),
             const SizedBox(height: 22),
-            const Text(
+            Text(
               '運輸署交通消息',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: colors.textPrimary,
+              ),
             ),
             const SizedBox(height: 10),
             if (roadAndNews.isEmpty)
-              Card(
+              Container(
                 key: const Key('traffic_news_empty_card'),
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    children: [
-                      Icon(
-                        Icons.check_circle_outline_rounded,
-                        size: 36,
-                        color: HopHkTheme.statusNormal,
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: colors.cardSurface,
+                  borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
+                  border: Border.all(color: colors.cardBorder),
+                ),
+                child: Column(
+                  children: [
+                    Icon(
+                      Icons.check_circle_outline_rounded,
+                      size: 36,
+                      color: colors.etaLiveFg,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '目前沒有特別交通消息',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: colors.textPrimary,
                       ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        '目前沒有特別交通消息',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                        ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '資料來源：運輸署',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colors.textMuted,
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '資料來源：運輸署（DATA.GOV.HK）',
-                        style: TextStyle(fontSize: 12, color: secondaryColor),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               )
             else
               for (final inc in roadAndNews)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
-                  child: Card(
+                  child: Container(
                     key: Key('traffic_news_card_${inc.id}'),
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: ServiceStatusIndicator(
-                              tone: inc.severity == DisruptionSeverity.suspended
-                                  ? ServiceStatusTone.red
-                                  : ServiceStatusTone.amber,
-                              iconSize: 18,
-                            ),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: colors.cardSurface,
+                      borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
+                      border: Border.all(color: colors.cardBorder),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: ServiceStatusIndicator(
+                            tone: inc.severity == DisruptionSeverity.suspended
+                                ? ServiceStatusTone.red
+                                : ServiceStatusTone.amber,
+                            iconSize: 18,
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  inc.titleCn.isNotEmpty
-                                      ? inc.titleCn
-                                      : inc.displayTitle,
-                                  style: const TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                inc.titleCn.isNotEmpty
+                                    ? inc.titleCn
+                                    : inc.displayTitle,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.textPrimary,
                                 ),
-                                if (inc.contentCn.isNotEmpty ||
-                                    inc.contentEn.isNotEmpty) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    inc.contentCn.isNotEmpty
-                                        ? inc.contentCn
-                                        : inc.displaySummary,
-                                    maxLines: 3,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: secondaryColor,
-                                    ),
-                                  ),
-                                ],
-                                const SizedBox(height: 6),
+                              ),
+                              if (inc.contentCn.isNotEmpty ||
+                                  inc.contentEn.isNotEmpty) ...[
+                                const SizedBox(height: 4),
                                 Text(
-                                  _relativeTimeLabel(inc.observedAtUtc, nowUtc),
+                                  inc.contentCn.isNotEmpty
+                                      ? inc.contentCn
+                                      : inc.displaySummary,
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 11,
-                                    color: secondaryColor,
+                                    fontSize: 12,
+                                    color: colors.textSecondary,
                                   ),
                                 ),
                               ],
-                            ),
+                              const SizedBox(height: 6),
+                              Text(
+                                _relativeTimeLabel(inc.observedAtUtc, nowUtc),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: colors.textMuted,
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
             const SizedBox(height: 8),
             Text(
               '資料來源：香港特別行政區政府運輸署（DATA.GOV.HK）',
-              style: TextStyle(fontSize: 11, color: secondaryColor),
+              style: TextStyle(fontSize: 11, color: colors.textMuted),
               textAlign: TextAlign.center,
             ),
           ],

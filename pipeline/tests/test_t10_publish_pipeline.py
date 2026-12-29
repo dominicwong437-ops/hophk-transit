@@ -566,6 +566,8 @@ def test_publish_workflow_yaml_safety():
     assert triggers["workflow_dispatch"]["inputs"]["allow_schema_bump"]["default"] == ""
     assert triggers["workflow_dispatch"]["inputs"]["allow_bbi_bootstrap"]["type"] == "boolean"
     assert triggers["workflow_dispatch"]["inputs"]["allow_bbi_bootstrap"]["default"] is False
+    assert triggers["workflow_dispatch"]["inputs"]["max_delta_override"]["type"] == "string"
+    assert triggers["workflow_dispatch"]["inputs"]["max_delta_override"]["default"] == ""
 
     assert wf["permissions"] == {"contents": "read"}
     assert wf["concurrency"] == {"group": "publish-data", "cancel-in-progress": False}
@@ -590,3 +592,59 @@ def test_publish_workflow_yaml_safety():
     assert "pipeline.signing sign" in raw_yaml
     assert "--privkey-env ED25519_PRIVATE_KEY" in raw_yaml
     assert raw_yaml.index("Verify Release assets") < raw_yaml.index("Deploy to GitHub Pages")
+
+
+@pytest.mark.parametrize(
+    ("event_name", "override_val", "expected_rc", "expected_arg"),
+    [
+        ("workflow_dispatch", "0.21", 0, "--max-delta 0.21"),
+        ("workflow_dispatch", "0.25", 0, "--max-delta 0.25"),
+        ("workflow_dispatch", "0.20", 1, None),
+        ("workflow_dispatch", "0.30", 1, None),
+        ("workflow_dispatch", "abc", 1, None),
+        ("workflow_dispatch", "nan", 1, None),
+        ("workflow_dispatch", "inf", 1, None),
+        ("workflow_dispatch", "", 0, ""),
+        ("schedule", "0.21", 0, ""),
+    ],
+)
+def test_publish_workflow_max_delta_override_validation(
+    tmp_path: Path,
+    event_name: str,
+    override_val: str,
+    expected_rc: int,
+    expected_arg: str | None,
+) -> None:
+    import yaml
+
+    wf = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "publish_data.yml").read_text(encoding="utf-8"))
+    step = next(
+        s for s in wf["jobs"]["publish_live"]["steps"]
+        if s.get("name") == "Run delta gate vs previous live manifest (404=baseline)"
+    )
+    run_script = step["run"].replace(
+        'python3 -m pipeline.delta_gate "${DELTA_ARGS[@]}"',
+        'echo "ARGS:${DELTA_ARGS[*]}"',
+    )
+    prev_dir = tmp_path / "t10_prev"
+    prev_dir.mkdir()
+    (prev_dir / "prev_manifest.json").write_text("{}", encoding="utf-8")
+    script = run_script.replace("/tmp/t10_prev", str(prev_dir))
+
+    env = {
+        "PATH": "/opt/pyenv/versions/3.12.16/bin:/usr/local/bin:/usr/bin:/bin",
+        "EVENT_NAME": event_name,
+        "INPUT_ALLOW_SCHEMA_BUMP": "",
+        "INPUT_ALLOW_BBI_BOOTSTRAP": "false",
+        "INPUT_MAX_DELTA_OVERRIDE": override_val,
+    }
+    proc = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+    assert proc.returncode == expected_rc, f"stderr={proc.stderr!r} stdout={proc.stdout!r}"
+    if expected_rc == 0:
+        if expected_arg:
+            assert expected_arg in proc.stdout
+        else:
+            assert "--max-delta" not in proc.stdout
+    else:
+        assert "Invalid max_delta_override" in proc.stderr
+

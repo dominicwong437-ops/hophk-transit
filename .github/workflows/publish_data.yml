@@ -31,6 +31,11 @@ on:
         type: boolean
         required: false
         default: false
+      max_delta_override:
+        description: "Optional one-time max delta ratio override for manual dispatch only (strictly 0.20 < x <= 0.25); never used on schedule"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -364,6 +369,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_ALLOW_SCHEMA_BUMP: ${{ inputs.allow_schema_bump }}
           INPUT_ALLOW_BBI_BOOTSTRAP: ${{ inputs.allow_bbi_bootstrap }}
+          INPUT_MAX_DELTA_OVERRIDE: ${{ inputs.max_delta_override }}
         shell: bash
         run: |
           set -euo pipefail
@@ -381,6 +387,23 @@ jobs:
             fi
             if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_ALLOW_BBI_BOOTSTRAP}" = "true" ]; then
               DELTA_ARGS+=(--allow-bbi-bootstrap)
+            fi
+            if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${INPUT_MAX_DELTA_OVERRIDE}" ]; then
+              VALID_MAX_DELTA="$(python3 - <<'PY'
+          import math, os, sys
+          raw = os.environ["INPUT_MAX_DELTA_OVERRIDE"].strip()
+          try:
+              val = float(raw)
+          except ValueError:
+              sys.stderr.write(f"ERROR: Invalid max_delta_override {raw!r} (must be finite float with 0.20 < x <= 0.25).\n")
+              raise SystemExit(1)
+          if not math.isfinite(val) or not (0.20 < val <= 0.25):
+              sys.stderr.write(f"ERROR: Invalid max_delta_override {raw!r} (must be finite float with 0.20 < x <= 0.25).\n")
+              raise SystemExit(1)
+          print(raw)
+          PY
+              )"
+              DELTA_ARGS+=(--max-delta "${VALID_MAX_DELTA}")
             fi
             python3 -m pipeline.delta_gate "${DELTA_ARGS[@]}"
           else

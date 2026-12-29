@@ -9,6 +9,19 @@ import 'database_manager.dart';
 import 'models.dart';
 import 'route_search_utils.dart';
 
+/// Filter mode for offline stop/station search queries.
+enum StopSearchMode {
+  /// All local transit stops and stations (route search & map default).
+  all,
+
+  /// Rail stations only (`MTR`, `AEL`, `LRT`) — excludes bus, GMB, tram,
+  /// ferry, `MTR_BUS`, `LRTFeeder`, and generic `TD_GTFS` (`MULTI`) stops.
+  placesOnly,
+}
+
+/// Allowed offline `stop.mode` values when [StopSearchMode.placesOnly] is active.
+const Set<String> kPlacesOnlyAllowedStopModes = {'MTR', 'AEL', 'LRT'};
+
 /// Read-only query repository over the active HopHK SQLite DB (DDL v2).
 ///
 /// Search combines:
@@ -347,11 +360,25 @@ class TransitRepository {
   /// 1. FTS5 search on `stop_fts`
   /// 2. Portable normalized `stop_alias(alias_norm) LIKE` fallback (2-char CJK + 邨→村 / Rd→Road)
   /// 3. Direct `stop.name_en` / `stop.name_zh` LIKE fallback
+  ///
+  /// When [searchMode] is [StopSearchMode.placesOnly], strictly restricts local
+  /// stop matches to rail stations (`MTR`, `AEL`, `LRT`) and excludes bus, GMB,
+  /// tram, ferry, `MTR_BUS`, `LRTFeeder`, and generic `TD_GTFS` (`MULTI`) stops.
   Future<List<TransitStop>> searchStops({
     String query = '',
     int limit = 40,
     bool dedupeByGroup = true,
+    StopSearchMode searchMode = StopSearchMode.all,
+    bool placesOnly = false,
   }) async {
+    final effectivePlacesOnly =
+        placesOnly || searchMode == StopSearchMode.placesOnly;
+    final modeClause = effectivePlacesOnly
+        ? "AND UPPER(mode) IN ('MTR', 'AEL', 'LRT')"
+        : '';
+    final modeClauseS = effectivePlacesOnly
+        ? "AND UPPER(s.mode) IN ('MTR', 'AEL', 'LRT')"
+        : '';
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
       final rows = await _db.rawQuery(
@@ -359,6 +386,7 @@ class TransitRepository {
         SELECT stop_uid, operator, mode, stop_code, name_zh, name_en, lat, lon, coord_source
         FROM stop
         WHERE active = 1
+          $modeClause
         ORDER BY operator, name_en, stop_uid
         LIMIT ?;
         ''',
@@ -388,6 +416,7 @@ class TransitRepository {
           JOIN stop s ON s.stop_uid = m.stop_uid
           WHERE stop_fts MATCH ?
             AND s.active = 1
+            $modeClauseS
           ORDER BY s.name_en, s.operator, s.stop_uid
           LIMIT ?;
           ''',
@@ -412,6 +441,7 @@ class TransitRepository {
         JOIN stop s ON s.stop_uid = a.stop_uid
         WHERE a.alias_norm LIKE ?
           AND s.active = 1
+          $modeClauseS
         ORDER BY s.name_en, s.operator, s.stop_uid
         LIMIT ?;
         ''',
@@ -428,6 +458,7 @@ class TransitRepository {
       SELECT stop_uid, operator, mode, stop_code, name_zh, name_en, lat, lon, coord_source
       FROM stop
       WHERE active = 1
+        $modeClause
         AND (LOWER(name_en) LIKE ? OR name_zh LIKE ? OR UPPER(stop_code) = ?)
       ORDER BY name_en, operator, stop_uid
       LIMIT ?;
@@ -518,11 +549,15 @@ class TransitRepository {
   Future<List<StopSearchGroup>> searchStopsGrouped({
     String query = '',
     int limit = 40,
+    StopSearchMode searchMode = StopSearchMode.all,
+    bool placesOnly = false,
   }) async {
     final allPoles = await searchStops(
       query: query,
       limit: limit * 3,
       dedupeByGroup: false,
+      searchMode: searchMode,
+      placesOnly: placesOnly,
     );
     if (allPoles.isEmpty) return const [];
 

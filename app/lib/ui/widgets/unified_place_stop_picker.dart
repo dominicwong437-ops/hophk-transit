@@ -14,7 +14,104 @@ import '../../data/models.dart';
 import '../../data/transit_repository.dart';
 import '../../places/place_models.dart';
 import '../../places/place_search_service.dart';
+import '../../places/smart_search_utils.dart';
 import '../theme/hophk_theme.dart';
+import '../timeline_formatters.dart';
+
+/// Returns a concise Written Traditional Chinese kind label for a local stop.
+String stopKindLabelZh(String mode) {
+  switch (mode.trim().toUpperCase()) {
+    case 'MTR':
+      return '港鐵站';
+    case 'AEL':
+      return '機場快綫站';
+    case 'LRT':
+      return '輕鐵站';
+    case 'TRAM':
+      return '電車站';
+    case 'FERRY':
+      return '渡輪碼頭';
+    case 'GMB':
+      return '小巴站';
+    case 'MTR_BUS':
+    case 'LRTFEEDER':
+    case 'BUS':
+      return '巴士站';
+    default:
+      return '車站';
+  }
+}
+
+/// Returns a concise Written Traditional Chinese kind label for a HK Gov place
+/// result so the user sees why it matched (`屋苑` / `政府設施` / `建築物` / `港鐵站` / `地點`).
+String placeKindLabelZh(PlaceResult place) {
+  final text = '${place.nameZh} ${place.nameEn} ${place.districtZh}'.toLowerCase();
+  if (text.contains('輕鐵') || text.contains('light rail')) {
+    return '輕鐵站';
+  }
+  if (text.contains('機場快') || text.contains('airport express')) {
+    return '機場快綫站';
+  }
+  if (text.contains('港鐵') ||
+      text.contains('地鐵') ||
+      text.contains('mtr station') ||
+      text.contains('station')) {
+    return '港鐵站';
+  }
+  if (text.contains('邨') ||
+      text.contains('苑') ||
+      text.contains('新城') ||
+      text.contains('花園') ||
+      text.contains('estate') ||
+      text.contains('garden') ||
+      text.contains('court') ||
+      text.contains('terrace')) {
+    return '屋苑';
+  }
+  if (text.contains('政府') ||
+      text.contains('市政') ||
+      text.contains('醫院') ||
+      text.contains('警署') ||
+      text.contains('圖書館') ||
+      text.contains('游泳池') ||
+      text.contains('體育館') ||
+      text.contains('學校') ||
+      text.contains('government') ||
+      text.contains('hospital') ||
+      text.contains('library') ||
+      text.contains('police') ||
+      text.contains('school')) {
+    return '政府設施';
+  }
+  if (text.contains('大廈') ||
+      text.contains('廣場') ||
+      text.contains('中心') ||
+      text.contains('大樓') ||
+      text.contains('tower') ||
+      text.contains('centre') ||
+      text.contains('center') ||
+      text.contains('plaza') ||
+      text.contains('mansion') ||
+      text.contains('building')) {
+    return '建築物';
+  }
+  return '地點';
+}
+
+String? _formatDistanceAndWalk(
+  double? userLat,
+  double? userLon,
+  double targetLat,
+  double targetLon,
+) {
+  if (userLat == null || userLon == null) return null;
+  if (targetLat == 0 && targetLon == 0) return null;
+  final meters = haversineDistanceMeters(userLat, userLon, targetLat, targetLon);
+  if (!meters.isFinite || meters < 0) return null;
+  final distText = formatDistanceHint(meters);
+  final walkMin = (meters / 72.0).ceil().clamp(1, 999);
+  return '$distText · 步行約 $walkMin 分鐘';
+}
 
 sealed class PickerSelection {
   const PickerSelection();
@@ -35,6 +132,9 @@ Future<PickerSelection?> showUnifiedPlaceStopPicker(
   required TransitRepository repository,
   required PlaceSearchService placeSearchService,
   required String title,
+  bool placesOnly = false,
+  double? userLat,
+  double? userLon,
 }) {
   return showModalBottomSheet<PickerSelection>(
     context: context,
@@ -44,6 +144,9 @@ Future<PickerSelection?> showUnifiedPlaceStopPicker(
       repository: repository,
       placeSearchService: placeSearchService,
       title: title,
+      placesOnly: placesOnly,
+      userLat: userLat,
+      userLon: userLon,
     ),
   );
 }
@@ -85,11 +188,17 @@ class UnifiedPlaceStopPickerSheet extends StatefulWidget {
     required this.repository,
     required this.placeSearchService,
     required this.title,
+    this.placesOnly = false,
+    this.userLat,
+    this.userLon,
   });
 
   final TransitRepository repository;
   final PlaceSearchService placeSearchService;
   final String title;
+  final bool placesOnly;
+  final double? userLat;
+  final double? userLon;
 
   @override
   State<UnifiedPlaceStopPickerSheet> createState() =>
@@ -153,7 +262,11 @@ class _UnifiedPlaceStopPickerSheetState
   Future<void> _runStopSearch(String q) async {
     final seq = ++_stopSeq;
     setState(() => _loadingStops = true);
-    final rows = await widget.repository.searchStopsGrouped(query: q, limit: 30);
+    final rows = await widget.repository.searchStopsGrouped(
+      query: q,
+      limit: 30,
+      placesOnly: widget.placesOnly,
+    );
     if (!mounted || seq != _stopSeq) return;
     setState(() {
       _groups = rows;
@@ -219,10 +332,12 @@ class _UnifiedPlaceStopPickerSheetState
             Expanded(
               child: ListView(
                 children: [
-                  const _SectionHeader(
-                    key: Key('picker_stops_section_header'),
+                  _SectionHeader(
+                    key: const Key('picker_stops_section_header'),
                     icon: Icons.directions_transit_outlined,
-                    label: 'Transit Stops (Offline)',
+                    label: widget.placesOnly
+                        ? '鐵路站（離線）'
+                        : 'Transit Stops (Offline)',
                   ),
                   if (_loadingStops)
                     const Padding(
@@ -236,14 +351,19 @@ class _UnifiedPlaceStopPickerSheetState
                       ),
                     )
                   else if (_groups.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
                         horizontal: 16,
                         vertical: 10,
                       ),
                       child: Text(
-                        'No matching local transit stops.',
-                        style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                        widget.placesOnly
+                            ? '找不到相符鐵路站，請輸入屋苑、大廈或地點名稱。'
+                            : 'No matching local transit stops.',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF64748B),
+                        ),
                       ),
                     )
                   else
@@ -255,6 +375,28 @@ class _UnifiedPlaceStopPickerSheetState
                           final hasMulti = g.poles.length > 1;
                           final disambigText =
                               g.disambiguator.isNotEmpty ? ' · ${g.disambiguator}' : '';
+                          final kindLabel = stopKindLabelZh(s.mode);
+                          final distWalk = _formatDistanceAndWalk(
+                            widget.userLat,
+                            widget.userLon,
+                            s.lat,
+                            s.lon,
+                          );
+                          final primaryTitle = s.nameZh.isNotEmpty
+                              ? simplifyTransitDisplayName(
+                                  stripConcessionParenthetical(s.nameZh),
+                                )
+                              : (s.nameEn.isNotEmpty
+                                  ? stripConcessionParenthetical(s.nameEn)
+                                  : s.stopUid);
+                          final secondaryParts = <String>[
+                            if (s.nameZh.isNotEmpty && s.nameEn.isNotEmpty)
+                              s.nameEn,
+                            s.operatorCode,
+                            if (!widget.placesOnly && s.stopCode.isNotEmpty)
+                              s.stopCode,
+                            if (distWalk != null) distWalk,
+                          ];
                           return Column(
                             children: [
                               ListTile(
@@ -274,13 +416,21 @@ class _UnifiedPlaceStopPickerSheetState
                                       ),
                                   ],
                                 ),
-                                title: Text(
-                                  '${s.nameEn.isNotEmpty ? s.nameEn : s.stopUid} [${_modeSuffix(s.mode)}]',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                                title: Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        primaryTitle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    _KindPill(label: kindLabel),
+                                  ],
                                 ),
                                 subtitle: Text(
-                                  '${s.nameZh.isNotEmpty ? '${s.nameZh} · ' : ''}${s.operatorCode} · ${s.stopCode}$disambigText'
+                                  '${secondaryParts.join(' · ')}$disambigText'
                                   '${hasMulti ? ' · ${g.poles.length} poles' : ''}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -321,13 +471,15 @@ class _UnifiedPlaceStopPickerSheetState
                                         color: const Color(0xFF475569),
                                       ),
                                       title: Text(
-                                        '${p.nameEn.isNotEmpty ? p.nameEn : p.stopUid} (${p.operatorCode})',
+                                        p.nameZh.isNotEmpty
+                                            ? '${p.nameZh}（${stopKindLabelZh(p.mode)}）'
+                                            : '${p.nameEn.isNotEmpty ? p.nameEn : p.stopUid} [${_modeSuffix(p.mode)}]',
                                         style: const TextStyle(fontSize: 12),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                       ),
                                       subtitle: Text(
-                                        '${p.nameZh.isNotEmpty ? '${p.nameZh} · ' : ''}${p.stopCode}',
+                                        '${p.nameEn.isNotEmpty && p.nameZh.isNotEmpty ? '${p.nameEn} · ' : ''}${p.operatorCode} · ${p.stopCode}',
                                         style: const TextStyle(fontSize: 11),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
@@ -343,10 +495,12 @@ class _UnifiedPlaceStopPickerSheetState
                       const Divider(height: 1),
                     ],
                   if (showPlacesSection) ...[
-                    const _SectionHeader(
-                      key: Key('picker_places_section_header'),
+                    _SectionHeader(
+                      key: const Key('picker_places_section_header'),
                       icon: Icons.location_city_outlined,
-                      label: 'Places & Addresses (HK Gov)',
+                      label: widget.placesOnly
+                          ? '地點及屋苑（香港政府資料）'
+                          : 'Places & Addresses (HK Gov)',
                     ),
                     if (_loadingPlaces)
                       const Padding(
@@ -378,7 +532,7 @@ class _UnifiedPlaceStopPickerSheetState
                             Expanded(
                               child: Text(
                                 _placeResponse.errorMessage ??
-                                    'Offline — showing local transit stops only.',
+                                    '離線狀態，目前只顯示鐵路站或本地車站。',
                                 style: const TextStyle(
                                   fontSize: 12,
                                   color: Color(0xFF9A3412),
@@ -389,56 +543,87 @@ class _UnifiedPlaceStopPickerSheetState
                         ),
                       )
                     else if (_placeResponse.results.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
                           horizontal: 16,
                           vertical: 10,
                         ),
                         child: Text(
-                          'No matching Hong Kong places or addresses found.',
-                          style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                          widget.placesOnly
+                              ? '找不到相符香港地點、屋苑或建築物。'
+                              : 'No matching Hong Kong places or addresses found.',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF64748B),
+                          ),
                         ),
                       )
                     else
                       for (final p in _placeResponse.results) ...[
-                        ListTile(
-                          key: Key('picker_place_tile_${p.id}'),
-                          dense: true,
-                          leading: const Icon(
-                            Icons.place_outlined,
-                            size: 20,
-                            color: HopHkTheme.accentTeal,
-                          ),
-                          title: Text(
-                            p.displayName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: Text(
-                            p.displaySubtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          trailing: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: HopHkColors.of(context).etaLiveBg,
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              p.sourceLabel,
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                color: HopHkColors.of(context).etaLiveFg,
+                        Builder(
+                          builder: (context) {
+                            final kindLabel = placeKindLabelZh(p);
+                            final primaryTitle = p.nameZh.isNotEmpty
+                                ? p.nameZh
+                                : p.displayName;
+                            final distWalk = _formatDistanceAndWalk(
+                              widget.userLat,
+                              widget.userLon,
+                              p.lat,
+                              p.lon,
+                            );
+                            final subParts = <String>[
+                              if (p.displaySubtitle.isNotEmpty) p.displaySubtitle,
+                              if (distWalk != null) distWalk,
+                            ];
+                            return ListTile(
+                              key: Key('picker_place_tile_${p.id}'),
+                              dense: true,
+                              leading: const Icon(
+                                Icons.place_outlined,
+                                size: 20,
+                                color: HopHkTheme.accentTeal,
                               ),
-                            ),
-                          ),
-                          onTap: () =>
-                              Navigator.of(context).pop(PlaceSelection(p)),
+                              title: Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      primaryTitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  _KindPill(label: kindLabel),
+                                ],
+                              ),
+                              subtitle: Text(
+                                subParts.join(' · '),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              trailing: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: HopHkColors.of(context).etaLiveBg,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  p.sourceLabel,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: HopHkColors.of(context).etaLiveFg,
+                                  ),
+                                ),
+                              ),
+                              onTap: () =>
+                                  Navigator.of(context).pop(PlaceSelection(p)),
+                            );
+                          },
                         ),
                         const Divider(height: 1),
                       ],
@@ -495,6 +680,32 @@ class _SectionHeader extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _KindPill extends StatelessWidget {
+  const _KindPill({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = HopHkColors.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: colors.etaStaleBg,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: colors.textSecondary,
+        ),
       ),
     );
   }

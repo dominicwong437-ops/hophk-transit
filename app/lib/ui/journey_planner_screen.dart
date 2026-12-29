@@ -479,6 +479,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       repository: widget.repository,
       placeSearchService: _placeSearchService,
       title: isOrigin ? '選擇起點或地點' : '選擇目的地或地點',
+      placesOnly: true,
     );
     if (picked == null || !mounted) return;
     setState(() {

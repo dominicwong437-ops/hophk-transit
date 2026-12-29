@@ -418,7 +418,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('4 min'), findsOneWidget);
+      expect(find.text('4'), findsOneWidget);
+      expect(find.text('分鐘'), findsOneWidget);
       expect(find.byKey(const Key('stop_eta_attribution')), findsOneWidget);
       expect(find.textContaining('HK Tramways (operator web'), findsOneWidget);
     });

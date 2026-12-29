@@ -1,8 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../eta/eta_models.dart';
+import '../theme/hophk_theme.dart';
 
-/// Explicit visual label for ETA status: Live, Scheduled, Stale, Static Only, No Service, Error.
+/// Brightness-aware written Traditional Chinese label chip for ETA status.
 class EtaStatusChip extends StatelessWidget {
   const EtaStatusChip({super.key, required this.status, this.labelOverride});
 
@@ -11,47 +12,50 @@ class EtaStatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = HopHkColors.of(context);
     final (label, bg, fg, icon) = switch (status) {
       EtaStatus.live => (
-        'Live',
-        const Color(0xFFDCFCE7),
-        const Color(0xFF166534),
-        Icons.sensors,
-      ),
+          '即時',
+          HopHkTheme.etaChipColorsOf(context, EtaTrustStyle.live).background,
+          HopHkTheme.etaChipColorsOf(context, EtaTrustStyle.live).foreground,
+          Icons.sensors,
+        ),
       EtaStatus.scheduled => (
-        'Scheduled',
-        const Color(0xFFFEF3C7),
-        const Color(0xFF92400E),
-        Icons.schedule,
-      ),
+          '預定',
+          HopHkTheme.etaChipColorsOf(context, EtaTrustStyle.scheduled)
+              .background,
+          HopHkTheme.etaChipColorsOf(context, EtaTrustStyle.scheduled)
+              .foreground,
+          Icons.schedule_rounded,
+        ),
       EtaStatus.stale => (
-        'Stale',
-        const Color(0xFFFFEDD5),
-        const Color(0xFF9A3412),
-        Icons.warning_amber_rounded,
-      ),
+          '資料較舊',
+          HopHkTheme.etaChipColorsOf(context, EtaTrustStyle.stale).background,
+          HopHkTheme.etaChipColorsOf(context, EtaTrustStyle.stale).foreground,
+          Icons.warning_amber_rounded,
+        ),
       EtaStatus.staticOnly => (
-        'Static Only',
-        const Color(0xFFE2E8F0),
-        const Color(0xFF334155),
-        Icons.calendar_today_outlined,
-      ),
+          '班次表',
+          HopHkTheme.etaChipColorsOf(context, EtaTrustStyle.offline).background,
+          HopHkTheme.etaChipColorsOf(context, EtaTrustStyle.offline).foreground,
+          Icons.calendar_today_outlined,
+        ),
       EtaStatus.noService => (
-        'No Service',
-        const Color(0xFFF1F5F9),
-        const Color(0xFF475569),
-        Icons.nights_stay_outlined,
-      ),
+          '非服務時間',
+          HopHkTheme.etaChipColorsOf(context, EtaTrustStyle.offline).background,
+          HopHkTheme.etaChipColorsOf(context, EtaTrustStyle.offline).foreground,
+          Icons.nights_stay_outlined,
+        ),
       EtaStatus.error => (
-        'Error',
-        const Color(0xFFFEE2E2),
-        const Color(0xFF991B1B),
-        Icons.error_outline,
-      ),
+          '未能取得',
+          colors.dangerBg,
+          colors.dangerFg,
+          Icons.error_outline_rounded,
+        ),
     };
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(999),
@@ -59,7 +63,7 @@ class EtaStatusChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 13, color: fg),
+          Icon(icon, size: 12, color: fg),
           const SizedBox(width: 4),
           Text(
             labelOverride ?? label,

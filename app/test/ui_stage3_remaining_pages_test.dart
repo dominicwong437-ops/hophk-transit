@@ -129,7 +129,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('沙田市中心 · 180m'), findsOneWidget);
+      expect(find.textContaining('沙田市中心 · 180 米'), findsOneWidget);
       expect(find.text('81'), findsOneWidget);
       expect(find.text('KMB'), findsOneWidget);
       expect(find.byKey(const Key('stop_eta_multi_minutes')), findsOneWidget);

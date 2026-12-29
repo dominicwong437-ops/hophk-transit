@@ -141,9 +141,9 @@ void main() {
     expect(find.byKey(const Key('stop_eta_source_kind')), findsOneWidget);
     expect(
       tester.widget<Text>(find.byKey(const Key('stop_eta_source_kind'))).data,
-      'Live',
+      '即時',
     );
-    expect(find.textContaining('Updated 0s ago'), findsOneWidget);
+    expect(find.textContaining('剛剛更新'), findsOneWidget);
 
     // Tick 1 triggers call #2 (slow in-flight)
     await tester.pump(const Duration(seconds: 1));
@@ -166,7 +166,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.byKey(const Key('stop_eta_refresh_error')), findsOneWidget);
-    expect(find.text('Sau Mau Ping'), findsOneWidget);
+    expect(find.textContaining('Sau Mau Ping'), findsWidgets);
 
     // Pause lifecycle -> timer stops (no calls while paused)
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);

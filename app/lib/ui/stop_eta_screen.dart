@@ -7,12 +7,22 @@ import '../data/models.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
 import '../eta/eta_trust.dart';
-import 'theme.dart';
+import 'theme/hophk_theme.dart';
 import 'widgets/eta_status_chip.dart';
 import 'widgets/operator_badge.dart';
+import 'widgets/ui_state_views.dart';
 
-/// Displays direct Tier-A realtime ETA (or explicit static-only schedule notice)
-/// for a single route stop.
+/// Displays realtime ETA (or explicit static-schedule notice) for a single
+/// route stop with a high-contrast Hero Countdown top card.
+///
+/// UI-ALL-3 rules:
+/// - Written Traditional Chinese (書面語) only — zero English dev jargon
+///   (`Stop code:`, `Live`, `Scheduled`, `Updated 0s ago`, `Retry`, etc.).
+/// - Brightness-aware via [HopHkColors.of] and [HopHkTheme.etaChipColorsOf].
+/// - Top bar: Chinese stop name primary, star-only favourite button.
+/// - Hero Countdown card: next departure minutes large, `預計 HH:MM 到站`,
+///   `即時`/`預定` chip, refresh & reminder actions.
+/// - Compact subsequent departures list + bottom `查看整條路線` button.
 class StopEtaScreen extends StatefulWidget {
   const StopEtaScreen({
     super.key,
@@ -23,6 +33,8 @@ class StopEtaScreen extends StatefulWidget {
     this.autoRefreshInterval = kEtaAutoRefreshInterval,
     this.nowFn,
     this.walkDistanceMeters,
+    this.onViewRoute,
+    this.onSetReminder,
   });
 
   final TransitRoute route;
@@ -32,6 +44,8 @@ class StopEtaScreen extends StatefulWidget {
   final Duration autoRefreshInterval;
   final DateTime Function()? nowFn;
   final int? walkDistanceMeters;
+  final VoidCallback? onViewRoute;
+  final VoidCallback? onSetReminder;
 
   @override
   State<StopEtaScreen> createState() => _StopEtaScreenState();
@@ -126,20 +140,21 @@ class _StopEtaScreenState extends State<StopEtaScreen>
       final res = await widget.etaCoordinator.fetchEta(query);
       if (!mounted) return;
       setState(() {
-        // Keep last good data on transient error so age grows without blanking.
-        if (res.status == EtaStatus.error && _result != null && _result!.entries.isNotEmpty) {
-          _lastRefreshError = res.message ?? 'Refresh failed — showing last arrivals';
+        if (res.status == EtaStatus.error &&
+            _result != null &&
+            _result!.entries.isNotEmpty) {
+          _lastRefreshError = '未能更新到站時間，目前顯示上次結果';
         } else {
           _result = res;
           _lastRefreshError = null;
         }
         _loading = false;
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         if (_result != null) {
-          _lastRefreshError = 'Refresh failed — showing last arrivals';
+          _lastRefreshError = '未能更新到站時間，目前顯示上次結果';
         }
         _loading = false;
       });
@@ -148,17 +163,94 @@ class _StopEtaScreenState extends State<StopEtaScreen>
     }
   }
 
-  String _formatHktClock(DateTime? utcTime) {
+  String _formatClockHm(DateTime? utcTime) {
     if (utcTime == null) return '--:--';
     final hkt = utcTime.toUtc().add(const Duration(hours: 8));
     final hh = hkt.hour.toString().padLeft(2, '0');
     final mm = hkt.minute.toString().padLeft(2, '0');
-    final ss = hkt.second.toString().padLeft(2, '0');
-    return '$hh:$mm:$ss HKT';
+    return '$hh:$mm';
+  }
+
+  String _formatAgeZh(Duration age) {
+    final secs = age.inSeconds.clamp(0, 86400);
+    if (secs < 10) return '剛剛更新';
+    if (secs < 60) return '$secs 秒前更新';
+    final mins = age.inMinutes;
+    return '$mins 分鐘前更新';
+  }
+
+  String _sourceKindZh(EtaResult res) {
+    switch (res.status) {
+      case EtaStatus.live:
+        return '即時';
+      case EtaStatus.scheduled:
+        return '預定';
+      case EtaStatus.stale:
+        return '資料較舊';
+      case EtaStatus.staticOnly:
+        return '班次表';
+      case EtaStatus.noService:
+        return '非服務時間';
+      case EtaStatus.error:
+        return '未能取得';
+    }
+  }
+
+  int? _minutesUntil(EtaEntry entry) {
+    if (entry.minutes != null) {
+      return entry.minutes!.clamp(0, 180);
+    }
+    if (entry.etaTime == null) return null;
+    return entry.etaTime!.difference(_now()).inMinutes.clamp(0, 180);
+  }
+
+  String _heroCountdownValue(EtaEntry entry) {
+    final mins = _minutesUntil(entry);
+    if (mins != null) {
+      return mins == 0 ? '即將' : '$mins';
+    }
+    return entry.formattedCountdown;
+  }
+
+  String _heroCountdownUnit(EtaEntry entry) {
+    final mins = _minutesUntil(entry);
+    if (mins != null) {
+      return mins == 0 ? '到站' : '分鐘';
+    }
+    return '';
+  }
+
+  String _dayTypeLabelZh(String raw) {
+    switch (raw.trim().toUpperCase()) {
+      case 'WEEKDAY':
+      case 'WK':
+        return '星期一至五';
+      case 'SATURDAY':
+      case 'SAT':
+        return '星期六';
+      case 'SUNDAY':
+      case 'HOLIDAY':
+      case 'SUN':
+        return '星期日及公眾假期';
+      case 'DAILY':
+        return '每日';
+      default:
+        return raw;
+    }
+  }
+
+  ServiceStatusTone _statusToneForResult(EtaResult? res) {
+    if (res == null) return ServiceStatusTone.normal;
+    if (res.status == EtaStatus.error) return ServiceStatusTone.red;
+    if (res.status == EtaStatus.noService) return ServiceStatusTone.grey;
+    if (res.entries.any((e) => e.isDelayed)) return ServiceStatusTone.amber;
+    return ServiceStatusTone.normal;
   }
 
   @override
   Widget build(BuildContext context) {
+    final colors = HopHkColors.of(context);
+    final large = HopHkTheme.isLargeText(context);
     final stop = widget.stopEntry.stop;
     final route = widget.route;
     final res = _result;
@@ -177,17 +269,46 @@ class _StopEtaScreenState extends State<StopEtaScreen>
       lon: stop.lon,
     );
 
-    final stopDisplayName = stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn;
-    final titleText = widget.walkDistanceMeters != null
-        ? '$stopDisplayName · ${widget.walkDistanceMeters}m'
-        : stopDisplayName;
+    final stopPrimary = stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn;
+    final stopSecondary =
+        stop.nameEn.isNotEmpty && stop.nameEn != stopPrimary ? stop.nameEn : '';
+    final routeDest = route.destZh.isNotEmpty ? route.destZh : route.destEn;
 
     return Scaffold(
+      backgroundColor: colors.surfaceBg,
       appBar: AppBar(
-        title: Text(
-          titleText,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        backgroundColor: colors.cardSurface,
+        foregroundColor: colors.textPrimary,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        titleSpacing: 0,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              widget.walkDistanceMeters != null
+                  ? '$stopPrimary · ${widget.walkDistanceMeters} 米'
+                  : stopPrimary,
+              maxLines: large ? null : 1,
+              overflow: large ? null : TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: colors.textPrimary,
+              ),
+            ),
+            if (stopSecondary.isNotEmpty)
+              Text(
+                stopSecondary,
+                maxLines: large ? null : 1,
+                overflow: large ? null : TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: colors.textSecondary,
+                ),
+              ),
+          ],
         ),
         actions: [
           if (prefs != null)
@@ -195,550 +316,665 @@ class _StopEtaScreenState extends State<StopEtaScreen>
               key: const Key('stop_eta_fav_button'),
               tooltip: isFav ? '取消收藏車站' : '收藏此車站',
               onPressed: () => prefs.toggleFavouriteStop(favStop),
-              icon: Icon(isFav ? Icons.star : Icons.star_border),
+              icon: Icon(
+                isFav ? Icons.star_rounded : Icons.star_outline_rounded,
+                color:
+                    isFav ? const Color(0xFFF59E0B) : colors.textSecondary,
+              ),
             ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: _loadEta,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    OperatorRouteBadge(
-                      operatorCode: route.operatorCode,
-                      routeCode: route.routeCode,
+      body: Column(
+        children: [
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: _loadEta,
+              color: colors.accentTeal,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                children: [
+                  // Route identity & 4-state status indicator row.
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
                     ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            stop.nameEn.isNotEmpty ? stop.nameEn : stop.nameZh,
-                            style: const TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          if (stop.nameZh.isNotEmpty &&
-                              stop.nameZh != stop.nameEn) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              stop.nameZh,
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: Colors.grey.shade700,
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: 6),
-                          Text(
-                            '往 ${route.destEn.isNotEmpty ? route.destEn : route.destZh} (${route.boundLabel})',
+                    decoration: BoxDecoration(
+                      color: colors.cardSurface,
+                      borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
+                      border: Border.all(color: colors.cardBorder),
+                    ),
+                    child: Row(
+                      children: [
+                        OperatorRouteBadge(
+                          operatorCode: route.operatorCode,
+                          routeCode: route.routeCode,
+                          compact: true,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '往 $routeDest',
+                            maxLines: HopHkTheme.isLargeText(context) ? null : 1,
+                            overflow: HopHkTheme.isLargeText(context)
+                                ? null
+                                : TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 13,
-                              color: Colors.grey.shade700,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: colors.textPrimary,
                             ),
                           ),
-                          const SizedBox(height: 4),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text(
-                                'Stop code: ${stop.stopCode}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.grey.shade600,
-                                ),
-                              ),
-                              if (prefs != null)
-                                IconButton(
-                                  key: const Key('stop_eta_home_button'),
-                                  visualDensity: VisualDensity.compact,
-                                  tooltip: isHome ? '清除屋企車站' : '設為屋企車站',
-                                  onPressed: () =>
-                                      prefs.setHomeStop(isHome ? null : favStop),
-                                  icon: Icon(
-                                    isHome ? Icons.home : Icons.home_outlined,
-                                    size: 18,
-                                  ),
-                                ),
-                            ],
+                        ),
+                        const SizedBox(width: 8),
+                        ServiceStatusIndicator(
+                          key: const Key('stop_eta_status_indicator'),
+                          tone: _statusToneForResult(res),
+                        ),
+                        if (prefs != null) ...[
+                          const SizedBox(width: 4),
+                          IconButton(
+                            key: const Key('stop_eta_home_button'),
+                            visualDensity: VisualDensity.compact,
+                            tooltip: isHome ? '清除住家車站' : '設為住家車站',
+                            onPressed: () =>
+                                prefs.setHomeStop(isHome ? null : favStop),
+                            icon: Icon(
+                              isHome
+                                  ? Icons.home_rounded
+                                  : Icons.home_outlined,
+                              size: 19,
+                              color: isHome
+                                  ? colors.accentTeal
+                                  : colors.textSecondary,
+                            ),
                           ),
                         ],
-                      ),
+                      ],
                     ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (_loading)
+                    const HopHkLoadingView(message: '正在查詢到站時間…')
+                  else if (res != null)
+                    _buildResultBody(res, colors),
+                  if (widget.firstLast.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    _buildFirstLastCard(colors),
                   ],
+                ],
+              ),
+            ),
+          ),
+          // Bottom action bar: 查看整條路線.
+          SafeArea(
+            top: false,
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              decoration: BoxDecoration(
+                color: colors.cardSurface,
+                border: Border(top: BorderSide(color: colors.cardBorder)),
+              ),
+              child: OutlinedButton.icon(
+                key: const Key('stop_eta_view_route_button'),
+                onPressed: widget.onViewRoute ??
+                    () => Navigator.of(context).maybePop(),
+                icon: Icon(
+                  Icons.route_rounded,
+                  size: 18,
+                  color: colors.accentTeal,
+                ),
+                label: Text(
+                  '查看整條路線',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: colors.accentTeal,
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  side: BorderSide(color: colors.accentTeal),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(HopHkTheme.radiusChip),
+                  ),
                 ),
               ),
             ),
-            if (!_loading && res != null && res.entries.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Card(
-                key: const Key('stop_eta_multi_summary_card'),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                  child: Row(
-                    children: [
-                      ServiceStatusIndicator(
-                        tone: res.status == EtaStatus.error
-                            ? ServiceStatusTone.red
-                            : (res.entries.any((e) => e.isDelayed)
-                                ? ServiceStatusTone.amber
-                                : ServiceStatusTone.normal),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '${res.entries.take(3).map((e) => e.etaTime != null ? e.etaTime!.difference(_now()).inMinutes.clamp(0, 180) : null).whereType<int>().join(' · ')} 分',
-                          key: const Key('stop_eta_multi_minutes'),
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF0F2D46),
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: '重新整理到站時間',
-                        onPressed: _loadEta,
-                        icon: const Icon(Icons.refresh, size: 20),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 16),
-            if (_loading)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 40),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (res != null) ...[
-              () {
-                final age = etaAge(res, now: _now());
-                final trustStale = isEtaTrustStale(res, now: _now());
-                final sourceLabel = etaSourceKindLabel(res);
-                final ageLabel = formatEtaAgeLabel(age);
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      alignment: WrapAlignment.spaceBetween,
-                      children: [
-                        EtaStatusChip(status: res.status),
-                        Text(
-                          sourceLabel,
-                          key: const Key('stop_eta_source_kind'),
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: trustStale
-                                ? Colors.grey.shade500
-                                : HopHkTheme.primaryInk,
-                          ),
-                        ),
-                        Text(
-                          '$ageLabel · ${_formatHktClock(res.dataTimestamp ?? res.fetchedAt)}',
-                          key: const Key('stop_eta_age_label'),
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: trustStale
-                                ? Colors.grey.shade500
-                                : Colors.grey.shade600,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (_lastRefreshError != null) ...[
-                      const SizedBox(height: 8),
-                      Container(
-                        key: const Key('stop_eta_refresh_error'),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFEF2F2),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: const Color(0xFFFECACA)),
-                        ),
-                        child: Text(
-                          _lastRefreshError!,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Color(0xFF991B1B),
-                          ),
-                        ),
-                      ),
-                    ],
-                    if (trustStale) ...[
-                      const SizedBox(height: 10),
-                      Container(
-                        key: const Key('stop_eta_stale_banner'),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFFF7ED),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: const Color(0xFFFDBA74)),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.warning_amber_rounded,
-                              color: Color(0xFF9A3412),
-                              size: 18,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                res.isStale
-                                    ? 'Operator timestamp is stale (>5 min old). Pull to refresh.'
-                                    : 'ETA data is >2 min old (stale). Pull to refresh.',
-                                style: const TextStyle(
-                                  color: Color(0xFF9A3412),
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 12),
-                    if (res.status == EtaStatus.staticOnly)
-                      _buildStaticOnlyCard(res)
-                    else if (res.status == EtaStatus.error)
-                      _buildErrorCard(res)
-                    else if (res.entries.isEmpty)
-                      _buildEmptyCard(res)
-                    else ...[
-                      Opacity(
-                        key: const Key('stop_eta_entries_opacity'),
-                        opacity: trustStale ? 0.62 : 1.0,
-                        child: Column(
-                          children: [
-                            ...res.entries.asMap().entries.map(
-                              (kv) => Padding(
-                                padding: const EdgeInsets.only(bottom: 10),
-                                child: _buildEtaEntryCard(
-                                  kv.key + 1,
-                                  kv.value,
-                                  trustStale,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (res.message != null && res.message!.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2, left: 4),
-                          child: Text(
-                            res.message!,
-                            key: const Key('stop_eta_attribution'),
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Colors.grey.shade600,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ],
-                );
-              }(),
-            ],
-            if (widget.firstLast.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              _buildFirstLastCard(),
-            ],
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildEtaEntryCard(int idx, EtaEntry entry, bool parentStale) {
+  Widget _buildResultBody(EtaResult res, HopHkColors colors) {
+    final age = etaAge(res, now: _now());
+    final trustStale = isEtaTrustStale(res, now: _now());
+    final sourceLabel = _sourceKindZh(res);
+    final ageLabel = _formatAgeZh(age);
+    final updatedClock = _formatClockHm(res.dataTimestamp ?? res.fetchedAt);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Meta row: status chip + source kind + Chinese relative age.
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          alignment: WrapAlignment.spaceBetween,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                EtaStatusChip(status: res.status),
+                const SizedBox(width: 6),
+                Text(
+                  sourceLabel,
+                  key: const Key('stop_eta_source_kind'),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color:
+                        trustStale ? colors.textMuted : colors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+            Text(
+              '$ageLabel · $updatedClock',
+              key: const Key('stop_eta_age_label'),
+              style: TextStyle(
+                fontSize: 11.5,
+                color: colors.textMuted,
+              ),
+            ),
+          ],
+        ),
+        if (_lastRefreshError != null) ...[
+          const SizedBox(height: 8),
+          Container(
+            key: const Key('stop_eta_refresh_error'),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: colors.dangerBg,
+              borderRadius: BorderRadius.circular(HopHkTheme.radiusChip),
+              border: Border.all(
+                color: colors.dangerFg.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Text(
+              _lastRefreshError!,
+              style: TextStyle(fontSize: 12, color: colors.dangerFg),
+            ),
+          ),
+        ],
+        if (trustStale) ...[
+          const SizedBox(height: 8),
+          Container(
+            key: const Key('stop_eta_stale_banner'),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: colors.etaSchedBg,
+              borderRadius: BorderRadius.circular(HopHkTheme.radiusChip),
+              border: Border.all(
+                color: colors.etaSchedFg.withValues(alpha: 0.4),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.warning_amber_rounded,
+                  color: colors.etaSchedFg,
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '到站資料更新時間較久，請下拉重新整理',
+                    style: TextStyle(
+                      color: colors.etaSchedFg,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        if (res.status == EtaStatus.staticOnly)
+          const HopHkUnverifiedDataNotice(
+            message: '此路線暫未提供即時到站資料，請參考以下首末班車時間表',
+          )
+        else if (res.status == EtaStatus.error)
+          HopHkErrorView(
+            message: '暫時未能取得即時到站資料，請稍後重試',
+            onRetry: _loadEta,
+          )
+        else if (res.entries.isEmpty)
+          const HopHkEmptyView(
+            icon: Icons.schedule_outlined,
+            title: '暫無即將到站班次',
+            subtitle: '請稍後下拉重新整理，或參考首末班車時間',
+          )
+        else ...[
+          // Hero Countdown card for the next departure.
+          Opacity(
+            key: const Key('stop_eta_entries_opacity'),
+            opacity: trustStale ? 0.65 : 1.0,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildHeroCountdownCard(res, res.entries.first, trustStale, colors),
+                if (res.entries.length > 1) ...[
+                  const SizedBox(height: 12),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 2, bottom: 6),
+                    child: Text(
+                      '其後班次',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ),
+                  ...res.entries.skip(1).toList().asMap().entries.map(
+                        (kv) => Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: _buildSubsequentEntryRow(
+                            kv.key + 2,
+                            kv.value,
+                            trustStale,
+                            colors,
+                          ),
+                        ),
+                      ),
+                ],
+              ],
+            ),
+          ),
+          if (res.message != null && res.message!.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, left: 4),
+              child: Text(
+                res.message!,
+                key: const Key('stop_eta_attribution'),
+                style: TextStyle(fontSize: 11, color: colors.textMuted),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildHeroCountdownCard(
+    EtaResult res,
+    EtaEntry first,
+    bool parentStale,
+    HopHkColors colors,
+  ) {
+    final entryStyle = parentStale
+        ? EtaTrustStyle.stale
+        : (first.isScheduled ? EtaTrustStyle.scheduled : EtaTrustStyle.live);
+    final chipColors = HopHkTheme.etaChipColorsOf(context, entryStyle);
+    final minutesSummary = res.entries
+        .take(3)
+        .map(_minutesUntil)
+        .whereType<int>()
+        .join(' · ');
+
+    final destZh = first.destinationZh.isNotEmpty
+        ? first.destinationZh
+        : first.destinationEn;
+
+    return Container(
+      key: const Key('stop_eta_hero_card'),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: colors.cardSurface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: chipColors.background,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      first.isScheduled
+                          ? Icons.schedule_rounded
+                          : Icons.sensors,
+                      size: 13,
+                      color: chipColors.foreground,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      first.isScheduled ? '預定' : '即時',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: chipColors.foreground,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (first.isDelayed) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.dangerBg,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '延誤',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: colors.dangerFg,
+                    ),
+                  ),
+                ),
+              ],
+              const Spacer(),
+              IconButton(
+                key: const Key('stop_eta_hero_refresh_btn'),
+                tooltip: '重新整理',
+                onPressed: _loadEta,
+                icon: Icon(
+                  Icons.refresh_rounded,
+                  size: 20,
+                  color: colors.textSecondary,
+                ),
+              ),
+              IconButton(
+                key: const Key('stop_eta_hero_reminder_btn'),
+                tooltip: '到站提醒',
+                onPressed: widget.onSetReminder ??
+                    () {
+                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                        const SnackBar(
+                          content: Text('可於行程規劃內開啟到站及落車提醒'),
+                        ),
+                      );
+                    },
+                icon: Icon(
+                  Icons.notifications_outlined,
+                  size: 20,
+                  color: colors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                _heroCountdownValue(first),
+                key: const Key('stop_eta_hero_minutes'),
+                style: TextStyle(
+                  fontSize: 48,
+                  fontWeight: FontWeight.w800,
+                  height: 1.05,
+                  color: colors.textPrimary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              if (_heroCountdownUnit(first).isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Text(
+                  _heroCountdownUnit(first),
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: colors.textSecondary,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 10,
+            runSpacing: 4,
+            children: [
+              if (first.etaTime != null)
+                Text(
+                  '預計 ${_formatClockHm(first.etaTime)} 到站',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: colors.textSecondary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              if (first.platform != null)
+                Text(
+                  '${first.platform} 號月台',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: colors.textMuted,
+                  ),
+                ),
+              if (first.trainLength != null)
+                Text(
+                  '${first.trainLength} 卡列車',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: colors.textMuted,
+                  ),
+                ),
+            ],
+          ),
+          if (destZh.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              '往 $destZh',
+              maxLines: HopHkTheme.isLargeText(context) ? null : 1,
+              overflow: HopHkTheme.isLargeText(context)
+                  ? null
+                  : TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                color: colors.textSecondary,
+              ),
+            ),
+            if (first.destinationEn.isNotEmpty &&
+                first.destinationEn != destZh)
+              Text(
+                first.destinationEn,
+                maxLines: HopHkTheme.isLargeText(context) ? null : 1,
+                overflow: HopHkTheme.isLargeText(context)
+                    ? null
+                    : TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: colors.textMuted,
+                ),
+              ),
+          ],
+          if (minutesSummary.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Divider(height: 1, color: colors.cardBorder),
+            const SizedBox(height: 8),
+            Text(
+              '$minutesSummary 分',
+              key: const Key('stop_eta_multi_minutes'),
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: colors.accentTeal,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSubsequentEntryRow(
+    int idx,
+    EtaEntry entry,
+    bool parentStale,
+    HopHkColors colors,
+  ) {
     final entryStatus = parentStale
         ? EtaStatus.stale
         : (entry.isScheduled ? EtaStatus.scheduled : EtaStatus.live);
-    final large = HopHkTheme.isLargeText(context);
-    final countdownWidget = Text(
-      entry.formattedCountdown,
-      style: const TextStyle(
-        fontSize: 20,
-        fontWeight: FontWeight.w800,
-        color: Color(0xFF0F2D46),
+    final destText = entry.destinationZh.isNotEmpty
+        ? entry.destinationZh
+        : entry.destinationEn;
+    final mins = _minutesUntil(entry);
+    final countdownText =
+        mins != null ? (mins == 0 ? '即將到站' : '$mins 分鐘') : entry.formattedCountdown;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: colors.cardSurface,
+        borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
+        border: Border.all(color: colors.cardBorder),
       ),
-    );
-    final destText = entry.destinationEn.isNotEmpty
-        ? entry.destinationEn
-        : entry.destinationZh;
-    final metaWrap = Wrap(
-      spacing: 10,
-      runSpacing: 4,
-      children: [
-        if (entry.etaTime != null)
-          Text(
-            _formatHktClock(entry.etaTime),
-            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-          ),
-        if (entry.platform != null)
-          Text(
-            'Platform ${entry.platform}',
-            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-          ),
-        if (entry.trainLength != null)
-          Text(
-            '${entry.trainLength}-car',
-            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-          ),
-        if (entry.isDelayed)
-          const Text(
-            'Delayed',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFFB91C1C),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 13,
+            backgroundColor: colors.etaStaleBg,
+            child: Text(
+              '$idx',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: colors.textPrimary,
+              ),
             ),
           ),
-      ],
-    );
-    final avatar = CircleAvatar(
-      radius: 15,
-      backgroundColor: const Color(0xFFE2E8F0),
-      child: Text(
-        '$idx',
-        style: const TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-          color: Color(0xFF0F2D46),
-        ),
-      ),
-    );
-    if (large) {
-      return Card(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: 10,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  avatar,
-                  countdownWidget,
-                  EtaStatusChip(status: entryStatus),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                destText,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 4),
-              metaWrap,
-              if (entry.remarkEn != null && entry.remarkEn!.isNotEmpty) ...[
-                const SizedBox(height: 3),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Text(
-                  entry.remarkEn!,
-                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                  destText.isNotEmpty ? '往 $destText' : '下一班次',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: colors.textPrimary,
+                  ),
                 ),
-              ],
-            ],
-          ),
-        ),
-      );
-    }
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
-          children: [
-            avatar,
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          destText,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                          ),
+                const SizedBox(height: 2),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 2,
+                  children: [
+                    if (entry.etaTime != null)
+                      Text(
+                        '預計 ${_formatClockHm(entry.etaTime)}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colors.textMuted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      EtaStatusChip(status: entryStatus),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  metaWrap,
-                  if (entry.remarkEn != null && entry.remarkEn!.isNotEmpty) ...[
-                    const SizedBox(height: 3),
-                    Text(
-                      entry.remarkEn!,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.grey.shade600,
+                    if (entry.platform != null)
+                      Text(
+                        '${entry.platform} 號月台',
+                        style: TextStyle(fontSize: 12, color: colors.textMuted),
                       ),
-                    ),
                   ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          EtaStatusChip(status: entryStatus),
+          const SizedBox(width: 8),
+          Text(
+            countdownText,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: colors.textPrimary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFirstLastCard(HopHkColors colors) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colors.cardSurface,
+        borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
+        border: Border.all(color: colors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '首班及末班車時間',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: colors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          ...widget.firstLast.map(
+            (fl) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    _dayTypeLabelZh(fl.dayType),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                  Text(
+                    '${fl.firstTime} – ${fl.lastTime}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: colors.textPrimary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
                 ],
               ),
             ),
-            const SizedBox(width: 12),
-            countdownWidget,
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildStaticOnlyCard(EtaResult res) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Row(
-              children: [
-                Icon(Icons.info_outline, color: Color(0xFF334155)),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Static Schedule Only',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              res.message ??
-                  'Live ETA is not published under Tier-A open data for this route.',
-              style: TextStyle(color: Colors.grey.shade700),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildErrorCard(EtaResult res) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Row(
-              children: [
-                Icon(Icons.error_outline, color: Color(0xFF991B1B)),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Live ETA Unavailable',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF991B1B),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              res.message ?? 'Could not fetch live ETA.',
-              style: TextStyle(color: Colors.grey.shade800),
-            ),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: _loadEta,
-              icon: const Icon(Icons.refresh, size: 18),
-              label: const Text('Retry'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildEmptyCard(EtaResult res) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Text(
-          res.message ?? 'No upcoming departures reported.',
-          style: TextStyle(color: Colors.grey.shade700),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFirstLastCard() {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'First / Last Scheduled Service',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 8),
-            ...widget.firstLast.map(
-              (fl) => Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      fl.dayType,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: Colors.grey.shade700,
-                      ),
-                    ),
-                    Text(
-                      '${fl.firstTime} – ${fl.lastTime}',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

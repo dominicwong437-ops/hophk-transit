@@ -1032,6 +1032,42 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
                                 .entries,
                         offlineMapManager: widget.offlineMapManager,
                         offlinePedGraphManager: widget.offlinePedGraphManager,
+                        onTapRoute: (entry) async {
+                          final candidates = await widget.repository.searchRoutes(
+                            query: entry.counterpartRouteCode,
+                            limit: 30,
+                          );
+                          final opUp = entry.counterpartOperatorCode.trim().toUpperCase();
+                          final codeUp = entry.counterpartRouteCode.trim().toUpperCase();
+                          final destZh = entry.counterpartDestZh.trim();
+                          TransitRoute? matched;
+                          for (final c in candidates) {
+                            if (c.routeCode.trim().toUpperCase() != codeUp) continue;
+                            final cOp = c.operatorCode.trim().toUpperCase();
+                            if (cOp != opUp && !cOp.contains(opUp) && !opUp.contains(cOp)) {
+                              continue;
+                            }
+                            if (destZh.isNotEmpty &&
+                                (c.destZh.contains(destZh) || destZh.contains(c.destZh))) {
+                              matched = c;
+                              break;
+                            }
+                            matched ??= c;
+                          }
+                          if (matched == null || !context.mounted) return;
+                          Navigator.of(context).pop();
+                          await Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => RouteDetailScreen(
+                                initialRouteUid: matched!.routeUid,
+                                repository: widget.repository,
+                                etaCoordinator: widget.etaCoordinator,
+                                offlineMapManager: widget.offlineMapManager,
+                                offlinePedGraphManager: widget.offlinePedGraphManager,
+                              ),
+                            ),
+                          );
+                        },
                       ),
                       style: OutlinedButton.styleFrom(
                         foregroundColor: colors.textPrimary,
@@ -1083,6 +1119,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
               ? RouteTimetableView(
                   frequencies: detail.frequencies,
                   firstLast: detail.firstLast,
+                  ferryVariants: detail.ferryVariants,
                   referenceTime: refTime,
                   selectedDayType: _selectedTimetableDayType,
                   onDayTypeChanged: (dt) =>

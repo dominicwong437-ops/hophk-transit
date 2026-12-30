@@ -381,11 +381,11 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const Key('planner_origin_field')),
-          matching: find.textContaining('IFC MALL'),
+          matching: find.textContaining('國際金融中心'),
         ),
         findsOneWidget,
       );
-      expect(find.textContaining('起點 · DPO ALS'), findsOneWidget);
+      expect(find.textContaining('DPO ALS'), findsNothing);
     });
 
     testWidgets('Unified picker shows offline notice while local transit stops remain selectable', (tester) async {
@@ -431,7 +431,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const Key('planner_origin_field')),
-          matching: find.textContaining('Central'),
+          matching: find.textContaining('中環'),
         ),
         findsOneWidget,
       );

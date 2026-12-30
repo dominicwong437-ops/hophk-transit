@@ -31,6 +31,7 @@ import '../routing/sqlite_routing_loader.dart';
 import '../routing/walk_penalty.dart';
 import 'route_detail_screen.dart';
 import 'route_service_status.dart';
+import 'settings_screen.dart';
 import 'theme/hophk_theme.dart';
 import '../places/smart_search_utils.dart';
 import 'timeline_formatters.dart';
@@ -741,10 +742,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
 
   static String _stopDisplay(TransitStop? stop, String placeholder) {
     if (stop == null) return placeholder;
-    if (stop.nameZh.isNotEmpty && stop.nameEn.isNotEmpty) {
-      return '${stop.nameZh} · ${stop.nameEn}';
-    }
-    return stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn;
+    final raw = stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn;
+    return simplifyTransitDisplayName(stripConcessionParenthetical(raw));
   }
 
   /// Resolves a stop/place ID to its Traditional Chinese primary name when
@@ -982,7 +981,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         actions: [
           if (_enrichingEta)
             const Padding(
-              padding: EdgeInsets.only(right: 16),
+              padding: EdgeInsets.only(right: 8),
               child: SizedBox(
                 width: 18,
                 height: 18,
@@ -992,6 +991,22 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 ),
               ),
             ),
+          IconButton(
+            key: const Key('planner_settings_button'),
+            tooltip: '設定',
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => SettingsScreen(
+                    databaseManager: widget.databaseManager,
+                    offlineMapManager: widget.offlineMapManager,
+                    offlinePedGraphManager: widget.offlinePedGraphManager,
+                  ),
+                ),
+              );
+            },
+          ),
         ],
       ),
       body: Column(
@@ -1487,7 +1502,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     final arrTime = _departureTime.add(Duration(seconds: itinerary.totalTimeSec));
     final isJoyYou = itinerary.fareProfile == FareProfile.joyYou;
     final fareLabel = itinerary.totalFareCents != null
-        ? '${isJoyYou ? 'JoyYou ' : ''}HK\$${(itinerary.totalFareCents! / 100).toStringAsFixed(1)}'
+        ? '${isJoyYou ? '長者優惠 ' : ''}HK\$${(itinerary.totalFareCents! / 100).toStringAsFixed(1)}'
         : '車費未提供';
     final hasSectionFare =
         itinerary.transitLegs.any((l) => l.fareSource == 'section');
@@ -2352,7 +2367,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                       ? const Color(0xFF10B981)
                       : HopHkTheme.accentTeal,
                   label: _originPlace != null
-                      ? '起點 · ${_originPlace!.sourceLabel}'
+                      ? '起點'
                       : '起點',
                   value: _endpointDisplay(
                     isOrigin: true,
@@ -2408,7 +2423,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                       ? const Color(0xFFEF4444)
                       : const Color(0xFFDC2626),
                   label: _destinationPlace != null
-                      ? '目的地 · ${_destinationPlace!.sourceLabel}'
+                      ? '目的地'
                       : '目的地',
                   value: _endpointDisplay(
                     isOrigin: false,

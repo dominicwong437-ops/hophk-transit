@@ -33,13 +33,10 @@ class PlaceResult {
   final double? score;
 
   String get displayName {
-    if (nameEn.isNotEmpty && nameZh.isNotEmpty && nameEn != nameZh) {
-      return '$nameEn · $nameZh';
-    }
-    if (nameEn.isNotEmpty) return nameEn;
     if (nameZh.isNotEmpty) return nameZh;
-    if (addressEn.isNotEmpty) return addressEn;
-    return addressZh;
+    if (addressZh.isNotEmpty) return addressZh;
+    if (nameEn.isNotEmpty) return nameEn;
+    return addressEn;
   }
 
   String get primaryNameEn =>
@@ -50,15 +47,14 @@ class PlaceResult {
 
   String get displaySubtitle {
     final parts = <String>[];
-    final addr = addressEn.isNotEmpty ? addressEn : addressZh;
+    final addr = addressZh.isNotEmpty ? addressZh : addressEn;
     if (addr.isNotEmpty && addr != nameEn && addr != nameZh) {
       parts.add(addr);
     }
-    final dist = districtEn.isNotEmpty ? districtEn : districtZh;
+    final dist = districtZh.isNotEmpty ? districtZh : districtEn;
     if (dist.isNotEmpty && !addr.toLowerCase().contains(dist.toLowerCase())) {
       parts.add(dist);
     }
-    parts.add(sourceLabel);
     return parts.join(' · ');
   }
 

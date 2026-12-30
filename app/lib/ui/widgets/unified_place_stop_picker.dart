@@ -602,24 +602,6 @@ class _UnifiedPlaceStopPickerSheetState
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              trailing: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: HopHkColors.of(context).etaLiveBg,
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  p.sourceLabel,
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
-                                    color: HopHkColors.of(context).etaLiveFg,
-                                  ),
-                                ),
-                              ),
                               onTap: () =>
                                   Navigator.of(context).pop(PlaceSelection(p)),
                             );

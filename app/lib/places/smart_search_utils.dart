@@ -90,17 +90,152 @@ const List<String> kSearchNoiseKeywords = [
   '电话亭',
   'telephone kiosk',
   'payphone',
+  '自動心臟除顫器',
+  '心臟除顫器',
+  '心臟去顫器',
+  '除顫器',
+  '去顫器',
+  'defibrillator',
+  '垃圾收集站',
+  '垃圾站',
+  'refuse collection',
+  'refuse station',
+  '郵箱',
+  '郵筒',
+  'post box',
+  'postbox',
+  'letter box',
+  '回收箱',
+  '回收筒',
+  'recycling bin',
+  'waste separation',
 ];
 
-/// Returns `true` when [text] matches a non-destination infrastructure noise
-/// keyword (Wi-Fi hotspot, public toilet, lamp post, fire hydrant, payphone).
+final RegExp _aedWordPattern = RegExp(r'\baed\b', caseSensitive: false);
+
+/// Explicit destination category classification for place search results
+/// (UI-WIRE-1 Addendum 2).
+enum PlaceDestinationCategory {
+  housingEstate,
+  building,
+  school,
+  hospital,
+  mall,
+  government,
+  landmark,
+  park,
+  sportsCentre,
+  library,
+  market,
+  station,
+  generalAddress,
+  excludedFacility,
+}
+
+/// Allowlisted destination categories permitted in place search results.
+const Set<PlaceDestinationCategory> kAllowedDestinationCategories = {
+  PlaceDestinationCategory.housingEstate,
+  PlaceDestinationCategory.building,
+  PlaceDestinationCategory.school,
+  PlaceDestinationCategory.hospital,
+  PlaceDestinationCategory.mall,
+  PlaceDestinationCategory.government,
+  PlaceDestinationCategory.landmark,
+  PlaceDestinationCategory.park,
+  PlaceDestinationCategory.sportsCentre,
+  PlaceDestinationCategory.library,
+  PlaceDestinationCategory.market,
+  PlaceDestinationCategory.station,
+  PlaceDestinationCategory.generalAddress,
+};
+
+/// Returns `true` when [text] matches a non-destination facility/equipment POI
+/// (AED, Wi-Fi hotspot, public toilet, refuse station, post box, recycling bin,
+/// lamp post, fire hydrant, payphone).
 bool isNoiseSearchResult(String text) {
   if (text.isEmpty) return false;
   final lower = text.toLowerCase();
+  if (_aedWordPattern.hasMatch(lower)) return true;
   for (final kw in kSearchNoiseKeywords) {
     if (lower.contains(kw)) return true;
   }
   return false;
+}
+
+/// Classifies a LandsD / ALS place entry into an explicit destination category.
+/// Facility/equipment POIs (e.g. AEDs inside malls) are ALWAYS classified as
+/// [PlaceDestinationCategory.excludedFacility].
+PlaceDestinationCategory classifyPlaceDestination({
+  required String nameZh,
+  required String nameEn,
+  String addressZh = '',
+  String addressEn = '',
+}) {
+  final primary = '$nameZh $nameEn';
+  final full = '$primary $addressZh $addressEn'.toLowerCase();
+  // Check primary name first for facility/equipment POIs so "自動心臟除顫器 - InPARK"
+  // is excluded even though "InPARK" looks like a mall/building.
+  if (isNoiseSearchResult(primary) || isNoiseSearchResult('$addressZh $addressEn')) {
+    return PlaceDestinationCategory.excludedFacility;
+  }
+  if (_matchesAny(full, const ['醫院', '診所', 'hospital', 'clinic'])) {
+    return PlaceDestinationCategory.hospital;
+  }
+  if (_matchesAny(full, const ['圖書館', 'library'])) {
+    return PlaceDestinationCategory.library;
+  }
+  if (_matchesAny(full, const ['街市', '市場', 'market'])) {
+    return PlaceDestinationCategory.market;
+  }
+  if (_matchesAny(full, const ['體育館', '運動場', '游泳池', 'sports centre', 'sports center', 'stadium', 'swimming pool'])) {
+    return PlaceDestinationCategory.sportsCentre;
+  }
+  if (_matchesAny(full, const ['公園', '花園', '郊野公園', '海濱長廊', 'park', 'garden', 'promenade'])) {
+    return PlaceDestinationCategory.park;
+  }
+  if (_matchesAny(full, const ['商場', '購物中心', '廣場', 'mall', 'plaza', 'shopping centre', 'shopping center'])) {
+    return PlaceDestinationCategory.mall;
+  }
+  if (_matchesAny(full, const ['大學', '學院', '中學', '小學', '學校', '幼稚園', 'university', 'college', 'school', 'kindergarten'])) {
+    return PlaceDestinationCategory.school;
+  }
+  if (_matchesAny(full, const ['港鐵站', '地鐵站', '輕鐵站', '車站', '站', 'mtr station', 'station', 'pier', '碼頭'])) {
+    return PlaceDestinationCategory.station;
+  }
+  if (_matchesAny(full, const ['邨', '苑', '屋苑', 'estate', 'gardens', 'court'])) {
+    return PlaceDestinationCategory.housingEstate;
+  }
+  if (_matchesAny(full, const ['政府', '合署', '市政大廈', '警署', '法院', '郵政局', 'government', 'municipal', 'police', 'law court', 'post office'])) {
+    return PlaceDestinationCategory.government;
+  }
+  if (_matchesAny(full, const ['大廈', '大樓', '中心', '閣', '樓', '座', 'building', 'tower', 'centre', 'center', 'house', 'mansion'])) {
+    return PlaceDestinationCategory.building;
+  }
+  return PlaceDestinationCategory.generalAddress;
+}
+
+bool _matchesAny(String lowerText, List<String> terms) {
+  for (final t in terms) {
+    if (lowerText.contains(t)) return true;
+  }
+  return false;
+}
+
+/// Returns `true` strictly when the place classifies into an allowlisted
+/// destination category (excludes AEDs and other equipment/facility POIs).
+bool isAllowedPlaceDestination({
+  required String nameZh,
+  required String nameEn,
+  String addressZh = '',
+  String addressEn = '',
+}) {
+  final category = classifyPlaceDestination(
+    nameZh: nameZh,
+    nameEn: nameEn,
+    addressZh: addressZh,
+    addressEn: addressEn,
+  );
+  return kAllowedDestinationCategories.contains(category);
 }
 
 final RegExp _blockPhasePattern = RegExp(

@@ -303,7 +303,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
               key: const Key('toggle_large_text_button'),
               tooltip: prefs.largeTextMode
                   ? 'Disable Large Text Mode'
-                  : 'Enable Large Text Mode (JoyYou default)',
+                  : '啟用大字體模式',
               onPressed: prefs.toggleLargeTextMode,
               icon: Icon(
                 prefs.largeTextMode

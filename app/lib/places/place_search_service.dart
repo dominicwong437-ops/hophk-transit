@@ -171,7 +171,7 @@ class PlaceSearchService {
       }
       return _SourceOutcome(
         succeeded: true,
-        items: parseLandsdJson(resp.body),
+        items: parseLandsdJson(utf8.decode(resp.bodyBytes, allowMalformed: true)),
       );
     } catch (_) {
       return const _SourceOutcome(succeeded: false, items: []);
@@ -197,7 +197,7 @@ class PlaceSearchService {
       }
       return _SourceOutcome(
         succeeded: true,
-        items: parseAlsJson(resp.body),
+        items: parseAlsJson(utf8.decode(resp.bodyBytes, allowMalformed: true)),
       );
     } catch (_) {
       return const _SourceOutcome(succeeded: false, items: []);
@@ -232,6 +232,14 @@ class PlaceSearchService {
       final districtEn = _clean(row['districtEN']);
       final districtZh = _clean(row['districtZH']);
       if (nameEn.isEmpty && nameZh.isEmpty && addressEn.isEmpty && addressZh.isEmpty) {
+        continue;
+      }
+      if (!isAllowedPlaceDestination(
+        nameZh: nameZh,
+        nameEn: nameEn,
+        addressZh: addressZh,
+        addressEn: addressEn,
+      )) {
         continue;
       }
 
@@ -323,6 +331,14 @@ class PlaceSearchService {
         if (chiEstate.isNotEmpty && chiEstate != nameZh) chiEstate,
         if (chiStreet.isNotEmpty) chiStreet,
       ];
+      if (!isAllowedPlaceDestination(
+        nameZh: nameZh,
+        nameEn: nameEn,
+        addressZh: addressZhParts.join(' '),
+        addressEn: addressEnParts.join(', '),
+      )) {
+        continue;
+      }
       final geoAddr = _clean(premises['GeoAddress']);
       final score = entry['ValidationInformation'] is Map
           ? _parseDouble((entry['ValidationInformation'] as Map)['Score'])

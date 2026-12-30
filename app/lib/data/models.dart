@@ -169,6 +169,49 @@ class SectionFareInfo {
   final String dayType;
 }
 
+class FerryVariantInfo {
+  const FerryVariantInfo({
+    required this.variantCode,
+    required this.fareClass,
+    required this.dayType,
+    this.fareFullCents,
+    this.headwayMinSec,
+    this.firstTime,
+    this.lastTime,
+  });
+
+  final String variantCode;
+  final String fareClass;
+  final String dayType;
+  final int? fareFullCents;
+  final int? headwayMinSec;
+  final String? firstTime;
+  final String? lastTime;
+
+  String get displayLabelZh {
+    final parts = <String>[];
+    switch (variantCode.trim().toUpperCase()) {
+      case 'FAST':
+        parts.add('快船');
+      case 'ORD':
+        parts.add('普通船');
+      default:
+        if (variantCode.trim().isNotEmpty) parts.add(variantCode.trim());
+    }
+    switch (fareClass.trim().toUpperCase()) {
+      case 'DELUXE':
+        parts.add('豪華位');
+      case 'UPPER':
+        parts.add('上層');
+      case 'LOWER':
+        parts.add('下層');
+      default:
+        break;
+    }
+    return parts.join('・');
+  }
+}
+
 class RouteDetail {
   const RouteDetail({
     required this.route,
@@ -179,6 +222,7 @@ class RouteDetail {
     this.firstLast = const [],
     this.frequencies = const [],
     this.sectionFares = const [],
+    this.ferryVariants = const [],
   });
 
   final TransitRoute route;
@@ -189,6 +233,7 @@ class RouteDetail {
   final List<FirstLastInfo> firstLast;
   final List<FrequencyInfo> frequencies;
   final List<SectionFareInfo> sectionFares;
+  final List<FerryVariantInfo> ferryVariants;
 
   String? get formattedFareRange {
     if (minFareCents == null) return null;

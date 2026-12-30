@@ -18,11 +18,13 @@ class RouteTimetableView extends StatefulWidget {
     required this.referenceTime,
     this.selectedDayType,
     this.onDayTypeChanged,
+    this.ferryVariants = const [],
   });
 
   final List<FrequencyInfo> frequencies;
   final List<FirstLastInfo> firstLast;
   final DateTime referenceTime;
+  final List<FerryVariantInfo> ferryVariants;
 
   /// Optional controlled day-type key (`WEEKDAY`, `SAT`, `SUN_PH`) so parent
   /// screens preserve the selected tab across direction toggles.
@@ -107,8 +109,9 @@ class _RouteTimetableViewState extends State<RouteTimetableView> {
     final hasAnyFl = widget.firstLast.any(
       (r) => r.firstTime.trim().isNotEmpty && r.lastTime.trim().isNotEmpty,
     );
+    final hasAnyVariants = widget.ferryVariants.isNotEmpty;
 
-    if (!hasAnyFreq && !hasAnyFl) {
+    if (!hasAnyFreq && !hasAnyFl && !hasAnyVariants) {
       return Container(
         key: const Key('route_timetable_empty'),
         padding: const EdgeInsets.all(20),
@@ -132,6 +135,7 @@ class _RouteTimetableViewState extends State<RouteTimetableView> {
 
     final selectedBands = grouped[selected] ?? const [];
     final selectedActiveBand = _activeBandForTab(selected, selectedBands);
+    final dayVariants = _variantsForSection(selected);
 
     return Column(
       key: const Key('route_timetable_view'),
@@ -168,7 +172,95 @@ class _RouteTimetableViewState extends State<RouteTimetableView> {
           isActiveDay: selected == activeDayType,
           activeBand: selectedActiveBand,
         ),
+        if (dayVariants.isNotEmpty) _buildFerryVariantsCard(colors, dayVariants),
       ],
+    );
+  }
+
+  List<FerryVariantInfo> _variantsForSection(String dayType) {
+    final keys = switch (dayType) {
+      'SAT' => const ['SAT', 'SATURDAY', 'WEEKEND', 'SAT_SUN_PH', 'ALL', 'DAILY'],
+      'SUN_PH' => const ['HOLIDAY', 'SUN', 'SUN_PH', 'WEEKEND', 'SAT_SUN_PH', 'ALL', 'DAILY'],
+      _ => const ['WEEKDAY', 'WK', 'MF', 'MON_FRI', 'ALL', 'DAILY'],
+    };
+    final matched = widget.ferryVariants.where((v) {
+      final dt = v.dayType.trim().toUpperCase();
+      return dt.isEmpty || keys.contains(dt);
+    }).toList(growable: false);
+    return matched.isNotEmpty ? matched : widget.ferryVariants;
+  }
+
+  Widget _buildFerryVariantsCard(
+    HopHkColors colors,
+    List<FerryVariantInfo> variants,
+  ) {
+    return Container(
+      key: const Key('route_timetable_ferry_variants'),
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colors.cardSurface,
+        borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
+        border: Border.all(color: colors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '船種及票價',
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              color: colors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (final v in variants)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          v.displayLabelZh.isNotEmpty ? v.displayLabelZh : '一般班次',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                        if ((v.firstTime ?? '').isNotEmpty && (v.lastTime ?? '').isNotEmpty)
+                          Text(
+                            '${formatShortHhMm(v.firstTime!)} – ${formatShortHhMm(v.lastTime!)}'
+                            '${v.headwayMinSec != null && v.headwayMinSec! > 0 ? ' · 約 ${(v.headwayMinSec! / 60).round()} 分鐘一班' : ''}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: colors.textSecondary,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    v.fareFullCents != null
+                        ? '\$${(v.fareFullCents! / 100).toStringAsFixed(1)}'
+                        : '車費未提供',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: v.fareFullCents != null ? colors.textPrimary : colors.textMuted,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 

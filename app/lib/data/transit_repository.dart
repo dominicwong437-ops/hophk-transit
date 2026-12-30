@@ -973,6 +973,42 @@ class TransitRepository {
       );
     }
 
+    final ferryVariants = <FerryVariantInfo>[];
+    if (route.operatorCode.toUpperCase() == 'FERRY') {
+      try {
+        final tbl = await _db.rawQuery(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name='ferry_variant' LIMIT 1",
+        );
+        if (tbl.isNotEmpty) {
+          final fvRows = await _db.rawQuery(
+            '''
+            SELECT variant_code, fare_class, day_type, fare_full_cents,
+                   headway_min_sec, first_time, last_time
+            FROM ferry_variant
+            WHERE route_code = ? AND UPPER(bound) = ?
+            ORDER BY variant_code, fare_class, day_type;
+            ''',
+            [route.routeCode, route.bound.toUpperCase()],
+          );
+          for (final r in fvRows) {
+            ferryVariants.add(
+              FerryVariantInfo(
+                variantCode: (r['variant_code'] as String?) ?? '',
+                fareClass: (r['fare_class'] as String?) ?? '',
+                dayType: (r['day_type'] as String?) ?? '',
+                fareFullCents: (r['fare_full_cents'] as num?)?.toInt(),
+                headwayMinSec: (r['headway_min_sec'] as num?)?.toInt(),
+                firstTime: r['first_time'] as String?,
+                lastTime: r['last_time'] as String?,
+              ),
+            );
+          }
+        }
+      } catch (_) {
+        // Optional table — degrade cleanly on older DBs.
+      }
+    }
+
     return RouteDetail(
       route: route,
       stops: stops,
@@ -982,6 +1018,7 @@ class TransitRepository {
       firstLast: firstLast,
       frequencies: frequencies,
       sectionFares: sectionFares,
+      ferryVariants: ferryVariants,
     );
   }
 
@@ -1170,6 +1207,7 @@ class TransitRepository {
     String? modeFilter,
     int limit = 80,
     bool includeRoutes = true,
+    bool excludeTerminating = false,
   }) async {
     if (limit <= 0 || !radiusMeters.isFinite || radiusMeters <= 0) {
       return const [];
@@ -1292,7 +1330,10 @@ class TransitRepository {
     final repUids =
         selectedGroups.map((g) => g.first.$1.stopUid).toList(growable: false);
     final routesByStop = includeRoutes
-        ? await getServingRoutesForStops(repUids)
+        ? await getServingRoutesForStops(
+            repUids,
+            excludeTerminating: excludeTerminating,
+          )
         : const <String, List<TransitRoute>>{};
 
     return selectedGroups
@@ -1344,11 +1385,25 @@ class TransitRepository {
 
   /// Looks up active serving routes for each exact physical `stop_uid`.
   Future<Map<String, List<TransitRoute>>> getServingRoutesForStops(
-    List<String> stopUids,
-  ) async {
+    List<String> stopUids, {
+    bool excludeTerminating = false,
+  }) async {
     final result = <String, List<TransitRoute>>{};
     if (stopUids.isEmpty) return result;
     const chunkSize = 200;
+    final terminatingClause = excludeTerminating
+        ? '''
+          AND (
+            EXISTS (
+              SELECT 1 FROM route_stop rs2
+              WHERE rs2.route_uid = rs.route_uid AND rs2.seq > rs.seq
+            )
+            OR (r.orig_zh = r.dest_zh AND r.orig_zh != '')
+            OR r.dest_zh LIKE '%循環%'
+            OR UPPER(r.dest_en) LIKE '%CIRCULAR%'
+          )
+        '''
+        : '';
     for (var i = 0; i < stopUids.length; i += chunkSize) {
       final chunk = stopUids.sublist(
         i,
@@ -1365,6 +1420,7 @@ class TransitRepository {
         JOIN route r ON r.route_uid = rs.route_uid
         WHERE rs.stop_uid IN ($placeholders)
           AND r.active = 1
+          $terminatingClause
         ORDER BY rs.stop_uid, r.mode, r.operator, r.route_code, r.bound, r.svc_type;
         ''',
         chunk,

@@ -133,6 +133,7 @@ class BbiQuerySheet extends StatefulWidget {
     this.offlineMapManager,
     this.offlinePedGraphManager,
     this.initialDirection = BbiQueryDirection.outbound,
+    this.onTapRoute,
   });
 
   final String routeCode;
@@ -145,6 +146,7 @@ class BbiQuerySheet extends StatefulWidget {
   final OfflineMapManager? offlineMapManager;
   final OfflinePedGraphManager? offlinePedGraphManager;
   final BbiQueryDirection initialDirection;
+  final void Function(BbiQueryEntry entry)? onTapRoute;
 
   static Future<void> show(
     BuildContext context, {
@@ -154,6 +156,7 @@ class BbiQuerySheet extends StatefulWidget {
     Future<List<BbiQueryEntry>> Function()? loadEntries,
     OfflineMapManager? offlineMapManager,
     OfflinePedGraphManager? offlinePedGraphManager,
+    void Function(BbiQueryEntry entry)? onTapRoute,
   }) {
     return showModalBottomSheet<void>(
       context: context,
@@ -166,6 +169,7 @@ class BbiQuerySheet extends StatefulWidget {
         loadEntries: loadEntries,
         offlineMapManager: offlineMapManager,
         offlinePedGraphManager: offlinePedGraphManager,
+        onTapRoute: onTapRoute,
       ),
     );
   }
@@ -574,10 +578,17 @@ class _BbiQuerySheetState extends State<BbiQuerySheet> {
               children: [
                 Row(
                   children: [
-                    OperatorRouteBadge(
-                      operatorCode: entry.counterpartOperatorCode,
-                      routeCode: entry.counterpartRouteCode,
-                      compact: true,
+                    InkWell(
+                      key: Key('bbi_badge_$itemKey'),
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: widget.onTapRoute == null
+                          ? null
+                          : () => widget.onTapRoute!(entry),
+                      child: OperatorRouteBadge(
+                        operatorCode: entry.counterpartOperatorCode,
+                        routeCode: entry.counterpartRouteCode,
+                        compact: true,
+                      ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(

@@ -70,10 +70,16 @@ class WalkModel {
 
   /// Resolve signed gradient `g = (toElev - fromElev) / run` when both endpoints have
   /// real seeded elevations and horizontal distance is meaningful (`>= 20m`).
-  double? resolveElevationGradient(String fromId, String toId, double straightMeters) {
+  double? resolveElevationGradient(
+    String fromId,
+    String toId,
+    double straightMeters, {
+    double? fromElevationM,
+    double? toElevationM,
+  }) {
     if (straightMeters < 20.0) return null;
-    final zFrom = stopElevations[fromId];
-    final zTo = stopElevations[toId];
+    final zFrom = fromElevationM ?? stopElevations[fromId];
+    final zTo = toElevationM ?? stopElevations[toId];
     if (zFrom == null || zTo == null) return null;
     return (zTo - zFrom) / straightMeters;
   }
@@ -88,6 +94,8 @@ class WalkModel {
     bool? isUrban,
     double? slopeFactor,
     double? gradient,
+    double? fromElevationM,
+    double? toElevationM,
     bool? isElderlyOverride,
     WalkDistanceSource source = WalkDistanceSource.estimated,
     bool applyFacilityPenalty = true,
@@ -95,8 +103,16 @@ class WalkModel {
     final elderly = isElderlyOverride ?? isElderly;
     final urban = isUrban ?? config.urbanDefault;
     final straight = haversineMeters(fromLat, fromLon, toLat, toLon);
-    final effectiveGradient =
-        gradient ?? (slopeFactor == null ? resolveElevationGradient(fromId, toId, straight) : null);
+    final effectiveGradient = gradient ??
+        (slopeFactor == null
+            ? resolveElevationGradient(
+                fromId,
+                toId,
+                straight,
+                fromElevationM: fromElevationM,
+                toElevationM: toElevationM,
+              )
+            : null);
     final slope = slopeFactor ??
         (effectiveGradient != null
             ? toblerSlopeFactor(effectiveGradient, isElderly: elderly)

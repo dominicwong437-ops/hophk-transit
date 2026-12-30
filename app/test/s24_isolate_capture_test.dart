@@ -146,7 +146,7 @@ void main() {
       departureTime: DateTime(2026, 12, 28, 9, 0),
     );
 
-    final res = await planInIsolate((graph, query, const {}));
+    final res = await planInIsolate((graph, query, const {}, const {}));
     expect(res.itineraries, isNotEmpty);
   });
 

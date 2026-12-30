@@ -43,16 +43,20 @@ export '../routing/ferry_variant_logic.dart' show PlannerRankMode;
 
 /// Top-level isolate entry point so planning never blocks the UI thread on live DBs.
 RoutingResult _runPlanInIsolate(
-  (RoutingGraph, RoutingQuery, Map<String, WalkPenaltyProfile>) args,
+  (RoutingGraph, RoutingQuery, Map<String, WalkPenaltyProfile>, Map<String, double>) args,
 ) {
-  final (graph, query, walkPenalties) = args;
-  return JourneyRouter(graph, walkPenalties: walkPenalties).plan(query);
+  final (graph, query, walkPenalties, stopElevations) = args;
+  return JourneyRouter(
+    graph,
+    walkPenalties: walkPenalties,
+    stopElevations: stopElevations,
+  ).plan(query);
 }
 
 /// Top-level isolate dispatcher so the closure passed to [Isolate.run] captures
 /// ONLY the sendable [args] record and NEVER `State`/`BuildContext`/completers.
 Future<RoutingResult> planInIsolate(
-  (RoutingGraph, RoutingQuery, Map<String, WalkPenaltyProfile>) args,
+  (RoutingGraph, RoutingQuery, Map<String, WalkPenaltyProfile>, Map<String, double>) args,
 ) =>
     Isolate.run(() => _runPlanInIsolate(args));
 
@@ -186,6 +190,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   String? _cachedVersion;
   Map<String, List<MtrExitPoint>> _mtrExitsByStation = const {};
   Map<String, WalkPenaltyProfile> _walkPenalties = const {};
+  Map<String, double> _stopElevations = const {};
   bool _planning = false;
   String? _error;
   RoutingResult? _result;
@@ -452,9 +457,11 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     final loaded = await loadRoutingGraphFromDb(widget.databaseManager.database);
     final exits = await loadMtrExitsSafely(widget.databaseManager.database);
     final penalties = await loadWalkPenaltiesSafely(widget.databaseManager.database);
+    final elevations = await loadStopElevationsSafely(widget.databaseManager.database);
     _cachedGraph = loaded;
     _mtrExitsByStation = exits;
     _walkPenalties = penalties;
+    _stopElevations = elevations;
     _cachedVersion = version;
     return loaded;
   }
@@ -603,9 +610,14 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       final RoutingResult res;
       if (graph.stops.length > 200) {
         final pen = _walkPenalties;
-        res = await planInIsolate((graph, query, pen));
+        final elev = _stopElevations;
+        res = await planInIsolate((graph, query, pen, elev));
       } else {
-        res = JourneyRouter(graph, walkPenalties: _walkPenalties).plan(query);
+        res = JourneyRouter(
+          graph,
+          walkPenalties: _walkPenalties,
+          stopElevations: _stopElevations,
+        ).plan(query);
       }
 
       if (!mounted || gen != _planGen) return;

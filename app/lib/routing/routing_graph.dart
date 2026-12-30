@@ -179,6 +179,7 @@ class RoutingGraph {
   final Map<String, List<BbiRule>> bbiRulesByFromKey = {};
 
   final Map<int, List<RoutingStop>> _grid = {};
+  final Map<String, List<RoutingStop>> _transferCandidatesCache = {};
   int excludedRouteCount = 0;
   int excludedStopCount = 0;
 
@@ -188,6 +189,50 @@ class RoutingGraph {
     final gx = (stop.lat / _cellSizeDeg).floor();
     final gy = (stop.lon / _cellSizeDeg).floor();
     _grid.putIfAbsent(_cellKey(gx, gy), () => []).add(stop);
+  }
+
+  /// Return nearest geometry-only transfer candidate stops (excluding [fromStop]),
+  /// cached on the graph across queries so spatial lookup & sorting run once per stop.
+  List<RoutingStop> nearbyTransferCandidates(
+    RoutingStop fromStop,
+    double radiusMeters, {
+    int limit = 12,
+  }) {
+    final key = '${fromStop.stopUid}|${radiusMeters.round()}|$limit';
+    final cached = _transferCandidatesCache[key];
+    if (cached != null) return cached;
+
+    final latPad = radiusMeters / 111000.0;
+    final cosLat = math.max(0.2, math.cos(fromStop.lat * math.pi / 180.0));
+    final cosLatSq = cosLat * cosLat;
+    final lonPad = radiusMeters / (111000.0 * cosLat);
+    final minX = ((fromStop.lat - latPad) / _cellSizeDeg).floor();
+    final maxX = ((fromStop.lat + latPad) / _cellSizeDeg).floor();
+    final minY = ((fromStop.lon - lonPad) / _cellSizeDeg).floor();
+    final maxY = ((fromStop.lon + lonPad) / _cellSizeDeg).floor();
+
+    final raw = <(double, RoutingStop)>[];
+    for (var gx = minX; gx <= maxX; gx++) {
+      for (var gy = minY; gy <= maxY; gy++) {
+        final bucket = _grid[_cellKey(gx, gy)];
+        if (bucket == null) continue;
+        for (final s in bucket) {
+          if (s.stopUid == fromStop.stopUid) continue;
+          final dLat = s.lat - fromStop.lat;
+          final dLon = s.lon - fromStop.lon;
+          final dSq = dLat * dLat + dLon * dLon * cosLatSq;
+          raw.add((dSq, s));
+        }
+      }
+    }
+    raw.sort((a, b) {
+      final c = a.$1.compareTo(b.$1);
+      return c != 0 ? c : a.$2.stopUid.compareTo(b.$2.stopUid);
+    });
+    final outLen = math.min(raw.length, limit);
+    final result = List<RoutingStop>.generate(outLen, (i) => raw[i].$2, growable: false);
+    _transferCandidatesCache[key] = result;
+    return result;
   }
 
   /// Return stops within roughly [radiusMeters] straight-line distance (exact filter applied by caller).

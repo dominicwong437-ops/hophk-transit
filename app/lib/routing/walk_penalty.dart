@@ -136,3 +136,25 @@ Future<Map<String, WalkPenaltyProfile>> loadWalkPenaltiesSafely(Database db) asy
   }
   return out;
 }
+
+/// Optional-table safe loader: returns empty map when `stop_elevation` table is absent.
+Future<Map<String, double>> loadStopElevationsSafely(Database db) async {
+  final tbl = await db.rawQuery(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name='stop_elevation' LIMIT 1",
+  );
+  if (tbl.isEmpty) return const {};
+
+  final rows = await db.rawQuery(
+    'SELECT stop_uid, elevation_m FROM stop_elevation',
+  );
+  final out = <String, double>{};
+  for (final r in rows) {
+    final uid = r['stop_uid']?.toString();
+    final elev = (r['elevation_m'] as num?)?.toDouble();
+    if (uid == null || uid.isEmpty || elev == null || elev.isNaN || elev.isInfinite) {
+      continue;
+    }
+    out[uid] = elev;
+  }
+  return out;
+}

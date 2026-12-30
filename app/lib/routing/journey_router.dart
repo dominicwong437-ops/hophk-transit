@@ -120,10 +120,36 @@ class JourneyRouter {
       return active;
     }
 
+    // Resolve each VenueAnchor entrance elevation once per query: nearest stop within 300m
+    // that has a seeded elevation; null otherwise (preserves current flat behavior).
+    double? resolveEntranceElevation(EntrancePoint ent) {
+      if (stopElevations.isEmpty) return null;
+      double bestDist = double.infinity;
+      double? bestElev;
+      for (final s in graph.stopsNear(ent.lat, ent.lon, 300.0)) {
+        final elev = stopElevations[s.stopUid];
+        if (elev == null) continue;
+        final d = haversineMeters(ent.lat, ent.lon, s.lat, s.lon);
+        if (d <= 300.0 && d < bestDist) {
+          bestDist = d;
+          bestElev = elev;
+        }
+      }
+      return bestElev;
+    }
+
+    final originEntElev = <String, double?>{
+      for (final ent in query.origin.entrances) ent.id: resolveEntranceElevation(ent),
+    };
+    final destEntElev = <String, double?>{
+      for (final ent in query.destination.entrances) ent.id: resolveEntranceElevation(ent),
+    };
+
     // 1. Build initial states from all origin VenueAnchor entrances (<= maxAccessWalkMeters).
     // Include +550m sprawling-station pre-filter buffer so long MTR stations (HKU, SYP) aren't missed.
     final accessByStop = <String, (EntrancePoint, WalkEstimate, RoutingStop)>{};
     for (final ent in query.origin.entrances) {
+      final entElev = originEntElev[ent.id];
       final rawCap = cfg.maxAccessWalkMeters / math.min(cfg.urbanDetourFactor, cfg.flatDetourFactor);
       for (final stop in graph.stopsNear(ent.lat, ent.lon, rawCap + cfg.sprawlingStationBufferMeters)) {
         final est = walk.estimate(
@@ -134,6 +160,8 @@ class JourneyRouter {
           toLat: stop.lat,
           toLon: stop.lon,
           slopeFactor: ent.slopeFactor,
+          fromElevationM: entElev,
+          toElevationM: stopElevations[stop.stopUid],
         );
         if (est.effectiveMeters > cfg.maxAccessWalkMeters) continue;
         final prev = accessByStop[stop.stopUid];
@@ -146,6 +174,7 @@ class JourneyRouter {
     // 2. Precompute best egress walk from stops near destination entrances (<= maxEgressWalkMeters).
     final egressByStop = <String, (EntrancePoint, WalkEstimate)>{};
     for (final ent in query.destination.entrances) {
+      final entElev = destEntElev[ent.id];
       final rawCap = cfg.maxEgressWalkMeters / math.min(cfg.urbanDetourFactor, cfg.flatDetourFactor);
       for (final stop in graph.stopsNear(ent.lat, ent.lon, rawCap + cfg.sprawlingStationBufferMeters)) {
         final est = walk.estimate(
@@ -156,6 +185,8 @@ class JourneyRouter {
           toLat: ent.lat,
           toLon: ent.lon,
           slopeFactor: ent.slopeFactor,
+          fromElevationM: stopElevations[stop.stopUid],
+          toElevationM: entElev,
         );
         if (est.effectiveMeters > cfg.maxEgressWalkMeters) continue;
         final prev = egressByStop[stop.stopUid];
@@ -184,7 +215,9 @@ class JourneyRouter {
     EntrancePoint? directOrigEnt;
     EntrancePoint? directDestEnt;
     for (final oe in query.origin.entrances) {
+      final oeElev = originEntElev[oe.id];
       for (final de in query.destination.entrances) {
+        final deElev = destEntElev[de.id];
         final est = walk.estimate(
           fromId: oe.id,
           fromLat: oe.lat,
@@ -193,6 +226,8 @@ class JourneyRouter {
           toLat: de.lat,
           toLon: de.lon,
           slopeFactor: oe.slopeFactor,
+          fromElevationM: oeElev,
+          toElevationM: deElev,
         );
         if (est.effectiveMeters <= cfg.maxAccessWalkMeters) {
           if (bestDirectWalk == null || est.durationSec < bestDirectWalk.durationSec) {
@@ -380,24 +415,10 @@ class JourneyRouter {
         }
       }
 
-      // C) Spatial walk transfer within maxTransferWalkMeters (exact pole-to-pole).
+      // C) Spatial walk transfer within maxTransferWalkMeters (exact pole-to-pole, graph-cached).
       final rawCap = cfg.maxTransferWalkMeters / math.min(cfg.urbanDetourFactor, cfg.flatDetourFactor);
-      final nearby = graph.stopsNear(fromStop.lat, fromStop.lon, rawCap + 40.0);
-      if (nearby.length > 12) {
-        final cosLat = math.cos(fromStop.lat * math.pi / 180.0);
-        final cosLatSq = cosLat * cosLat;
-        nearby.sort((a, b) {
-          final daLat = a.lat - fromStop.lat;
-          final daLon = a.lon - fromStop.lon;
-          final dbLat = b.lat - fromStop.lat;
-          final dbLon = b.lon - fromStop.lon;
-          final da = daLat * daLat + daLon * daLon * cosLatSq;
-          final db = dbLat * dbLat + dbLon * dbLon * cosLatSq;
-          return da.compareTo(db);
-        });
-      }
-      final checkCount = math.min(nearby.length, 12);
-      for (var ni = 0; ni < checkCount; ni++) {
+      final nearby = graph.nearbyTransferCandidates(fromStop, rawCap + 40.0, limit: 12);
+      for (var ni = 0; ni < nearby.length; ni++) {
         final target = nearby[ni];
         if (target.stopUid == fromStop.stopUid) continue;
         final straightPre = haversineMeters(fromStop.lat, fromStop.lon, target.lat, target.lon);
@@ -466,41 +487,32 @@ class JourneyRouter {
       final nextBuckets = <String, List<_SearchState>>{};
       var expandedThisRound = 0;
 
-      // Weighted A*-style destination-directed ordering favors corridors progressing toward destination.
-      frontier.sort((a, b) {
-        final fa = a.elapsedSec + 2.0 * frontierHeuristicSec(a);
-        final fb = b.elapsedSec + 2.0 * frontierHeuristicSec(b);
-        final c = fa.compareTo(fb);
+      // Precompute weighted A* f-score once per state instead of inside the sort comparator.
+      final scoredFrontier = List<(double, _SearchState)>.generate(
+        frontier.length,
+        (i) {
+          final st = frontier[i];
+          return (st.elapsedSec + 2.0 * frontierHeuristicSec(st), st);
+        },
+        growable: false,
+      );
+      scoredFrontier.sort((a, b) {
+        final c = a.$1.compareTo(b.$1);
         if (c != 0) return c;
-        final ec = a.elapsedSec.compareTo(b.elapsedSec);
+        final ec = a.$2.elapsedSec.compareTo(b.$2.elapsedSec);
         if (ec != 0) return ec;
-        return a.currentStopUid.compareTo(b.currentStopUid);
+        return a.$2.currentStopUid.compareTo(b.$2.currentStopUid);
       });
-      if (frontier.length > _maxFrontierPerRound) {
-        frontier = frontier.sublist(0, _maxFrontierPerRound);
-      }
-
-      // Compute 10th-best candidate totalTimeSec lower bound for admissible early exit.
-      int? tenthBestBound;
-      if (candidates.length >= cfg.maxResults) {
-        final times = candidates.map((c) => c.totalTimeSec).toList()..sort();
-        tenthBestBound = times[cfg.maxResults - 1];
-      }
+      final frontierLimit = math.min(scoredFrontier.length, _maxFrontierPerRound);
+      frontier = List<_SearchState>.generate(
+        frontierLimit,
+        (i) => scoredFrontier[i].$2,
+        growable: false,
+      );
 
       for (final state in frontier) {
         if (expandedThisRound >= _maxTotalExpandedPerRound) {
           searchTruncated = true;
-          break;
-        }
-        if (expandedThisRound > 0 &&
-            expandedThisRound % 50 == 0 &&
-            candidates.length >= cfg.maxResults) {
-          final times = candidates.map((c) => c.totalTimeSec).toList()..sort();
-          tenthBestBound = times[cfg.maxResults - 1];
-        }
-        // Early termination: admissible lower bound exceeds current 10th-best candidate.
-        if (tenthBestBound != null &&
-            (state.elapsedSec + frontierHeuristicSec(state)) > tenthBestBound) {
           break;
         }
         final boardStop = graph.stops[state.currentStopUid];
@@ -1487,6 +1499,7 @@ class JourneyRouter {
       List<JourneyItinerary> pool, {
       required int limit,
       bool dedupeByRouteSeq = false,
+      bool enforceFirstTransitCap = true,
     }) {
       for (final cand in pool) {
         if (top.length >= limit) break;
@@ -1496,7 +1509,7 @@ class JourneyRouter {
         if (!seenSigs.contains(sig)) {
           final firstKey = _firstTransitKey(cand);
           final cnt = firstKey == null ? 0 : (firstTransitCounts[firstKey] ?? 0);
-          if (firstKey != null && cnt >= 2) continue;
+          if (enforceFirstTransitCap && firstKey != null && cnt >= 2) continue;
           seenSigs.add(sig);
           seenRouteSeqs.add(seqSig);
           if (firstKey != null) {
@@ -1508,7 +1521,7 @@ class JourneyRouter {
     }
 
     // 1. Pareto frontier first, up to maxResults (10).
-    addWithDiversity(pareto, limit: cfg.maxResults);
+    addWithDiversity(pareto, limit: cfg.maxResults, dedupeByRouteSeq: true);
     // 2. Backfill from dominated primary candidates ONLY until minResults (5),
     //    deduped by route sequence so alight-stop variants cannot fill min-5.
     if (top.length < cfg.minResults) {
@@ -1538,6 +1551,25 @@ class JourneyRouter {
         limit: cfg.minResults,
         dedupeByRouteSeq: true,
       );
+    }
+    // 4. If still < minResults (5) solely due to the per-first-route diversity cap
+    //    (e.g. only 2 feeder routes reach an interchange corridor), allow additional
+    //    distinct route sequences from primary pools before leaving the list short.
+    if (top.length < cfg.minResults) {
+      addWithDiversity(
+        pareto,
+        limit: cfg.minResults,
+        dedupeByRouteSeq: true,
+        enforceFirstTransitCap: false,
+      );
+      if (top.length < cfg.minResults) {
+        addWithDiversity(
+          dominatedPrimary,
+          limit: cfg.minResults,
+          dedupeByRouteSeq: true,
+          enforceFirstTransitCap: false,
+        );
+      }
     }
 
     // PLAN-12-FIX1 Item 2: Ensure final display order matches rankingScoreSec monotonically

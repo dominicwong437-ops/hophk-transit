@@ -1681,6 +1681,33 @@ def build_database(
                     """,
                     ("walk_penalty_degraded", dv, built_at, 0),
                 )
+        from pipeline.etl.stop_elevation import (
+            DEFAULT_STOP_ELEVATION_SEED,
+            load_stop_elevation_to_sqlite,
+        )
+        if DEFAULT_STOP_ELEVATION_SEED.is_file():
+            try:
+                se_summary = load_stop_elevation_to_sqlite(conn, DEFAULT_STOP_ELEVATION_SEED)
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+                    VALUES (?, ?, ?, ?, 0)
+                    """,
+                    ("stop_elevation", dv, built_at, int(se_summary.get("row_count", 0))),
+                )
+            except Exception as exc:
+                err_msg = str(exc)[:200]
+                print(
+                    f"[build_db] WARNING: stop_elevation supplement degraded: {err_msg}",
+                    file=sys.stderr,
+                )
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+                    VALUES (?, ?, ?, ?, 0)
+                    """,
+                    ("stop_elevation_degraded", dv, built_at, 0),
+                )
         from pipeline.etl.route_shape import (
             DEFAULT_ROUTE_SHAPE_SEED,
             DEFAULT_SIMPLIFY_TOLERANCE_M,

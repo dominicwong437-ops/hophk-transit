@@ -57,19 +57,28 @@ class JourneyRouter {
     this.graph, {
     this.defaultConfig = const RoutingConfig(),
     this.walkPenalties = const {},
+    this.stopElevations = const {},
   });
 
   final RoutingGraph graph;
   final RoutingConfig defaultConfig;
   final Map<String, WalkPenaltyProfile> walkPenalties;
+  final Map<String, double> stopElevations;
 
-  static const int _maxStatesPerStopPerRound = 4;
-  static const int _maxTotalExpandedPerRound = 20000;
+  static const int _maxStatesPerStopPerRound = 3;
+  static const int _maxFrontierPerRound = 80;
+  static const int _maxTransfersPerStop = 4;
+  static const int _maxTotalExpandedPerRound = 800;
 
   RoutingResult plan(RoutingQuery query) {
     final sw = Stopwatch()..start();
     final cfg = query.config ?? defaultConfig;
-    final walk = WalkModel(cfg, walkPenalties: walkPenalties);
+    final walk = WalkModel(
+      cfg,
+      walkPenalties: walkPenalties,
+      stopElevations: stopElevations,
+      isElderly: query.fareProfile == FareProfile.joyYou,
+    );
     final baseTimeSec = query.departureTime.hour * 3600 +
         query.departureTime.minute * 60 +
         query.departureTime.second;
@@ -373,8 +382,26 @@ class JourneyRouter {
 
       // C) Spatial walk transfer within maxTransferWalkMeters (exact pole-to-pole).
       final rawCap = cfg.maxTransferWalkMeters / math.min(cfg.urbanDetourFactor, cfg.flatDetourFactor);
-      for (final target in graph.stopsNear(fromStop.lat, fromStop.lon, rawCap + 80.0)) {
+      final nearby = graph.stopsNear(fromStop.lat, fromStop.lon, rawCap + 40.0);
+      if (nearby.length > 12) {
+        final cosLat = math.cos(fromStop.lat * math.pi / 180.0);
+        final cosLatSq = cosLat * cosLat;
+        nearby.sort((a, b) {
+          final daLat = a.lat - fromStop.lat;
+          final daLon = a.lon - fromStop.lon;
+          final dbLat = b.lat - fromStop.lat;
+          final dbLon = b.lon - fromStop.lon;
+          final da = daLat * daLat + daLon * daLon * cosLatSq;
+          final db = dbLat * dbLat + dbLon * dbLon * cosLatSq;
+          return da.compareTo(db);
+        });
+      }
+      final checkCount = math.min(nearby.length, 12);
+      for (var ni = 0; ni < checkCount; ni++) {
+        final target = nearby[ni];
         if (target.stopUid == fromStop.stopUid) continue;
+        final straightPre = haversineMeters(fromStop.lat, fromStop.lon, target.lat, target.lon);
+        if (straightPre > rawCap) continue;
         final mtrPenalty = walk.mtrInterchangePenaltySec(fromStop, target);
         if (mtrPenalty != null) continue; // Already handled in (A).
         final est = walk.estimate(
@@ -410,9 +437,20 @@ class JourneyRouter {
       }
 
       final result = byTarget.values.toList()
-        ..sort((a, b) => a.$1.stopUid.compareTo(b.$1.stopUid));
-      transferCache[fromStop.stopUid] = result;
-      return result;
+        ..sort((a, b) {
+          final aPrio = (a.$2.isMtrInterchange || a.$2.isSameStopGroup) ? 0 : 1;
+          final bPrio = (b.$2.isMtrInterchange || b.$2.isSameStopGroup) ? 0 : 1;
+          final pc = aPrio.compareTo(bPrio);
+          if (pc != 0) return pc;
+          final dc = a.$2.durationSec.compareTo(b.$2.durationSec);
+          if (dc != 0) return dc;
+          return a.$1.stopUid.compareTo(b.$1.stopUid);
+        });
+      final capped = result.length > _maxTransfersPerStop
+          ? result.sublist(0, _maxTransfersPerStop)
+          : result;
+      transferCache[fromStop.stopUid] = capped;
+      return capped;
     }
 
     // 3. Round-based expansion up to cfg.maxLegs transit legs.
@@ -430,18 +468,39 @@ class JourneyRouter {
 
       // Weighted A*-style destination-directed ordering favors corridors progressing toward destination.
       frontier.sort((a, b) {
-        final fa = a.elapsedSec + 1.5 * frontierHeuristicSec(a);
-        final fb = b.elapsedSec + 1.5 * frontierHeuristicSec(b);
+        final fa = a.elapsedSec + 2.0 * frontierHeuristicSec(a);
+        final fb = b.elapsedSec + 2.0 * frontierHeuristicSec(b);
         final c = fa.compareTo(fb);
         if (c != 0) return c;
         final ec = a.elapsedSec.compareTo(b.elapsedSec);
         if (ec != 0) return ec;
         return a.currentStopUid.compareTo(b.currentStopUid);
       });
+      if (frontier.length > _maxFrontierPerRound) {
+        frontier = frontier.sublist(0, _maxFrontierPerRound);
+      }
+
+      // Compute 10th-best candidate totalTimeSec lower bound for admissible early exit.
+      int? tenthBestBound;
+      if (candidates.length >= cfg.maxResults) {
+        final times = candidates.map((c) => c.totalTimeSec).toList()..sort();
+        tenthBestBound = times[cfg.maxResults - 1];
+      }
 
       for (final state in frontier) {
         if (expandedThisRound >= _maxTotalExpandedPerRound) {
           searchTruncated = true;
+          break;
+        }
+        if (expandedThisRound > 0 &&
+            expandedThisRound % 50 == 0 &&
+            candidates.length >= cfg.maxResults) {
+          final times = candidates.map((c) => c.totalTimeSec).toList()..sort();
+          tenthBestBound = times[cfg.maxResults - 1];
+        }
+        // Early termination: admissible lower bound exceeds current 10th-best candidate.
+        if (tenthBestBound != null &&
+            (state.elapsedSec + frontierHeuristicSec(state)) > tenthBestBound) {
           break;
         }
         final boardStop = graph.stops[state.currentStopUid];
@@ -1481,6 +1540,10 @@ class JourneyRouter {
       );
     }
 
+    // PLAN-12-FIX1 Item 2: Ensure final display order matches rankingScoreSec monotonically
+    // (backfill from dominatedPrimary / eligibleFallback must not stay out of score order).
+    top.sort(_compareItineraries);
+
     sw.stop();
     return RoutingResult(
       itineraries: top,
@@ -1530,6 +1593,22 @@ class JourneyRouter {
 
   void _insertBounded(Map<String, List<_SearchState>> buckets, _SearchState ns) {
     final list = buckets.putIfAbsent(ns.currentStopUid, () => []);
+    // True per-(stop, legCount) Pareto dominance on (elapsedSec, fare), unknown-fare safe.
+    for (final ex in list) {
+      if (ex.transitLegCount != ns.transitLegCount) continue;
+      if (ex.elapsedSec <= ns.elapsedSec &&
+          ex.hasUnknownFare == ns.hasUnknownFare &&
+          ex.knownFareCents <= ns.knownFareCents) {
+        return; // Dominated by existing state.
+      }
+    }
+    list.removeWhere(
+      (ex) =>
+          ex.transitLegCount == ns.transitLegCount &&
+          ns.elapsedSec <= ex.elapsedSec &&
+          ns.hasUnknownFare == ex.hasUnknownFare &&
+          ns.knownFareCents <= ex.knownFareCents,
+    );
     list.add(ns);
     if (list.length > _maxStatesPerStopPerRound) {
       list.sort((a, b) {

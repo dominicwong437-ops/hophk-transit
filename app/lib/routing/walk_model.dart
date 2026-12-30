@@ -19,27 +19,45 @@ double haversineMeters(double lat1, double lon1, double lat2, double lon2) {
   return _earthRadiusMeters * c;
 }
 
-/// Non-linear Tobler-shaped slope multiplier from signed gradient `g = rise / run` (PLAN-12 Item 6).
-/// - Uphill (`g > 0`): `exp(3.5 * (|g + 0.05| - 0.05))`, clamped to `[0.9, 2.5]`.
-/// - Downhill (`g < 0`): mild benefit, clamped to `[0.9, 1.0]` (never below `0.9`).
-double toblerSlopeFactor(double gradient) {
-  if (gradient.isNaN || gradient.isInfinite) return 1.0;
-  final raw = math.exp(3.5 * ((gradient + 0.05).abs() - 0.05));
-  if (gradient < 0) {
-    return raw.clamp(0.9, 1.0);
-  }
-  return raw.clamp(0.9, 2.5);
+/// Non-linear Tobler-shaped slope multiplier from signed gradient `g = rise / run`
+/// (PLAN-12-FIX1 Item 3).
+/// - NO downhill discount: factor is ALWAYS `>= 1.0`.
+/// - Adult (`isElderly == false`):
+///   - Uphill (`g > 0`): `exp(3.5 * g)`, capped at `2.5`.
+///   - Downhill (`g < 0`): `exp(1.9 * |g|)`, capped at `2.5`.
+/// - Elderly / `FareProfile.joyYou` (`isElderly == true`, exponent scale `x1.6`):
+///   - Uphill (`g > 0`): `exp(5.6 * g)`, capped at `3.5`.
+///   - Downhill (`g < 0`): `exp(3.0 * |g|)`, capped at `3.5`.
+double toblerSlopeFactor(double gradient, {bool isElderly = false}) {
+  if (gradient.isNaN || gradient.isInfinite || gradient == 0.0) return 1.0;
+  final cap = isElderly ? 3.5 : 2.5;
+  final expCoeff = gradient > 0
+      ? (isElderly ? 5.6 : 3.5)
+      : (isElderly ? 3.0 : 1.9);
+  final raw = math.exp(expCoeff * gradient.abs());
+  return raw.clamp(1.0, cap);
 }
 
 /// Direction-aware walk calculator and cache.
 ///
-/// Cache keys include `(fromId, toId, isUrban, badWeather, slopeBucket, speedBucket, pen)`
-/// so future asymmetric uphill/downhill slope penalties never collide between A->B and B->A.
+/// Cache keys include `(fromId, toId, isUrban, badWeather, slopeBucket, speedBucket, pen, elderly)`
+/// so asymmetric uphill/downhill slope penalties never collide between A->B and B->A.
 class WalkModel {
-  WalkModel(this.config, {this.walkPenalties = const {}});
+  WalkModel(
+    this.config, {
+    this.walkPenalties = const {},
+    this.stopElevations = const {},
+    this.isElderly = false,
+  });
 
   final RoutingConfig config;
   final Map<String, WalkPenaltyProfile> walkPenalties;
+
+  /// Optional real per-stop elevations in meters (CSDI 3D Pedestrian Network, TNC cl.3).
+  final Map<String, double> stopElevations;
+
+  /// True when `FareProfile.joyYou` is active (enables elderly slope exponent scaling).
+  final bool isElderly;
   final Map<String, WalkEstimate> _cache = {};
   int cacheHits = 0;
   int cacheMisses = 0;
@@ -48,6 +66,16 @@ class WalkModel {
     _cache.clear();
     cacheHits = 0;
     cacheMisses = 0;
+  }
+
+  /// Resolve signed gradient `g = (toElev - fromElev) / run` when both endpoints have
+  /// real seeded elevations and horizontal distance is meaningful (`>= 20m`).
+  double? resolveElevationGradient(String fromId, String toId, double straightMeters) {
+    if (straightMeters < 20.0) return null;
+    final zFrom = stopElevations[fromId];
+    final zTo = stopElevations[toId];
+    if (zFrom == null || zTo == null) return null;
+    return (zTo - zFrom) / straightMeters;
   }
 
   WalkEstimate estimate({
@@ -60,16 +88,24 @@ class WalkModel {
     bool? isUrban,
     double? slopeFactor,
     double? gradient,
+    bool? isElderlyOverride,
     WalkDistanceSource source = WalkDistanceSource.estimated,
     bool applyFacilityPenalty = true,
   }) {
+    final elderly = isElderlyOverride ?? isElderly;
     final urban = isUrban ?? config.urbanDefault;
-    final slope = slopeFactor ?? (gradient != null ? toblerSlopeFactor(gradient) : config.slopeFactor);
+    final straight = haversineMeters(fromLat, fromLon, toLat, toLon);
+    final effectiveGradient =
+        gradient ?? (slopeFactor == null ? resolveElevationGradient(fromId, toId, straight) : null);
+    final slope = slopeFactor ??
+        (effectiveGradient != null
+            ? toblerSlopeFactor(effectiveGradient, isElderly: elderly)
+            : config.slopeFactor);
     final slopeBucket = (slope * 100).round();
     final speed = config.walkSpeedMps > 0 ? config.walkSpeedMps : 1.2;
     final speedBucket = (speed * 100).round();
     final key =
-        '$fromId->$toId|u=${urban ? 1 : 0}|w=${config.badWeather ? 1 : 0}|s=$slopeBucket|v=$speedBucket|p=${applyFacilityPenalty ? 1 : 0}';
+        '$fromId->$toId|u=${urban ? 1 : 0}|w=${config.badWeather ? 1 : 0}|s=$slopeBucket|v=$speedBucket|p=${applyFacilityPenalty ? 1 : 0}|e=${elderly ? 1 : 0}';
 
     final cached = _cache[key];
     if (cached != null) {
@@ -78,7 +114,6 @@ class WalkModel {
     }
     cacheMisses++;
 
-    final straight = haversineMeters(fromLat, fromLon, toLat, toLon);
     final detour = urban ? config.urbanDetourFactor : config.flatDetourFactor;
     final effective = straight * detour;
 
@@ -90,12 +125,18 @@ class WalkModel {
       toProfile: toProf,
       badWeather: config.badWeather,
     );
+    // Double-counting guard (PLAN-12-FIX1 Item 3):
+    // When a real continuous elevation/gradient penalty is active (slope > 1.0),
+    // suppress fixed verticalPenaltySec (stairs 12s / footbridge-subway 20s).
+    final suppressFixedVertical = effectiveGradient != null && slope > 1.0;
+    final effectiveVerticalPenaltySec =
+        suppressFixedVertical ? 0 : pen.verticalPenaltySec;
     final weatherFactor = config.badWeather
         ? (fromProf != null || toProf != null ? pen.weatherFactor : config.badWeatherWalkFactor)
         : 1.0;
     final rawSec = (effective / speed) * slope * weatherFactor;
     final baseSec = math.max(0, rawSec.ceil());
-    final durationSec = baseSec + pen.crossingPenaltySec + pen.verticalPenaltySec;
+    final durationSec = baseSec + pen.crossingPenaltySec + effectiveVerticalPenaltySec;
 
     final result = WalkEstimate(
       fromId: fromId,
@@ -108,7 +149,7 @@ class WalkModel {
       badWeatherApplied: config.badWeather,
       slopeFactor: slope,
       crossingPenaltySec: pen.crossingPenaltySec,
-      verticalPenaltySec: pen.verticalPenaltySec,
+      verticalPenaltySec: effectiveVerticalPenaltySec,
     );
     _cache[key] = result;
     return result;

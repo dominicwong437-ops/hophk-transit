@@ -159,6 +159,7 @@ class RoutingConfig {
     this.shortRideHighFarePenaltySec = 480,
     this.shortRideHighFareCents = 1200,
     this.fareWeightSecPerDollar = 15,
+    this.walkScoreWeight = 1.5,
     this.shortWalkDominanceMeters = 800.0,
     this.shortWalkMinSavingsSec = 240,
     this.lowFrequencyHeadwayThresholdSec = 1200,
@@ -232,6 +233,7 @@ class RoutingConfig {
   final int shortRideHighFarePenaltySec;
   final int shortRideHighFareCents;
   final int fareWeightSecPerDollar;
+  final double walkScoreWeight;
   final double shortWalkDominanceMeters;
   final int shortWalkMinSavingsSec;
   final int lowFrequencyHeadwayThresholdSec;

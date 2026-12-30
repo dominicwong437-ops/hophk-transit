@@ -64,7 +64,7 @@ class JourneyRouter {
   final Map<String, WalkPenaltyProfile> walkPenalties;
 
   static const int _maxStatesPerStopPerRound = 4;
-  static const int _maxTotalExpandedPerRound = 2500;
+  static const int _maxTotalExpandedPerRound = 20000;
 
   RoutingResult plan(RoutingQuery query) {
     final sw = Stopwatch()..start();
@@ -225,6 +225,18 @@ class JourneyRouter {
     // Seed round 0 frontier with access walks.
     var frontier = <_SearchState>[];
     final sortedAccessKeys = accessByStop.keys.toList()..sort();
+    // PLAN-12 Item 2: Track bounds reachable within access walk per (operator, route_code).
+    final accessRouteBounds = <String, Set<String>>{};
+    for (final stopUid in sortedAccessKeys) {
+      final servings = graph.routesByStop[stopUid];
+      if (servings == null) continue;
+      for (final srv in servings) {
+        final rt = graph.routes[srv.routeUid];
+        if (rt == null) continue;
+        final key = '${rt.operatorCode.toUpperCase()}:${rt.routeCode.toUpperCase()}';
+        accessRouteBounds.putIfAbsent(key, () => <String>{}).add(rt.bound.toUpperCase());
+      }
+    }
     for (final stopUid in sortedAccessKeys) {
       final (ent, est, stop) = accessByStop[stopUid]!;
       final deepExitSec = walk.deepExitPenaltyForStop(stop);
@@ -416,10 +428,10 @@ class JourneyRouter {
       final nextBuckets = <String, List<_SearchState>>{};
       var expandedThisRound = 0;
 
-      // A*-style destination-directed ordering favors states progressing toward destination.
+      // Weighted A*-style destination-directed ordering favors corridors progressing toward destination.
       frontier.sort((a, b) {
-        final fa = a.elapsedSec + frontierHeuristicSec(a);
-        final fb = b.elapsedSec + frontierHeuristicSec(b);
+        final fa = a.elapsedSec + 1.5 * frontierHeuristicSec(a);
+        final fb = b.elapsedSec + 1.5 * frontierHeuristicSec(b);
         final c = fa.compareTo(fb);
         if (c != 0) return c;
         final ec = a.elapsedSec.compareTo(b.elapsedSec);
@@ -475,6 +487,10 @@ class JourneyRouter {
             if (state.usedRoutes.contains(srv.routeUid)) continue;
             final route = graph.routes[srv.routeUid];
             if (route == null) continue;
+            final routeKey =
+                '${route.operatorCode.toUpperCase()}:${route.routeCode.toUpperCase()}';
+            // PLAN-12 Item 1: Ban reboarding the same (operator, route_code) in any bound.
+            if (state.usedRoutes.contains(routeKey)) continue;
 
             // AEL isolation: domestic MTR journeys never board separate-fare Airport Express.
             if (cfg.isolateAelToAirportTrips &&
@@ -486,6 +502,28 @@ class JourneyRouter {
 
             final routeStops = graph.routeStopsByRoute[srv.routeUid];
             if (routeStops == null || routeStops.length < 2) continue;
+
+            // PLAN-12 Item 2: Reverse-direction access guard.
+            // On Round 1, if another bound of the same (operator, route_code) is reachable
+            // within access walk range and this bound's first hop heads away from destination,
+            // skip boarding the wrong-direction stop.
+            if (state.transitLegCount == 0) {
+              final bounds = accessRouteBounds[routeKey];
+              if (bounds != null && bounds.length > 1) {
+                final nextIdx = routeStops.indexWhere((rs) => rs.seq > srv.seq);
+                if (nextIdx >= 0) {
+                  final nextStop = graph.stops[routeStops[nextIdx].stopUid];
+                  if (nextStop != null) {
+                    final firstCos =
+                        _directionCosineToAnchor(fromStop, nextStop, query.destination);
+                    if (firstCos < -0.15) {
+                      prunedBacktrack++;
+                      continue;
+                    }
+                  }
+                }
+              }
+            }
 
             // Only apply same-station MTR interchange penalty when actually boarding another rail line.
             // Pass (fromLine, toLine) so station-line-pair penalties like ADM|EAL-ISL (300s) apply.
@@ -1108,7 +1146,9 @@ class JourneyRouter {
                 final newVisited = Set<String>.from(state.visitedStops)
                   ..add(fromStop.stopUid)
                   ..add(targetStop.stopUid);
-                final newRoutes = Set<String>.from(state.usedRoutes)..add(route.routeUid);
+                final newRoutes = Set<String>.from(state.usedRoutes)
+                  ..add(route.routeUid)
+                  ..add(routeKey);
                 final ns = _SearchState(
                   currentStopUid: targetStop.stopUid,
                   elapsedSec: newElapsed,
@@ -1240,6 +1280,11 @@ class JourneyRouter {
       // PLAN-11 fare weight: +15s per HK$1 of total fare.
       if (it.fareStatus == FareStatus.known && it.totalFareCents != null) {
         score += ((it.totalFareCents! / 100.0) * cfg.fareWeightSecPerDollar).round();
+      }
+
+      // PLAN-12 Item 5a walk inconvenience weight (default 1.5x total walk; display time unchanged).
+      if (it.totalWalkSec > 0 && cfg.walkScoreWeight != 1.0) {
+        score += ((cfg.walkScoreWeight - 1.0) * it.totalWalkSec).round();
       }
 
       final directWalkDur = bestDirectWalk?.durationSec;

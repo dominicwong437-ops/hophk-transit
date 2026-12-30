@@ -19,6 +19,18 @@ double haversineMeters(double lat1, double lon1, double lat2, double lon2) {
   return _earthRadiusMeters * c;
 }
 
+/// Non-linear Tobler-shaped slope multiplier from signed gradient `g = rise / run` (PLAN-12 Item 6).
+/// - Uphill (`g > 0`): `exp(3.5 * (|g + 0.05| - 0.05))`, clamped to `[0.9, 2.5]`.
+/// - Downhill (`g < 0`): mild benefit, clamped to `[0.9, 1.0]` (never below `0.9`).
+double toblerSlopeFactor(double gradient) {
+  if (gradient.isNaN || gradient.isInfinite) return 1.0;
+  final raw = math.exp(3.5 * ((gradient + 0.05).abs() - 0.05));
+  if (gradient < 0) {
+    return raw.clamp(0.9, 1.0);
+  }
+  return raw.clamp(0.9, 2.5);
+}
+
 /// Direction-aware walk calculator and cache.
 ///
 /// Cache keys include `(fromId, toId, isUrban, badWeather, slopeBucket, speedBucket, pen)`
@@ -47,11 +59,12 @@ class WalkModel {
     required double toLon,
     bool? isUrban,
     double? slopeFactor,
+    double? gradient,
     WalkDistanceSource source = WalkDistanceSource.estimated,
     bool applyFacilityPenalty = true,
   }) {
     final urban = isUrban ?? config.urbanDefault;
-    final slope = slopeFactor ?? config.slopeFactor;
+    final slope = slopeFactor ?? (gradient != null ? toblerSlopeFactor(gradient) : config.slopeFactor);
     final slopeBucket = (slope * 100).round();
     final speed = config.walkSpeedMps > 0 ? config.walkSpeedMps : 1.2;
     final speedBucket = (speed * 100).round();

@@ -11,9 +11,10 @@ import 'walk_model.dart';
 const double _cellSizeDeg = 0.005; // ~550m in HK
 
 class RouteServingEntry {
-  const RouteServingEntry({required this.routeUid, required this.seq});
+  const RouteServingEntry({required this.routeUid, required this.seq, this.index = -1});
   final String routeUid;
   final int seq;
+  final int index;
 }
 
 class RoutingGraph {
@@ -74,14 +75,31 @@ class RoutingGraph {
       rawRs.putIfAbsent(rs.routeUid, () => []).add(rs);
     }
     for (final entry in rawRs.entries) {
-      entry.value.sort((a, b) => a.seq.compareTo(b.seq));
-      routeStopsByRoute[entry.key] = entry.value;
-      if (entry.value.isNotEmpty) {
-        routeMaxSeq[entry.key] = entry.value.last.seq;
+      final rsList = entry.value;
+      rsList.sort((a, b) => a.seq.compareTo(b.seq));
+      routeStopsByRoute[entry.key] = rsList;
+      if (rsList.isNotEmpty) {
+        routeMaxSeq[entry.key] = rsList.last.seq;
       }
+      // Precompute cumulative along-route meters once so JourneyRouter's inner loop is O(1).
+      final cumMeters = List<double>.filled(rsList.length, 0.0, growable: false);
+      var totalM = 0.0;
+      RoutingStop? prevRsStop;
+      for (var i = 0; i < rsList.length; i++) {
+        final s = this.stops[rsList[i].stopUid];
+        if (s != null) {
+          if (prevRsStop != null) {
+            totalM += haversineMeters(prevRsStop.lat, prevRsStop.lon, s.lat, s.lon);
+          }
+          prevRsStop = s;
+        }
+        cumMeters[i] = totalM;
+      }
+      routeCumMetersByRoute[entry.key] = cumMeters;
+      routeTotalMetersByRoute[entry.key] = totalM;
       final route = this.routes[entry.key]!;
-      final firstLastSame = entry.value.length >= 3 &&
-          entry.value.first.stopUid == entry.value.last.stopUid;
+      final firstLastSame = rsList.length >= 3 &&
+          rsList.first.stopUid == rsList.last.stopUid;
       final namedCircular = route.destEn.toUpperCase().contains('CIRCULAR') ||
           route.origEn.toUpperCase().contains('CIRCULAR') ||
           route.destZh.contains('循環') ||
@@ -89,10 +107,11 @@ class RoutingGraph {
       if (route.isCircular || firstLastSame || namedCircular) {
         circularRoutes.add(entry.key);
       }
-      for (final rs in entry.value) {
+      for (var i = 0; i < rsList.length; i++) {
+        final rs = rsList[i];
         routesByStop
             .putIfAbsent(rs.stopUid, () => [])
-            .add(RouteServingEntry(routeUid: rs.routeUid, seq: rs.seq));
+            .add(RouteServingEntry(routeUid: rs.routeUid, seq: rs.seq, index: i));
       }
     }
     // Sort serving lists deterministically.
@@ -160,6 +179,8 @@ class RoutingGraph {
   final Map<String, RouteClass> routeClasses = {};
   final Set<String> circularRoutes = {};
   final Map<String, int> routeMaxSeq = {};
+  final Map<String, List<double>> routeCumMetersByRoute = {};
+  final Map<String, double> routeTotalMetersByRoute = {};
   final Map<String, List<RoutingRouteStop>> routeStopsByRoute = {};
   final Map<String, List<RouteServingEntry>> routesByStop = {};
 

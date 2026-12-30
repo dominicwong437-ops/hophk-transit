@@ -504,11 +504,47 @@ class JourneyRouter {
         return a.$2.currentStopUid.compareTo(b.$2.currentStopUid);
       });
       final frontierLimit = math.min(scoredFrontier.length, _maxFrontierPerRound);
-      frontier = List<_SearchState>.generate(
-        frontierLimit,
-        (i) => scoredFrontier[i].$2,
-        growable: false,
-      );
+      if (round == 1 && scoredFrontier.length > _maxFrontierPerRound) {
+        // Reserve one Round-1 slot per distinct (operator, routeCode) by best f-score
+        // so duplicate poles of nearer feeders cannot crowd out trunk routes (e.g. KMB:58M).
+        final picked = <_SearchState>[];
+        final pickedIdx = <int>{};
+        final coveredRoutes = <String>{};
+        for (var i = 0; i < scoredFrontier.length && picked.length < frontierLimit; i++) {
+          final st = scoredFrontier[i].$2;
+          final srvs = graph.routesByStop[st.currentStopUid];
+          if (srvs == null || srvs.isEmpty) continue;
+          var addsNew = false;
+          for (final srv in srvs) {
+            final rt = graph.routes[srv.routeUid];
+            if (rt == null) continue;
+            final rk = '${rt.operatorCode.toUpperCase()}:${rt.routeCode.toUpperCase()}';
+            if (!coveredRoutes.contains(rk)) {
+              addsNew = true;
+              break;
+            }
+          }
+          if (!addsNew) continue;
+          for (final srv in srvs) {
+            final rt = graph.routes[srv.routeUid];
+            if (rt == null) continue;
+            coveredRoutes.add('${rt.operatorCode.toUpperCase()}:${rt.routeCode.toUpperCase()}');
+          }
+          picked.add(st);
+          pickedIdx.add(i);
+        }
+        for (var i = 0; i < scoredFrontier.length && picked.length < frontierLimit; i++) {
+          if (pickedIdx.contains(i)) continue;
+          picked.add(scoredFrontier[i].$2);
+        }
+        frontier = picked;
+      } else {
+        frontier = List<_SearchState>.generate(
+          frontierLimit,
+          (i) => scoredFrontier[i].$2,
+          growable: false,
+        );
+      }
 
       for (final state in frontier) {
         if (expandedThisRound >= _maxTotalExpandedPerRound) {
@@ -691,9 +727,11 @@ class JourneyRouter {
                 cfg.inVehicleSpeedMpsByMode[modeKey] ??
                 5.8;
 
-            // Locate index of boarding seq.
-            final startIdx = routeStops.indexWhere((rs) => rs.seq == srv.seq);
-            if (startIdx < 0) continue;
+            // O(1) index lookup via precomputed RouteServingEntry.index.
+            final startIdx = srv.index >= 0
+                ? srv.index
+                : routeStops.indexWhere((rs) => rs.seq == srv.seq);
+            if (startIdx < 0 || startIdx >= routeStops.length) continue;
 
             final isCircularRoute = graph.circularRoutes.contains(route.routeUid);
             final legTargets = <RoutingRouteStop>[];
@@ -722,20 +760,10 @@ class JourneyRouter {
             final useSegmentModel =
                 route.avgSpeedMpsOverride == null && modeKey != 'ferry';
             final jtMin = route.journeyTimeMin;
-            double routeTotalMeters = 0.0;
+            final routeTotalMeters = graph.routeTotalMetersByRoute[route.routeUid] ?? 0.0;
+            final routeCumMeters = graph.routeCumMetersByRoute[route.routeUid];
             final routeTotalStops =
                 routeStops.length >= 2 ? routeStops.length - 1 : 0;
-            if (useSegmentModel && jtMin != null && jtMin > 0) {
-              RoutingStop? p;
-              for (final rs in routeStops) {
-                final s = graph.stops[rs.stopUid];
-                if (s == null) continue;
-                if (p != null) {
-                  routeTotalMeters += haversineMeters(p.lat, p.lon, s.lat, s.lon);
-                }
-                p = s;
-              }
-            }
             var cumInVehicle = cfg.boardingPenaltySec.toDouble();
             var cumDistRideMin = 0.0;
             var cumLegMeters = 0.0;
@@ -747,11 +775,17 @@ class JourneyRouter {
             var legCorridorPeakPenalty = 0;
 
             void scanStopForCorridors(RoutingStop s) {
-              if (!roadMode) return;
+              if (!roadMode || cfg.congestionCorridors.isEmpty) return;
               for (final c in cfg.congestionCorridors) {
-                if (crossedCorridors.contains(c.id.toUpperCase())) continue;
+                final cid = c.id.toUpperCase();
+                if (crossedCorridors.contains(cid)) continue;
+                // Cheap degree bounding-box reject before haversine.
+                final dLatDeg = (s.lat - c.centerLat).abs();
+                final dLonDeg = (s.lon - c.centerLon).abs();
+                final radDeg = c.radiusMeters / 100000.0;
+                if (dLatDeg > radDeg || dLonDeg > radDeg * 1.1) continue;
                 if (haversineMeters(s.lat, s.lon, c.centerLat, c.centerLon) <= c.radiusMeters) {
-                  crossedCorridors.add(c.id.toUpperCase());
+                  crossedCorridors.add(cid);
                   crossedCorridorLabels.add(c.label);
                   legCorridorPeakPenalty += c.penaltySec;
                 }
@@ -760,7 +794,9 @@ class JourneyRouter {
             scanStopForCorridors(fromStop);
             expandedThisRound++;
 
+            var nonCircTargetIdx = startIdx;
             for (final targetRs in legTargets) {
+              if (!isCircularRoute) nonCircTargetIdx++;
               final targetStop = graph.stops[targetRs.stopUid];
               if (targetStop == null) continue;
               scanStopForCorridors(targetStop);
@@ -769,12 +805,23 @@ class JourneyRouter {
                 continue;
               }
 
-              final segMeters = haversineMeters(
-                prevStop.lat,
-                prevStop.lon,
-                targetStop.lat,
-                targetStop.lon,
-              );
+              final double segMeters;
+              if (!isCircularRoute &&
+                  routeCumMeters != null &&
+                  nonCircTargetIdx > 0 &&
+                  nonCircTargetIdx < routeCumMeters.length) {
+                segMeters = math.max(
+                  0.0,
+                  routeCumMeters[nonCircTargetIdx] - routeCumMeters[nonCircTargetIdx - 1],
+                );
+              } else {
+                segMeters = haversineMeters(
+                  prevStop.lat,
+                  prevStop.lon,
+                  targetStop.lat,
+                  targetStop.lon,
+                );
+              }
               cumLegMeters += segMeters;
               cumHops++;
               if (useSegmentModel) {

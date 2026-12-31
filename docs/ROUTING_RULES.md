@@ -159,3 +159,16 @@ Fixtures in `app/test/routing_golden_test.dart` verify mode/leg sanity, no-backt
 | 17 | Fanling → HKU | `MTR` cross-harbour via Admiralty |
 | 18 | Aberdeen → Causeway Bay | Same-side HK Island bus/GMB; no cross-harbour bus |
 | 19 | Tsuen Wan → Elements | Same-side `MTR`/bus; **MUST NOT** pick overpriced cross-harbour bus |
+
+## Itinerary filters (BATCH 1A — `app/lib/routing/itinerary_filters.dart`, `itinerary_selector.dart`)
+
+General predicates over evaluated itineraries; no route/OD names. Wired into `JourneyRouter` in Batch 1B.
+
+- **Route-sequence dedupe:** key = transit legs' `(operator, routeCode, direction)*`; keep lowest generalized cost. Options differing only in board/alight stop are one option.
+- **Marginal transfer:** drop a k-leg option A if an option B with fewer transit legs has `B.time <= A.time + max(300 s, 15% of A.time)` and `B.fare <= A.fare + HK$1` (both fares known; unknown fare never justifies a drop).
+- **Short walk (hard rule):** direct walk `<= 10 min` (user walk speed) → walk-only stays first, all `>= 2`-leg options dropped, a 1-leg option survives only within 45° of the origin→destination bearing and without backtrack (`dist(alight,dest) < dist(board,dest)`); legs with unlocatable stops are kept.
+- **Detour guard:** `threshold = min(1.8 × best, best + 30 min)`; if `>= 3` options are within it drop the rest, otherwise keep and tag `detour`.
+- **Premium fare (AEL / cross-harbour / border):** tag `higherFare` when a non-premium alternative exists and (same-side harbour trip using a cross-harbour leg and (non-premium within `dominantTimeRatio` or strictly cheaper)) or (strictly cheaper and within `dominantTimeRatio`).
+- **Disrupted:** itineraries using a suspended service are tagged `disrupted` and ordered after all healthy ones.
+- **Selection:** Pareto frontier on `(generalizedCost, fare, transfers)`; if fewer than `minResults`, fill by unseen first/last `(operator, routeCode)` families; final order = disrupted last → generalized cost → total time → fare (single comparator); cap `maxResults`.
+- **Invariants (`ItineraryEvaluator`):** total time = Σ(walk+wait+ride) = final clock − departure; Σ leg fare = total fare; Σ leg BBI = undiscounted − final; every leg starts where the previous ended; transit `fromSeq < toSeq`. Debug: assert; release: candidate dropped.

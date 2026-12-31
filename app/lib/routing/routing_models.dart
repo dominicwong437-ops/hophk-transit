@@ -5,6 +5,17 @@ import 'disruption_overlay.dart';
 
 const Set<String> excludedAgencies = {'DB', 'XB', 'PI', 'PTRAM'};
 
+/// Why an itinerary is shown de-prioritised or with a caution. Replaces the four boolean
+/// fallback pools (`isHigherFareFallback`, ...) which are kept only until Batch 1B.
+enum ItineraryTag { higherFare, walkRadius, disrupted, shortWalkDominated, detour, tight, waitUnknown }
+
+/// Search was cut short; the UI must say so instead of pretending no service exists.
+class TruncationInfo {
+  const TruncationInfo({required this.reason, required this.reachedRound});
+  final String reason;
+  final int reachedRound;
+}
+
 const Set<String> tierAOperators = {
   'KMB',
   'LWB',
@@ -652,6 +663,8 @@ class TransitLeg extends JourneyLeg {
     this.deluxeConcessionExcluded = false,
     this.upperDeckFareCents,
     this.rideDistanceMeters,
+    this.boardClock,
+    this.alightClock,
     this.timeLabel = TimeLabel.estimated,
   });
 
@@ -702,10 +715,71 @@ class TransitLeg extends JourneyLeg {
 
   /// Along-route cumulative hop distance in meters (sum of consecutive stop segments).
   final double? rideDistanceMeters;
+
+  /// Evaluated wall-clock board / alight times (set by `ItineraryEvaluator`; null on legacy legs).
+  final DateTime? boardClock;
+  final DateTime? alightClock;
   final TimeLabel timeLabel;
 
   @override
   int get durationSec => waitSec + inVehicleSec;
+
+  TransitLeg copyWith({
+    int? waitSec,
+    int? inVehicleSec,
+    int? fareCents,
+    bool clearFare = false,
+    bool? fareKnown,
+    int? bbiAppliedCents,
+    bool? headwayEstimated,
+    int? headwaySec,
+    int? peakCongestionSec,
+    DateTime? boardClock,
+    DateTime? alightClock,
+  }) {
+    return TransitLeg(
+      routeUid: routeUid,
+      operatorCode: operatorCode,
+      mode: mode,
+      routeCode: routeCode,
+      bound: bound,
+      routeClass: routeClass,
+      fromStopUid: fromStopUid,
+      fromStopName: fromStopName,
+      fromSeq: fromSeq,
+      toStopUid: toStopUid,
+      toStopName: toStopName,
+      toSeq: toSeq,
+      waitSec: waitSec ?? this.waitSec,
+      inVehicleSec: inVehicleSec ?? this.inVehicleSec,
+      fareCents: clearFare ? null : (fareCents ?? this.fareCents),
+      fareKnown: clearFare ? false : (fareKnown ?? this.fareKnown),
+      adultFareCents: adultFareCents,
+      fareSource: fareSource,
+      bbiAppliedCents: bbiAppliedCents ?? this.bbiAppliedCents,
+      bbiRuleId: bbiRuleId,
+      bbiSourceId: bbiSourceId,
+      bbiConfidence: bbiConfidence,
+      bbiSourceUrl: bbiSourceUrl,
+      concessionApplied: concessionApplied,
+      concessionExcluded: concessionExcluded,
+      headwayEstimated: headwayEstimated ?? this.headwayEstimated,
+      headwaySec: headwaySec ?? this.headwaySec,
+      peakCongestionSec: peakCongestionSec ?? this.peakCongestionSec,
+      cautionBadges: cautionBadges,
+      disruptionWarnings: disruptionWarnings,
+      disruptionDelaySec: disruptionDelaySec,
+      isSuspended: isSuspended,
+      ferryVariantCode: ferryVariantCode,
+      deluxeFareCents: deluxeFareCents,
+      deluxeConcessionExcluded: deluxeConcessionExcluded,
+      upperDeckFareCents: upperDeckFareCents,
+      rideDistanceMeters: rideDistanceMeters,
+      boardClock: boardClock ?? this.boardClock,
+      alightClock: alightClock ?? this.alightClock,
+      timeLabel: timeLabel,
+    );
+  }
 }
 
 class JourneyItinerary {
@@ -730,6 +804,7 @@ class JourneyItinerary {
     this.disruptionWarnings = const [],
     this.timeLabel = TimeLabel.estimated,
     required this.signature,
+    this.tags = const {},
   });
 
   final List<JourneyLeg> legs;
@@ -766,6 +841,20 @@ class JourneyItinerary {
   final TimeLabel timeLabel;
   final String signature;
 
+  /// Explicit reasons for de-prioritisation / caution (Batch 1A). Union with the legacy
+  /// boolean flags is exposed by [effectiveTags] until Batch 1B removes the booleans.
+  final Set<ItineraryTag> tags;
+
+  Set<ItineraryTag> get effectiveTags => {
+        ...tags,
+        if (isHigherFareFallback) ItineraryTag.higherFare,
+        if (isWalkRadiusFallback) ItineraryTag.walkRadius,
+        if (isDisruptionDemoted) ItineraryTag.disrupted,
+        if (isShortWalkDominated) ItineraryTag.shortWalkDominated,
+      };
+
+  int get transitLegCount => legs.whereType<TransitLeg>().length;
+
   List<TransitLeg> get transitLegs => legs.whereType<TransitLeg>().toList(growable: false);
   List<WalkLeg> get walkLegs => legs.whereType<WalkLeg>().toList(growable: false);
   int get totalBbiSavedCents => transitLegs.fold(0, (s, l) => s + l.bbiAppliedCents);
@@ -789,6 +878,7 @@ class JourneyItinerary {
     int? backtrackPenaltySec,
     List<String>? cautionBadges,
     List<String>? disruptionWarnings,
+    Set<ItineraryTag>? tags,
   }) {
     return JourneyItinerary(
       legs: legs,
@@ -811,6 +901,7 @@ class JourneyItinerary {
       disruptionWarnings: disruptionWarnings ?? this.disruptionWarnings,
       timeLabel: timeLabel,
       signature: signature,
+      tags: tags ?? this.tags,
     );
   }
 }
@@ -913,6 +1004,7 @@ class RoutingResult {
     required this.stats,
     this.fallbackItineraries = const [],
     this.isTruncated = false,
+    this.truncation,
   });
 
   final List<JourneyItinerary> itineraries;
@@ -923,4 +1015,7 @@ class RoutingResult {
 
   /// True when the per-round search expansion budget truncated the frontier.
   final bool isTruncated;
+
+  /// Structured truncation reason for the UI notice (null = search ran to completion).
+  final TruncationInfo? truncation;
 }

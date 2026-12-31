@@ -294,6 +294,7 @@ JourneyItinerary applyFerryVariantToItinerary({
     isWalkRadiusFallback: base.isWalkRadiusFallback,
     isDisruptionDemoted: base.isDisruptionDemoted,
     isShortWalkDominated: base.isShortWalkDominated,
+    tags: base.tags,
     backtrackPenaltySec: base.backtrackPenaltySec,
     cautionBadges: base.cautionBadges,
     disruptionWarnings: base.disruptionWarnings,

@@ -5,6 +5,7 @@ import '../disruptions/disruption_coordinator.dart';
 import '../disruptions/disruption_models.dart';
 import '../routing/disruption_overlay.dart';
 import 'theme/hophk_theme.dart';
+import 'widgets/ui_state_views.dart';
 
 /// Page: 交通消息 (UI Stage 4).
 ///
@@ -379,37 +380,15 @@ class _TrafficNewsScreenState extends State<TrafficNewsScreen> {
             if (roadAndNews.isEmpty)
               Container(
                 key: const Key('traffic_news_empty_card'),
-                padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
                   color: colors.cardSurface,
                   borderRadius: BorderRadius.circular(HopHkTheme.radiusCard),
                   border: Border.all(color: colors.cardBorder),
                 ),
-                child: Column(
-                  children: [
-                    Icon(
-                      Icons.check_circle_outline_rounded,
-                      size: 36,
-                      color: colors.etaLiveFg,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '目前沒有特別交通消息',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '資料來源：運輸署',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: colors.textMuted,
-                      ),
-                    ),
-                  ],
+                child: const HopHkEmptyView(
+                  icon: Icons.check_circle_outline_rounded,
+                  title: '目前沒有特別交通消息',
+                  subtitle: '下拉或稍後再重新整理查看最新消息 · 資料來源：運輸署',
                 ),
               )
             else

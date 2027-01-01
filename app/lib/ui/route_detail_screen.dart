@@ -683,9 +683,10 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
         : (widget.nowFn?.call() ?? DateTime.now());
 
     // Resolve active disruption or special service arrangement for this route.
-    ServiceStatusTone? effectiveDisruptionTone = widget.disruptionTone;
-    String? specialArrangementLabel;
-    final matchingIncidents = <TrafficIncident>[];
+    final hasExplicitTime =
+        (widget.entrySource == RouteDetailEntrySource.planRoute &&
+                widget.estimatedBoardTime != null) ||
+            widget.nowFn != null;
     final snap = widget.disruptionSnapshot;
     final activeIncidents = snap != null
         ? snap
@@ -695,22 +696,24 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
         : (widget.disruptionCoordinator?.incidentsForRoute(
               route.operatorCode,
               route.routeCode,
-              atTime: refTime,
+              atTime: hasExplicitTime ? refTime : null,
             ) ??
             const <TrafficIncident>[]);
-    for (final inc in activeIncidents) {
-      matchingIncidents.add(inc);
-      if (widget.disruptionTone == null) {
-        if (inc.severity == DisruptionSeverity.suspended) {
-          effectiveDisruptionTone = ServiceStatusTone.red;
-        } else if (effectiveDisruptionTone != ServiceStatusTone.red) {
-          effectiveDisruptionTone = ServiceStatusTone.amber;
-          if (inc.isSpecialArrangement) {
-            specialArrangementLabel = '特別服務安排';
-          }
+    final dis = ServiceStatusResolver.resolveDisruption(activeIncidents);
+    ServiceStatusTone? effectiveDisruptionTone = widget.disruptionTone;
+    String? specialArrangementLabel;
+    if (effectiveDisruptionTone == null) {
+      if (dis.level == ServiceDisruptionLevel.suspended) {
+        effectiveDisruptionTone = ServiceStatusTone.red;
+      } else if (dis.level == ServiceDisruptionLevel.delayed ||
+          dis.level == ServiceDisruptionLevel.notice) {
+        effectiveDisruptionTone = ServiceStatusTone.amber;
+        if (dis.level == ServiceDisruptionLevel.notice) {
+          specialArrangementLabel = dis.reasonLabel ?? '特別服務安排';
         }
       }
     }
+    final matchingIncidents = List<TrafficIncident>.from(activeIncidents);
 
     // Bug 1 (Scenario 3): use planner-passed ETA counts when provided, else
     // derive them live from loaded _stopEtas for boarding & preceding stops.
@@ -751,6 +754,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
       referenceTime: refTime,
       firstLastRows: detail.firstLast,
       frequencies: detail.frequencies,
+      mode: route.mode,
       disruptionTone: effectiveDisruptionTone,
       specialArrangementLabel: specialArrangementLabel,
       etaRouteUid: route.routeUid,

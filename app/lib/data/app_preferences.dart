@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'planner_state.dart';
+
 /// Persisted UI accessibility preferences for HopHK Transit (T23).
 ///
 /// Uses a lightweight JSON file in the app support directory (via existing
@@ -47,11 +49,7 @@ class AppPreferencesController extends ChangeNotifier {
   bool _gpsEnabled = true;
   double _fontScale = 1.0;
   ThemeMode _themeMode = ThemeMode.light;
-  String? _plannerOriginLabel;
-  String? _plannerDestLabel;
-  String _plannerDepartMode = 'now';
-  String _plannerFareProfile = 'adult';
-  String _plannerRankingFilter = 'fastest';
+  final PlannerStateStore _plannerState = PlannerStateStore();
   int _plannerResetSeq = 0;
   final List<String> _recentSearches = [];
   final List<FavouriteStop> _favouriteStops = [];
@@ -65,11 +63,12 @@ class AppPreferencesController extends ChangeNotifier {
   bool get gpsEnabled => _gpsEnabled;
   double get fontScale => _fontScale;
   ThemeMode get themeMode => _themeMode;
-  String? get plannerOriginLabel => _plannerOriginLabel;
-  String? get plannerDestLabel => _plannerDestLabel;
-  String get plannerDepartMode => _plannerDepartMode;
-  String get plannerFareProfile => _plannerFareProfile;
-  String get plannerRankingFilter => _plannerRankingFilter;
+  PlannerStateStore get plannerState => _plannerState;
+  String? get plannerOriginLabel => _plannerState.originLabel;
+  String? get plannerDestLabel => _plannerState.destLabel;
+  String get plannerDepartMode => _plannerState.settings.departMode;
+  String get plannerFareProfile => _plannerState.settings.fareProfile;
+  String get plannerRankingFilter => _plannerState.settings.rankingMode;
   int get plannerResetSeq => _plannerResetSeq;
   List<String> get recentSearches => List.unmodifiable(_recentSearches);
   bool get isLoaded => _loaded;
@@ -129,11 +128,12 @@ class AppPreferencesController extends ChangeNotifier {
           'gpsEnabled': _gpsEnabled,
           'fontScale': _fontScale,
           'themeMode': _themeModeName(_themeMode),
-          'plannerOriginLabel': _plannerOriginLabel,
-          'plannerDestLabel': _plannerDestLabel,
-          'plannerDepartMode': _plannerDepartMode,
-          'plannerFareProfile': _plannerFareProfile,
-          'plannerRankingFilter': _plannerRankingFilter,
+          'plannerOriginLabel': _plannerState.originLabel,
+          'plannerDestLabel': _plannerState.destLabel,
+          'plannerDepartMode': _plannerState.settings.departMode,
+          'plannerFareProfile': _plannerState.settings.fareProfile,
+          'plannerRankingFilter': _plannerState.settings.rankingMode,
+          'plannerState': _plannerState.toJson(),
           'recentSearches': _recentSearches,
           'favouriteStops': _favouriteStops.map((s) => s.toJson()).toList(),
           'favouriteRoutes': _favouriteRoutes.map((r) => r.toJson()).toList(),
@@ -178,20 +178,31 @@ class AppPreferencesController extends ChangeNotifier {
           if (decoded.containsKey('themeMode')) {
             _themeMode = _parseThemeMode(decoded['themeMode']);
           }
-          if (decoded['plannerOriginLabel'] is String) {
-            _plannerOriginLabel = decoded['plannerOriginLabel'] as String;
-          }
-          if (decoded['plannerDestLabel'] is String) {
-            _plannerDestLabel = decoded['plannerDestLabel'] as String;
-          }
-          if (decoded['plannerDepartMode'] is String) {
-            _plannerDepartMode = decoded['plannerDepartMode'] as String;
-          }
-          if (decoded['plannerFareProfile'] is String) {
-            _plannerFareProfile = decoded['plannerFareProfile'] as String;
-          }
-          if (decoded['plannerRankingFilter'] is String) {
-            _plannerRankingFilter = decoded['plannerRankingFilter'] as String;
+          final ps = decoded['plannerState'];
+          if (ps is Map) {
+            _plannerState.loadFromJson(ps);
+          } else {
+            _plannerState.setLegacyLabels(
+              originLabel: decoded['plannerOriginLabel'] is String
+                  ? decoded['plannerOriginLabel'] as String
+                  : null,
+              destLabel: decoded['plannerDestLabel'] is String
+                  ? decoded['plannerDestLabel'] as String
+                  : null,
+            );
+            _plannerState.saveSettings(
+              PlannerSettings(
+                departMode: decoded['plannerDepartMode'] is String
+                    ? decoded['plannerDepartMode'] as String
+                    : 'now',
+                fareProfile: decoded['plannerFareProfile'] is String
+                    ? decoded['plannerFareProfile'] as String
+                    : 'adult',
+                rankingMode: decoded['plannerRankingFilter'] is String
+                    ? decoded['plannerRankingFilter'] as String
+                    : 'fastest',
+              ),
+            );
           }
           final recents = decoded['recentSearches'];
           if (recents is List) {
@@ -294,11 +305,49 @@ class AppPreferencesController extends ChangeNotifier {
     String? fareProfile,
     String? rankingFilter,
   }) async {
-    _plannerOriginLabel = originLabel;
-    _plannerDestLabel = destLabel;
-    if (departMode != null) _plannerDepartMode = departMode;
-    if (fareProfile != null) _plannerFareProfile = fareProfile;
-    if (rankingFilter != null) _plannerRankingFilter = rankingFilter;
+    _plannerState.setLegacyLabels(
+      originLabel: originLabel,
+      destLabel: destLabel,
+    );
+    _plannerState.saveSettings(
+      _plannerState.settings.copyWith(
+        departMode: departMode,
+        fareProfile: fareProfile,
+        rankingMode: rankingFilter,
+      ),
+    );
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> savePlannerEndpoints(
+    PlannerEndpoint? origin,
+    PlannerEndpoint? dest,
+  ) async {
+    _plannerState.saveLastEndpoints(origin, dest);
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> savePlannerSettings(PlannerSettings settings) async {
+    _plannerState.saveSettings(settings);
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> recordPlannerHistory(
+    PlannerEndpoint origin,
+    PlannerEndpoint dest, {
+    int? usedAtMs,
+  }) async {
+    _plannerState.addHistory(origin, dest, usedAtMs: usedAtMs);
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> clearPlannerHistory() async {
+    if (_plannerState.history.isEmpty) return;
+    _plannerState.clearHistory();
     notifyListeners();
     await _persist();
   }
@@ -307,11 +356,7 @@ class AppPreferencesController extends ChangeNotifier {
   /// origin/dest cleared, depart mode = 'now', fare profile = 'adult',
   /// ranking filter = 'fastest'.
   Future<void> resetPlannerDefaults() async {
-    _plannerOriginLabel = null;
-    _plannerDestLabel = null;
-    _plannerDepartMode = 'now';
-    _plannerFareProfile = 'adult';
-    _plannerRankingFilter = 'fastest';
+    _plannerState.resetDefaults();
     _plannerResetSeq++;
     notifyListeners();
     await _persist();

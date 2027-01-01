@@ -380,16 +380,37 @@ class JourneyReminderController extends ChangeNotifier {
     ReminderLocationSource? locationSource,
     ReminderNotifier? notifier,
     DateTime Function()? nowFn,
+    bool Function()? notificationsEnabledProvider,
   })  : _locationSource = locationSource,
         _notifier = notifier ?? DefaultInAppReminderNotifier(),
-        _nowFn = nowFn ?? DateTime.now;
+        _nowFn = nowFn ?? DateTime.now,
+        _notificationsEnabledProvider = notificationsEnabledProvider ?? _alwaysEnabled;
+
+  static bool _alwaysEnabled() => true;
 
   final ReminderLocationSource? _locationSource;
   final ReminderNotifier _notifier;
   final DateTime Function() _nowFn;
+  final bool Function() _notificationsEnabledProvider;
 
   JourneyReminderState _state = const JourneyReminderState();
   JourneyReminderState get state => _state;
+
+  List<String> get activeReminderLabels {
+    final labels = <String>[];
+    final stop = _state.alightingStopName?.trim() ?? '';
+    if (_state.isActive && stop.isNotEmpty) {
+      labels.add('落車：$stop');
+    }
+    final leave = _state.leaveByPlan;
+    if (leave != null) {
+      final t = leave.latestLeaveTime;
+      final hh = t.hour.toString().padLeft(2, '0');
+      final mm = t.minute.toString().padLeft(2, '0');
+      labels.add('出門：$hh:$mm');
+    }
+    return labels;
+  }
 
   StreamSubscription<ReminderPosition>? _posSub;
   Timer? _fallbackTimer;
@@ -507,16 +528,18 @@ class JourneyReminderController extends ChangeNotifier {
     final delay = alertTime.difference(_nowFn());
     final waitDuration = delay.isNegative ? Duration.zero : delay;
 
-    final mode = await _notifier.scheduleNotification(
-      ReminderAlert(
-        id: 'alighting:$journeyId',
-        title: 'Approaching $alightingStopName',
-        body: transferLabel ?? 'Prepare to alight soon.',
-        scheduledAt: alertTime,
-        mode: AlarmSchedulingMode.inexactFallback,
-        isAlighting: true,
-      ),
-    );
+    final mode = _notificationsEnabledProvider()
+        ? await _notifier.scheduleNotification(
+            ReminderAlert(
+              id: 'alighting:$journeyId',
+              title: 'Approaching $alightingStopName',
+              body: transferLabel ?? 'Prepare to alight soon.',
+              scheduledAt: alertTime,
+              mode: AlarmSchedulingMode.inexactFallback,
+              isAlighting: true,
+            ),
+          )
+        : AlarmSchedulingMode.inexactFallback;
 
     _emit(
       JourneyReminderState(
@@ -546,7 +569,9 @@ class JourneyReminderController extends ChangeNotifier {
 
     final distPart = distanceMeters != null ? ' (${distanceMeters.round()}m away)' : '';
     final msg = 'Prepare to alight at $stopName$distPart.';
-    await _notifier.triggerImmediate(title: 'Alight at $stopName', body: msg);
+    if (_notificationsEnabledProvider()) {
+      await _notifier.triggerImmediate(title: 'Alight at $stopName', body: msg);
+    }
     _emit(
       JourneyReminderState(
         status: ReminderStatus.triggered,
@@ -582,7 +607,9 @@ class JourneyReminderController extends ChangeNotifier {
     );
 
     AlarmSchedulingMode? alarmMode = plan.alarmMode;
-    if (scheduleNotification && !plan.preservedFromStale) {
+    if (scheduleNotification &&
+        !plan.preservedFromStale &&
+        _notificationsEnabledProvider()) {
       final perm = await _notifier.requestNotificationPermission();
       if (perm == ReminderPermissionResult.granted) {
         alarmMode = await _notifier.scheduleNotification(

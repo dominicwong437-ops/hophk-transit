@@ -71,6 +71,7 @@ class _HopHkAppState extends State<HopHkApp> {
   late final DisruptionCoordinator _disruptionCoordinator;
   late final TyphoonWarningService _typhoonWarningService;
   late final AppPreferencesController _preferences;
+  late final JourneyReminderController _reminderController;
   late final OfflineMapManager _offlineMapManager;
   late final OfflinePedGraphManager _offlinePedGraphManager;
   late final TransitRepository _repository;
@@ -100,6 +101,11 @@ class _HopHkAppState extends State<HopHkApp> {
     _typhoonWarningService =
         widget.typhoonWarningService ?? TyphoonWarningService();
     _preferences = widget.preferencesController ?? AppPreferencesController();
+    _reminderController = JourneyReminderController(
+      locationSource: const GeolocatorReminderLocationSource(),
+      notifier: const PlatformReminderNotifier(),
+      notificationsEnabledProvider: () => _preferences.notificationsEnabled,
+    );
     _offlineMapManager = widget.offlineMapManager ?? OfflineMapManager();
     _offlinePedGraphManager =
         widget.offlinePedGraphManager ?? OfflinePedGraphManager();
@@ -131,24 +137,28 @@ class _HopHkAppState extends State<HopHkApp> {
       if (widget.offlinePedGraphManager == null) {
         unawaited(
           _offlinePedGraphManager.initialize().then((_) {
-            if (_preferences.autoUpdateData &&
-                _offlinePedGraphManager.state.isReady &&
-                mounted) {
-              unawaited(_offlinePedGraphManager.checkAndUpdateIfNeeded());
+            if (_preferences.autoUpdateData && mounted) {
+              unawaited(
+                _offlinePedGraphManager.checkAndUpdateIfNeeded(
+                  allowInitialDownload: true,
+                ),
+              );
             }
           }),
         );
-      } else if (_preferences.autoUpdateData &&
-          _offlinePedGraphManager.state.isReady &&
-          mounted) {
-        unawaited(_offlinePedGraphManager.checkAndUpdateIfNeeded());
+      } else if (_preferences.autoUpdateData && mounted) {
+        unawaited(
+          _offlinePedGraphManager.checkAndUpdateIfNeeded(
+            allowInitialDownload: true,
+          ),
+        );
       }
       if (!mounted) return;
       setState(() => _ready = true);
 
       final isFixture = await _dbManager.isFixtureSeedActive();
-      if (isFixture && _preferences.autoUpdateData && mounted) {
-        unawaited(_runSeedAutoUpdate());
+      if (_preferences.autoUpdateData && mounted) {
+        unawaited(_runAutoUpdate(isFixture: isFixture));
       }
     } catch (e) {
       if (!mounted) return;
@@ -156,24 +166,30 @@ class _HopHkAppState extends State<HopHkApp> {
     }
   }
 
-  Future<void> _runSeedAutoUpdate() async {
+  Future<void> _runSeedAutoUpdate() => _runAutoUpdate(isFixture: true);
+
+  Future<void> _runAutoUpdate({required bool isFixture}) async {
     if (_seedAutoUpdating || !mounted) return;
-    setState(() {
-      _seedAutoUpdating = true;
-      _seedAutoUpdateError = null;
-    });
+    if (isFixture) {
+      setState(() {
+        _seedAutoUpdating = true;
+        _seedAutoUpdateError = null;
+      });
+    }
     try {
       final res = await _updateManager.checkAndApplyUpdate();
       if (!mounted) return;
       if (res.isSuccess) {
         setState(() {
-          _seedAutoUpdating = false;
-          _seedAutoUpdateError = null;
+          if (isFixture) {
+            _seedAutoUpdating = false;
+            _seedAutoUpdateError = null;
+          }
           if (res.status == UpdateStatus.updated) {
             _dbRevision++;
           }
         });
-      } else {
+      } else if (isFixture) {
         setState(() {
           _seedAutoUpdating = false;
           _seedAutoUpdateError = res.message;
@@ -181,10 +197,12 @@ class _HopHkAppState extends State<HopHkApp> {
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _seedAutoUpdating = false;
-        _seedAutoUpdateError = '$e';
-      });
+      if (isFixture) {
+        setState(() {
+          _seedAutoUpdating = false;
+          _seedAutoUpdateError = '$e';
+        });
+      }
     }
   }
 
@@ -234,6 +252,7 @@ class _HopHkAppState extends State<HopHkApp> {
 
   @override
   void dispose() {
+    _reminderController.dispose();
     if (widget.preferencesController == null) _preferences.dispose();
     if (widget.disruptionCoordinator == null) _disruptionCoordinator.dispose();
     if (widget.placeSearchService == null) _placeSearchService.dispose();
@@ -439,6 +458,7 @@ class _HopHkAppState extends State<HopHkApp> {
                                   offlineMapManager: _offlineMapManager,
                                   offlinePedGraphManager:
                                       _offlinePedGraphManager,
+                                  reminderController: _reminderController,
                                   onDataUpdated: () async {
                                     if (mounted) {
                                       setState(() => _dbRevision++);
@@ -458,6 +478,7 @@ class _HopHkAppState extends State<HopHkApp> {
                                   offlineMapManager: _offlineMapManager,
                                   offlinePedGraphManager:
                                       _offlinePedGraphManager,
+                                  reminderController: _reminderController,
                                   onDataUpdated: () async {
                                     if (mounted) {
                                       setState(() => _dbRevision++);
@@ -474,6 +495,7 @@ class _HopHkAppState extends State<HopHkApp> {
                             placeSearchService: _placeSearchService,
                             disruptionCoordinator: _disruptionCoordinator,
                             typhoonWarningService: _typhoonWarningService,
+                            reminderController: _reminderController,
                             externalOrigin: _plannerExternalOrigin,
                             externalDestination: _plannerExternalDestination,
                             externalOriginPlace: _plannerExternalOriginPlace,

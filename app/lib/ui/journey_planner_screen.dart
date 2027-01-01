@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/app_preferences.dart';
 import '../data/database_manager.dart';
 import '../data/models.dart';
+import '../data/planner_state.dart';
 import '../data/transit_repository.dart';
 import '../disruptions/disruption_coordinator.dart';
 import '../disruptions/disruption_models.dart';
@@ -38,6 +39,7 @@ import '../places/smart_search_utils.dart';
 import 'timeline_formatters.dart';
 import 'widgets/itinerary_card.dart';
 import 'widgets/operator_badge.dart';
+import 'widgets/ui_state_views.dart';
 import 'widgets/unified_place_stop_picker.dart';
 import 'widgets/walk_leg_map_sheet.dart';
 
@@ -179,7 +181,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   late DateTime _departureTime;
   bool _useCustomDeparture = false;
   double _walkSpeedMps = AppPreferencesController.defaultWalkSpeedMps;
-  bool _badWeather = false;
+  bool? _badWeatherOverride;
+  bool _restoredPlannerState = false;
   PlannerRankMode _rankMode = PlannerRankMode.fastest;
   final Set<String> _expandedSignatures = <String>{};
   final Map<String, String> _selectedFerryVariantBySig = <String, String>{};
@@ -298,12 +301,46 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     if (prefs != null && _walkSpeedMps != prefs.walkSpeedMps) {
       _walkSpeedMps = prefs.walkSpeedMps;
     }
+    if (!_restoredPlannerState && prefs != null) {
+      _restoredPlannerState = true;
+      final store = prefs.plannerState;
+      if (widget.externalOrigin == null &&
+          widget.initialOrigin == null &&
+          _origin == null &&
+          _originPlace == null &&
+          store.lastOrigin != null) {
+        _applyPlannerEndpoint(store.lastOrigin!, isOrigin: true);
+      }
+      if (widget.externalDestination == null &&
+          widget.initialDestination == null &&
+          _destination == null &&
+          _destinationPlace == null &&
+          store.lastDest != null) {
+        _applyPlannerEndpoint(store.lastDest!, isOrigin: false);
+      }
+      if (!_userOverrodeFareProfile) {
+        if (store.settings.fareProfile == 'joyYou') {
+          _fareProfile = FareProfile.joyYou;
+        } else if (store.settings.fareProfile == 'adult') {
+          _fareProfile = FareProfile.adult;
+        }
+      }
+      _rankMode = switch (store.settings.rankingMode) {
+        'cheapest' => PlannerRankMode.cheapest,
+        'fewestTransfers' => PlannerRankMode.fewestTransfers,
+        'leastWalking' => PlannerRankMode.leastWalking,
+        _ => PlannerRankMode.fastest,
+      };
+    }
     final largeOn = prefs?.largeTextMode ?? false;
     if (largeOn && !_lastLargeTextMode && !_userOverrodeFareProfile) {
       _fareProfile = FareProfile.joyYou;
     }
     _lastLargeTextMode = largeOn;
   }
+
+  bool get _effectiveBadWeather =>
+      _badWeatherOverride ?? _typhoonWarning.hasAnyAdvisory;
 
   bool get _isDepartNow => !_useCustomDeparture;
 
@@ -478,6 +515,103 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     );
   }
 
+  void _applyPlannerEndpoint(PlannerEndpoint ep, {required bool isOrigin}) {
+    if (ep.stopId != null && ep.stopId!.isNotEmpty && !ep.isGps) {
+      final stop = TransitStop(
+        stopUid: ep.stopId!,
+        operatorCode: ep.stopId!.split(':').first,
+        mode: '',
+        stopCode: ep.stopId!.split(':').last,
+        nameZh: ep.displayLabel,
+        nameEn: ep.displayLabel,
+        lat: ep.lat,
+        lon: ep.lng,
+      );
+      if (isOrigin) {
+        _origin = stop;
+        _originPlace = null;
+      } else {
+        _destination = stop;
+        _destinationPlace = null;
+      }
+      return;
+    }
+    final place = PlaceResult(
+      id: ep.isGps ? 'gps' : 'hist_${ep.lat}_${ep.lng}',
+      nameEn: ep.displayLabel,
+      nameZh: ep.displayLabel,
+      addressEn: '',
+      addressZh: '',
+      districtEn: '',
+      districtZh: '',
+      lat: ep.lat,
+      lon: ep.lng,
+      sourceId: ep.isGps ? 'gps' : 'history',
+      sourceLabel: ep.isGps ? 'GPS' : '最近規劃',
+    );
+    if (isOrigin) {
+      _origin = null;
+      _originPlace = place;
+    } else {
+      _destination = null;
+      _destinationPlace = place;
+    }
+  }
+
+  PlannerEndpoint? _toPlannerEndpoint({required bool isOrigin}) {
+    final stop = isOrigin ? _origin : _destination;
+    final place = isOrigin ? _originPlace : _destinationPlace;
+    if (stop != null) {
+      final label = stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn;
+      return PlannerEndpoint(
+        label: label,
+        lat: stop.lat,
+        lng: stop.lon,
+        isGps: false,
+        stopId: stop.stopUid,
+      );
+    }
+    if (place != null) {
+      final isGps = place.sourceId == 'gps' || place.id == 'gps';
+      return PlannerEndpoint(
+        label: isGps ? '目前位置' : place.displayName,
+        lat: place.lat,
+        lng: place.lon,
+        isGps: isGps,
+      );
+    }
+    return null;
+  }
+
+  void _persistPlannerSettings() {
+    final prefs = AppPreferencesScope.maybeOf(context);
+    if (prefs == null) return;
+    final rankingName = switch (_rankMode) {
+      PlannerRankMode.fastest => 'fastest',
+      PlannerRankMode.cheapest => 'cheapest',
+      PlannerRankMode.fewestTransfers => 'fewestTransfers',
+      PlannerRankMode.leastWalking => 'leastWalking',
+    };
+    unawaited(
+      prefs.savePlannerSettings(
+        PlannerSettings(
+          fareProfile: _fareProfile == FareProfile.joyYou ? 'joyYou' : 'adult',
+          departMode: _useCustomDeparture ? 'custom' : 'now',
+          rankingMode: rankingName,
+        ),
+      ),
+    );
+  }
+
+  void _applyHistoryEntry(PlannerHistoryEntry entry) {
+    setState(() {
+      _applyPlannerEndpoint(entry.origin, isOrigin: true);
+      _applyPlannerEndpoint(entry.dest, isOrigin: false);
+      _error = null;
+    });
+    unawaited(_planJourney());
+  }
+
   VenueAnchor? _resolveEndpointAnchor({required bool isOrigin}) {
     final stop = isOrigin ? _origin : _destination;
     final place = isOrigin ? _originPlace : _destinationPlace;
@@ -553,6 +687,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         pickedTime?.minute ?? _departureTime.minute,
       );
     });
+    _persistPlannerSettings();
     if (_resolveEndpointAnchor(isOrigin: true) != null &&
         _resolveEndpointAnchor(isOrigin: false) != null) {
       unawaited(_planJourney());
@@ -564,6 +699,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       _useCustomDeparture = false;
       _departureTime = _now();
     });
+    _persistPlannerSettings();
     if (_resolveEndpointAnchor(isOrigin: true) != null &&
         _resolveEndpointAnchor(isOrigin: false) != null) {
       unawaited(_planJourney());
@@ -604,7 +740,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         disruptionOverlay: _effectiveOverlay(snap),
         config: RoutingConfig(
           walkSpeedMps: _walkSpeedMps,
-          badWeather: _badWeather,
+          badWeather: _effectiveBadWeather,
         ),
       );
 
@@ -627,6 +763,13 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         _result = res;
         _planning = false;
       });
+      final prefs = AppPreferencesScope.maybeOf(context);
+      final origEp = _toPlannerEndpoint(isOrigin: true);
+      final destEp = _toPlannerEndpoint(isOrigin: false);
+      if (prefs != null && origEp != null && destEp != null) {
+        unawaited(prefs.savePlannerEndpoints(origEp, destEp));
+        unawaited(prefs.recordPlannerHistory(origEp, destEp));
+      }
 
       // Live ETA enrichment runs asynchronously after offline results render (never blocks!).
       if (widget.enableEtaEnrichment && res.itineraries.isNotEmpty) {
@@ -1003,6 +1146,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                     databaseManager: widget.databaseManager,
                     offlineMapManager: widget.offlineMapManager,
                     offlinePedGraphManager: widget.offlinePedGraphManager,
+                    reminderController: _reminderController,
                   ),
                 ),
               );
@@ -1056,53 +1200,73 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
               padding: EdgeInsets.symmetric(vertical: 28),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (result == null)
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.route_rounded,
-                      size: 20,
-                      color: Theme.of(context).brightness == Brightness.dark
-                          ? HopHkDarkTokens.accentTeal
-                          : HopHkTheme.accentTeal,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        '輸入起點及目的地即可規劃路線',
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: Theme.of(context).brightness == Brightness.dark
-                              ? HopHkDarkTokens.textSecondary
-                              : const Color(0xFF475569),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+          else if (result == null) ...[
+            const Card(
+              child: HopHkEmptyView(
+                icon: Icons.route_rounded,
+                title: '輸入起點及目的地即可規劃路線',
+                subtitle: '選擇起終點後按「規劃路線」，或點選下方最近紀錄',
               ),
-            )
+            ),
+            if (prefs != null && prefs.plannerState.history.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              _buildHistoryCard(prefs),
+            ],
+          ]
           else ...[
             if (result.itineraries.isEmpty)
               Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(18),
-                  child: Text(
-                    result.isTruncated
-                        ? '搜尋範圍已達上限，暫時未能找出合適的路線。請嘗試調整起點、目的地或出發時間。'
-                        : '暫時找不到合適的路線，請嘗試調整起點、目的地或出發時間。',
-                    style: TextStyle(
-                      color: Theme.of(context).brightness == Brightness.dark
-                          ? HopHkDarkTokens.textSecondary
-                          : const Color(0xFF475569),
-                    ),
-                  ),
+                child: HopHkEmptyView(
+                  icon: Icons.search_off_rounded,
+                  title: result.isTruncated ? '搜尋範圍已達上限' : '暫時找不到合適的路線',
+                  subtitle: '請嘗試調整起點、目的地或出發時間。',
                 ),
               )
             else ...[
+              if (result.truncation != null || result.isTruncated)
+                Container(
+                  key: const Key('planner_truncation_banner'),
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0xFF451A03)
+                        : const Color(0xFFFFF7ED),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? const Color(0xFFB45309)
+                          : const Color(0xFFFDBA74),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.info_outline_rounded,
+                        size: 16,
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFFFDE68A)
+                            : const Color(0xFF9A3412),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '搜尋已達上限，僅顯示部分路線',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Theme.of(context).brightness == Brightness.dark
+                                ? const Color(0xFFFDE68A)
+                                : const Color(0xFF9A3412),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               Wrap(
                 spacing: 8,
                 runSpacing: 4,
@@ -2193,6 +2357,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                         _fareProfile = next;
                         _userOverrodeFareProfile = true;
                       });
+                      _persistPlannerSettings();
                       if (_resolveEndpointAnchor(isOrigin: true) != null &&
                           _resolveEndpointAnchor(isOrigin: false) != null) {
                         unawaited(_planJourney());
@@ -2252,6 +2417,56 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 ),
               ),
             ),
+            const SizedBox(width: 8),
+            Tooltip(
+              message: _effectiveBadWeather
+                  ? '惡劣天氣模式已開啟（減少戶外步行）'
+                  : '惡劣天氣模式（減少戶外步行）',
+              child: Material(
+                color: _effectiveBadWeather
+                    ? (isDark
+                        ? HopHkDarkTokens.accentTeal.withValues(alpha: 0.2)
+                        : HopHkTheme.accentTeal.withValues(alpha: 0.14))
+                    : fieldBg,
+                borderRadius: BorderRadius.circular(10),
+                child: InkWell(
+                  key: const Key('planner_bad_weather_toggle'),
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () {
+                    setState(() {
+                      _badWeatherOverride = !_effectiveBadWeather;
+                    });
+                    if (_resolveEndpointAnchor(isOrigin: true) != null &&
+                        _resolveEndpointAnchor(isOrigin: false) != null) {
+                      unawaited(_planJourney());
+                    }
+                  },
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: _effectiveBadWeather
+                            ? (isDark
+                                ? HopHkDarkTokens.accentTeal
+                                : HopHkTheme.accentTeal)
+                            : borderColor,
+                      ),
+                    ),
+                    child: Icon(
+                      Icons.umbrella_rounded,
+                      size: 18,
+                      color: _effectiveBadWeather
+                          ? (isDark
+                              ? HopHkDarkTokens.accentTeal
+                              : HopHkTheme.accentTeal)
+                          : iconFg,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 10),
@@ -2291,37 +2506,119 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 isDark: isDark,
                 label: '最快',
                 selected: _rankMode == PlannerRankMode.fastest,
-                onTap: () => setState(() => _rankMode = PlannerRankMode.fastest),
+                onTap: () {
+                  setState(() => _rankMode = PlannerRankMode.fastest);
+                  _persistPlannerSettings();
+                },
               ),
               _buildRankSegment(
                 key: const Key('planner_rank_cheapest'),
                 isDark: isDark,
                 label: '最平',
                 selected: _rankMode == PlannerRankMode.cheapest,
-                onTap: () =>
-                    setState(() => _rankMode = PlannerRankMode.cheapest),
+                onTap: () {
+                  setState(() => _rankMode = PlannerRankMode.cheapest);
+                  _persistPlannerSettings();
+                },
               ),
               _buildRankSegment(
                 key: const Key('planner_rank_transfers'),
                 isDark: isDark,
                 label: '少轉車',
                 selected: _rankMode == PlannerRankMode.fewestTransfers,
-                onTap: () => setState(
-                  () => _rankMode = PlannerRankMode.fewestTransfers,
-                ),
+                onTap: () {
+                  setState(() => _rankMode = PlannerRankMode.fewestTransfers);
+                  _persistPlannerSettings();
+                },
               ),
               _buildRankSegment(
                 key: const Key('planner_rank_walk'),
                 isDark: isDark,
                 label: '少步行',
                 selected: _rankMode == PlannerRankMode.leastWalking,
-                onTap: () =>
-                    setState(() => _rankMode = PlannerRankMode.leastWalking),
+                onTap: () {
+                  setState(() => _rankMode = PlannerRankMode.leastWalking);
+                  _persistPlannerSettings();
+                },
               ),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildHistoryCard(AppPreferencesController prefs) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final history = prefs.plannerState.history.take(10).toList(growable: false);
+    final colors = HopHkColors.of(context);
+    return Card(
+      key: const Key('planner_history_list'),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Text(
+                  '最近規劃',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: colors.textSecondary,
+                  ),
+                ),
+                const Spacer(),
+                TextButton(
+                  key: const Key('planner_clear_history_button'),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: () => unawaited(prefs.clearPlannerHistory()),
+                  child: const Text('清除'),
+                ),
+              ],
+            ),
+            for (final entry in history)
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => _applyHistoryEntry(entry),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.history_rounded,
+                        size: 16,
+                        color: isDark
+                            ? HopHkDarkTokens.textSecondary
+                            : const Color(0xFF64748B),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${entry.origin.displayLabel} → ${entry.dest.displayLabel}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -3,23 +3,12 @@
 
 import 'dart:math' as math;
 
+import '../service/service_calendar.dart';
 import 'routing_models.dart';
 
 /// Parse HH:MM:SS or HH:MM into seconds since service-day midnight (supports >= 24:00:00).
-int? parseServiceSeconds(String? raw) {
-  if (raw == null) return null;
-  final s = raw.trim();
-  if (s.isEmpty) return null;
-  final parts = s.split(':');
-  if (parts.length < 2 || parts.length > 3) return null;
-  final h = int.tryParse(parts[0]);
-  final m = int.tryParse(parts[1]);
-  final sec = parts.length == 3 ? int.tryParse(parts[2]) : 0;
-  if (h == null || m == null || sec == null || h < 0 || m < 0 || m >= 60 || sec < 0 || sec >= 60) {
-    return null;
-  }
-  return h * 3600 + m * 60 + sec;
-}
+int? parseServiceSeconds(String? raw) =>
+    parseServiceTimeSec(raw, wrapEarlyMorning: false);
 
 String formatYyyymmdd(DateTime dt) {
   final y = dt.year.toString().padLeft(4, '0');
@@ -105,9 +94,7 @@ bool isWithinFirstLast({
     final first = parseServiceSeconds(r.firstTime);
     final last = parseServiceSeconds(r.lastTime);
     if (first == null || last == null) continue;
-    if (timeSec >= first && timeSec <= last) return true;
-    // Post-midnight service (e.g. 00:30 checked against 05:30–25:00)
-    if (last >= 86400 && (timeSec + 86400) >= first && (timeSec + 86400) <= last) {
+    if (isInServiceTimeWindow(timeSec: timeSec, startSec: first, endSec: last)) {
       return true;
     }
   }
@@ -141,8 +128,11 @@ List<String> _dayTypePriority(DateTime date, bool isPublicHoliday) {
     final start = parseServiceSeconds(f.startTime);
     final end = parseServiceSeconds(f.endTime);
     if (start == null || end == null) continue;
-    final inWindow = (timeSec >= start && timeSec <= end) ||
-        (end >= 86400 && (timeSec + 86400) >= start && (timeSec + 86400) <= end);
+    final inWindow = isInServiceTimeWindow(
+      timeSec: timeSec,
+      startSec: start,
+      endSec: end,
+    );
     if (inWindow) {
       if (bestHeadway == null || f.headwaySec < bestHeadway) {
         bestHeadway = f.headwaySec;
@@ -172,8 +162,11 @@ List<String> _dayTypePriority(DateTime date, bool isPublicHoliday) {
     final start = parseServiceSeconds(f.startTime);
     final end = parseServiceSeconds(f.endTime);
     if (start == null || end == null) continue;
-    final inWindow = (timeSec >= start && timeSec <= end) ||
-        (end >= 86400 && (timeSec + 86400) >= start && (timeSec + 86400) <= end);
+    final inWindow = isInServiceTimeWindow(
+      timeSec: timeSec,
+      startSec: start,
+      endSec: end,
+    );
     if (inWindow) {
       if (bestHeadway == null || f.headwaySec < bestHeadway) {
         bestHeadway = f.headwaySec;
@@ -257,8 +250,11 @@ int? modeTypicalHeadwaySec({
     final start = parseServiceSeconds(f.startTime);
     final end = parseServiceSeconds(f.endTime);
     if (start == null || end == null) continue;
-    final inWindow = (timeSec >= start && timeSec <= end) ||
-        (end >= 86400 && (timeSec + 86400) >= start && (timeSec + 86400) <= end);
+    final inWindow = isInServiceTimeWindow(
+      timeSec: timeSec,
+      startSec: start,
+      endSec: end,
+    );
     if (inWindow) {
       if (bestHeadway == null || f.headwaySec < bestHeadway) {
         bestHeadway = f.headwaySec;

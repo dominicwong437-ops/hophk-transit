@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../routing/ferry_variant_logic.dart';
+import '../itinerary_presenter.dart';
 import '../theme/hophk_theme.dart';
+import '../timeline_formatters.dart';
+import 'operator_badge.dart';
 
 /// Single-source resolved clocks for an itinerary transit leg (PLAN-11).
 class LegTimelineClocks {
@@ -60,6 +63,7 @@ class ItineraryBarSegment {
     this.label,
     this.foregroundColor,
     this.icon,
+    this.modePictogram,
   });
 
   final int durationSec;
@@ -69,9 +73,21 @@ class ItineraryBarSegment {
   final String? label;
   final Color? foregroundColor;
   final IconData? icon;
+  final TransitModePictogram? modePictogram;
+
+  factory ItineraryBarSegment.fromViewModel(ItinerarySegmentViewModel vm) {
+    return ItineraryBarSegment(
+      durationSec: vm.durationSec,
+      color: vm.color,
+      foregroundColor: vm.foregroundColor,
+      isWalk: vm.isWalk,
+      label: vm.label,
+      modePictogram: vm.pictogram,
+    );
+  }
 }
 
-/// Timeline node/leg model for expanded itinerary cards (S24-Fix-1c).
+/// Timeline node/leg model for expanded itinerary cards (Batch 2A unified anatomy).
 class ItineraryTimelineLeg {
   const ItineraryTimelineLeg({
     required this.startTimeLabel,
@@ -87,7 +103,7 @@ class ItineraryTimelineLeg {
     this.stopCount,
     this.nextDeparturesLabel,
     this.etaPills = const [],
-    this.etaPrefix = 'ETA',
+    this.etaPrefix = '',
     this.platformLabel,
     this.sectionFareNote,
     this.walkHint,
@@ -95,13 +111,54 @@ class ItineraryTimelineLeg {
     this.onTapStops,
     this.onTapWalk,
     this.modeIcon,
+    this.modePictogram,
     this.badgeForegroundColor,
     this.statusTone,
     this.transferLabel,
     this.inlineWidget,
     this.arriveStopTimeLabel,
     this.waitDurationLabel,
+    this.departureSource,
+    this.departureLabel,
+    this.extraSlotText,
+    this.walkFacilityTags = const [],
   });
+
+  factory ItineraryTimelineLeg.fromViewModel(
+    LegViewModel vm, {
+    VoidCallback? onTapStops,
+    VoidCallback? onTapWalk,
+    Widget? inlineWidget,
+  }) {
+    return ItineraryTimelineLeg(
+      startTimeLabel: vm.startTimeLabel,
+      endTimeLabel: vm.endTimeLabel,
+      arriveStopTimeLabel: vm.arriveStopTimeLabel,
+      color: vm.color,
+      badgeForegroundColor: vm.foregroundColor,
+      isWalk: vm.isWalk,
+      badgeLabel: vm.badgeLabel,
+      fareLabel: vm.fareLabel,
+      directionLabel: vm.directionLabel,
+      durationLabel: vm.durationLabel,
+      fromStopName: vm.fromStopName,
+      toStopName: vm.toStopName,
+      stopCount: vm.stopCount,
+      platformLabel: vm.platformLabel,
+      sectionFareNote: vm.sectionFareNote,
+      transferLabel: vm.transferLabel,
+      isTight: vm.isTight,
+      modePictogram: vm.pictogram,
+      statusTone: vm.statusTone,
+      departureSource: vm.departureSource,
+      departureLabel: vm.departureLabel,
+      extraSlotText: vm.extraSlotText,
+      walkFacilityTags: vm.walkFacilityTags,
+      onTapStops: onTapStops,
+      onTapWalk: onTapWalk,
+      inlineWidget: inlineWidget,
+    );
+  }
 
   final String startTimeLabel;
   final String endTimeLabel;
@@ -115,11 +172,7 @@ class ItineraryTimelineLeg {
   final String toStopName;
   final int? stopCount;
   final String? nextDeparturesLabel;
-
-  /// Compact rounded ETA / schedule pills (e.g. `["3'", "6'", "9'"]` or `["10:46", "10:50"]`).
   final List<String> etaPills;
-
-  /// Label preceding [etaPills] (`'ETA'` for live countdowns, `'班次'` for timetable/custom).
   final String etaPrefix;
 
   /// Optional real live platform label (e.g. `'2 號月台'`); NEVER hardcoded.
@@ -131,11 +184,16 @@ class ItineraryTimelineLeg {
   final VoidCallback? onTapStops;
   final VoidCallback? onTapWalk;
   final IconData? modeIcon;
+  final TransitModePictogram? modePictogram;
   final Color? badgeForegroundColor;
   final ServiceStatusTone? statusTone;
   final String? transferLabel;
   final String? arriveStopTimeLabel;
   final String? waitDurationLabel;
+  final DepartureSource? departureSource;
+  final String? departureLabel;
+  final String? extraSlotText;
+  final List<WalkFacilityTag> walkFacilityTags;
 
   /// Optional inline widget (e.g. interactive `ferry_variant_selector` directly inside a ferry leg).
   final Widget? inlineWidget;
@@ -287,6 +345,67 @@ class ItineraryCard extends StatelessWidget {
     this.selectedFerryVariantId,
     this.onSelectFerryVariant,
   });
+
+  factory ItineraryCard.fromViewModel({
+    Key? key,
+    required ItineraryViewModel viewModel,
+    required bool expanded,
+    required VoidCallback onToggleExpanded,
+    VoidCallback? Function(LegViewModel leg)? legTapStopsBuilder,
+    VoidCallback? Function(LegViewModel leg)? legTapWalkBuilder,
+    Widget? Function(LegViewModel leg)? legInlineWidgetBuilder,
+    VoidCallback? onRefreshEta,
+    VoidCallback? onSetAlightingReminder,
+    VoidCallback? onSetLeaveByReminder,
+    Key alightingButtonKey = const Key('itinerary_alighting_reminder_button'),
+    Key leaveByButtonKey = const Key('itinerary_leave_by_reminder_button'),
+    List<Widget> extraExpandedChildren = const [],
+    List<FerryVariantOption> ferryVariants = const [],
+    String? selectedFerryVariantId,
+    ValueChanged<FerryVariantOption>? onSelectFerryVariant,
+  }) {
+    return ItineraryCard(
+      key: key,
+      totalMinutes: viewModel.totalMinutes,
+      arrivalClockLabel: viewModel.arrivalClockLabel,
+      departureClockLabel: viewModel.departureClockLabel,
+      originLabel: viewModel.originLabel,
+      destinationLabel: viewModel.destinationLabel,
+      summaryLineOverride: viewModel.summaryLine,
+      fareLabel: viewModel.fareLabel,
+      isFastest: viewModel.isFastest,
+      isCheapest: viewModel.isCheapest,
+      hasSectionFare: viewModel.hasSectionFare,
+      hasBbiDiscount: viewModel.hasBbiDiscount,
+      segments: [
+        for (final s in viewModel.segments) ItineraryBarSegment.fromViewModel(s),
+      ],
+      statusTone: viewModel.statusTone,
+      countdownLabel: viewModel.countdownLabel,
+      boardingStopName: viewModel.boardingStopName,
+      transferCount: viewModel.transferCount,
+      expanded: expanded,
+      onToggleExpanded: onToggleExpanded,
+      timelineLegs: [
+        for (final l in viewModel.legs)
+          ItineraryTimelineLeg.fromViewModel(
+            l,
+            onTapStops: legTapStopsBuilder?.call(l),
+            onTapWalk: legTapWalkBuilder?.call(l),
+            inlineWidget: legInlineWidgetBuilder?.call(l),
+          ),
+      ],
+      onRefreshEta: onRefreshEta,
+      onSetAlightingReminder: onSetAlightingReminder,
+      onSetLeaveByReminder: onSetLeaveByReminder,
+      alightingButtonKey: alightingButtonKey,
+      leaveByButtonKey: leaveByButtonKey,
+      extraExpandedChildren: extraExpandedChildren,
+      ferryVariants: ferryVariants,
+      selectedFerryVariantId: selectedFerryVariantId,
+      onSelectFerryVariant: onSelectFerryVariant,
+    );
+  }
 
   final int totalMinutes;
   final String arrivalClockLabel;
@@ -560,7 +679,7 @@ class ItineraryCard extends StatelessWidget {
                           onPressed: onRefreshEta,
                           icon: const Icon(Icons.refresh_rounded, size: 15),
                           label: const Text(
-                            '更新班次',
+                            '更新',
                             style: TextStyle(fontSize: 12),
                           ),
                           style: TextButton.styleFrom(
@@ -576,7 +695,7 @@ class ItineraryCard extends StatelessWidget {
                             size: 15,
                           ),
                           label: const Text(
-                            '落車提醒',
+                            '落車',
                             style: TextStyle(fontSize: 12),
                           ),
                           style: OutlinedButton.styleFrom(
@@ -590,7 +709,7 @@ class ItineraryCard extends StatelessWidget {
                           onPressed: onSetLeaveByReminder,
                           icon: const Icon(Icons.schedule_outlined, size: 15),
                           label: const Text(
-                            '出門提醒',
+                            '出門',
                             style: TextStyle(fontSize: 12),
                           ),
                           style: OutlinedButton.styleFrom(
@@ -678,7 +797,7 @@ class _CompactLegStrip extends StatelessWidget {
                   ),
                   const SizedBox(width: 1),
                   Text(
-                    "${(seg.durationSec / 60).round().clamp(1, 180)}'",
+                    formatLegDuration(seg.durationSec),
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -696,18 +815,10 @@ class _CompactLegStrip extends StatelessWidget {
   }
 
   Widget _buildTransitPill(ItineraryBarSegment seg) {
-    final mins = (seg.durationSec / 60).round().clamp(1, 300);
+    final durLabel = formatLegDuration(seg.durationSec);
     final fg = seg.foregroundColor ?? Colors.white;
     final cleanLabel = seg.label?.trim() ?? '';
-    final String pillText;
-    if (seg.isFerry) {
-      // Ferry pill: `[ferry icon] 35'` (NO operator name text)
-      pillText = "$mins'";
-    } else if (cleanLabel.isNotEmpty) {
-      pillText = "$cleanLabel · $mins'";
-    } else {
-      pillText = "$mins'";
-    }
+    final String pillText = cleanLabel.isNotEmpty ? '$cleanLabel · $durLabel' : durLabel;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
@@ -717,14 +828,18 @@ class _CompactLegStrip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            seg.icon ??
-                (seg.isFerry
-                    ? Icons.directions_boat_rounded
-                    : Icons.directions_bus_rounded),
-            size: 13,
-            color: fg,
-          ),
+          if (seg.modePictogram != null)
+            TransitModeIcon(
+              mode: seg.modePictogram!,
+              color: fg,
+              size: 13,
+            )
+          else
+            Icon(
+              seg.icon ?? Icons.directions_bus_rounded,
+              size: 13,
+              color: fg,
+            ),
           const SizedBox(width: 4),
           Text(
             pillText,
@@ -952,6 +1067,24 @@ class _TimelineLegRow extends StatelessWidget {
                             ),
                           ),
                         ),
+                        if (leg.walkFacilityTags.isNotEmpty) ...[
+                          const SizedBox(width: 4),
+                          for (final tag in leg.walkFacilityTags)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 4),
+                              child: Tooltip(
+                                message: tag.label,
+                                child: Semantics(
+                                  label: tag.label,
+                                  child: Icon(
+                                    tag.icon,
+                                    size: 14,
+                                    color: p.textMuted,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
                         if (leg.onTapWalk != null) ...[
                           const SizedBox(width: 2),
                           Icon(
@@ -964,11 +1097,36 @@ class _TimelineLegRow extends StatelessWidget {
                     ),
                     if (leg.isTight) ...[
                       const SizedBox(height: 3),
-                      _TagPill(
+                      Container(
                         key: const Key('timeline_tight_badge'),
-                        label: '時間緊迫',
-                        bg: p.amberBg,
-                        fg: p.amberFg,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: p.amberBg,
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              size: 12,
+                              color: p.amberFg,
+                            ),
+                            const SizedBox(width: 2),
+                            Text(
+                              '緊迫',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: p.amberFg,
+                                height: 1.1,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ],
@@ -1059,7 +1217,9 @@ class _TimelineLegRow extends StatelessWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    leg.fromStopName,
+                    cleanPlatform.isNotEmpty
+                        ? '${leg.fromStopName}（$cleanPlatform）'
+                        : leg.fromStopName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -1090,184 +1250,252 @@ class _TimelineLegRow extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 10),
-                  // Right column: uniform transit segment
+                  // Right column: unified 4-row anatomy for all 7 transit modes
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 6),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                  // Row 1: Tappable official-color pill + 往 <headsign> + optional real platform + tappable · N 站 ›
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      InkWell(
-                        key: Key('timeline_route_badge_$legIndex'),
-                        borderRadius: BorderRadius.circular(7),
-                        onTap: leg.onTapStops,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: leg.color,
-                            borderRadius: BorderRadius.circular(7),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
+                          // Row 2: [pictogram route] 往 方向  N 站 · M 分 ›  [⚠ 緊迫]  $X.X
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Icon(icon, size: 13, color: badgeFg),
-                              const SizedBox(width: 4),
-                              Text(
-                                leg.badgeLabel,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  color: badgeFg,
-                                  height: 1.1,
+                              Expanded(
+                                child: Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    InkWell(
+                                      key: Key('timeline_route_badge_$legIndex'),
+                                      borderRadius: BorderRadius.circular(7),
+                                      onTap: leg.onTapStops,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: leg.color,
+                                          borderRadius: BorderRadius.circular(7),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if (leg.modePictogram != null)
+                                              TransitModeIcon(
+                                                mode: leg.modePictogram!,
+                                                color: badgeFg,
+                                                size: 13,
+                                              )
+                                            else
+                                              Icon(icon, size: 13, color: badgeFg),
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              leg.badgeLabel,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w800,
+                                                color: badgeFg,
+                                                height: 1.1,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      leg.directionLabel,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: p.textPrimary,
+                                      ),
+                                    ),
+                                    if (leg.stopCount != null ||
+                                        leg.durationLabel.trim().isNotEmpty)
+                                      InkWell(
+                                        onTap: leg.onTapStops,
+                                        child: Text(
+                                          '${[
+                                            if (leg.stopCount != null)
+                                              '${leg.stopCount} 站',
+                                            if (leg.durationLabel.trim().isNotEmpty)
+                                              leg.durationLabel.trim(),
+                                          ].join(' · ')} ›',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: p.accentInk,
+                                          ),
+                                        ),
+                                      ),
+                                    if (leg.isTight)
+                                      Container(
+                                        key: const Key('timeline_tight_badge'),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: p.amberBg,
+                                          borderRadius: BorderRadius.circular(5),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.warning_amber_rounded,
+                                              size: 12,
+                                              color: p.amberFg,
+                                            ),
+                                            const SizedBox(width: 2),
+                                            Text(
+                                              '緊迫',
+                                              style: TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: p.amberFg,
+                                                height: 1.1,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ),
+                              if (leg.fareLabel.isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                Text(
+                                  leg.fareLabel,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: p.textPrimary,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
-                        ),
-                      ),
-                      Text(
-                        leg.directionLabel,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: p.textPrimary,
-                        ),
-                      ),
-                      if (cleanPlatform.isNotEmpty)
-                        Text(
-                          '· $cleanPlatform',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: p.textSecondary,
-                          ),
-                        ),
-                      if (leg.stopCount != null)
-                        InkWell(
-                          onTap: leg.onTapStops,
-                          child: Text(
-                            '· ${leg.stopCount} 站 ›',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: p.accentInk,
+                          // Row 3: [sensors|schedule icon] departureLabel
+                          if (leg.departureLabel != null &&
+                              leg.departureLabel!.trim().isNotEmpty) ...[
+                            const SizedBox(height: 5),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  leg.departureSource == DepartureSource.live
+                                      ? Icons.sensors_rounded
+                                      : Icons.schedule_rounded,
+                                  size: 13,
+                                  color: leg.departureSource ==
+                                          DepartureSource.live
+                                      ? p.accentTeal
+                                      : p.textMuted,
+                                ),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    leg.departureLabel!.trim(),
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: leg.departureSource ==
+                                              DepartureSource.live
+                                          ? (p.isDark
+                                              ? const Color(0xFFCCFBF1)
+                                              : HopHkTheme.primaryInk)
+                                          : p.nextDepText,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ),
-                        ),
-                      if (leg.isTight)
-                        _TagPill(
-                          key: const Key('timeline_tight_badge'),
-                          label: '時間緊迫',
-                          bg: p.amberBg,
-                          fg: p.amberFg,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  // Row 2: <boarding stop> → <alighting stop> + right-aligned leg fare
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${leg.fromStopName} → ${leg.toStopName}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: p.textSecondary,
-                          ),
-                        ),
-                      ),
-                      if (leg.fareLabel.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        Text(
-                          leg.fareLabel,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: p.textPrimary,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  // Inline ferry variant selector (when embedded inside a ferry leg)
-                  if (leg.inlineWidget != null) ...[
-                    const SizedBox(height: 6),
-                    leg.inlineWidget!,
-                  ],
-                  // Row 3: Compact ETA/schedule pill strip OR fallback ladder text
-                  if (leg.etaPills.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          leg.etaPrefix,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: p.textMuted,
-                          ),
-                        ),
-                        for (var idx = 0; idx < leg.etaPills.length; idx++)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
+                          ] else if (leg.etaPills.isNotEmpty) ...[
+                            const SizedBox(height: 5),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.sensors_rounded,
+                                  size: 13,
+                                  color: p.accentTeal,
+                                ),
+                                for (var idx = 0; idx < leg.etaPills.length; idx++)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: idx == 0
+                                          ? p.accentTealBg
+                                          : p.subtleFill,
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: idx == 0 ? p.accentTeal : p.border,
+                                        width: 0.8,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      leg.etaPills[idx],
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: idx == 0
+                                            ? (p.isDark
+                                                ? const Color(0xFFCCFBF1)
+                                                : HopHkTheme.primaryInk)
+                                            : p.textPrimary,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
-                            decoration: BoxDecoration(
-                              color: idx == 0 && leg.etaPrefix == 'ETA'
-                                  ? p.accentTealBg
-                                  : p.subtleFill,
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(
-                                color: idx == 0 && leg.etaPrefix == 'ETA'
-                                    ? p.accentTeal
-                                    : p.border,
-                                width: 0.8,
-                              ),
-                            ),
-                            child: Text(
-                              leg.etaPills[idx],
+                          ] else if (leg.nextDeparturesLabel != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              leg.nextDeparturesLabel!,
                               style: TextStyle(
                                 fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: idx == 0 && leg.etaPrefix == 'ETA'
-                                    ? (p.isDark
-                                        ? const Color(0xFFCCFBF1)
-                                        : HopHkTheme.primaryInk)
-                                    : p.textPrimary,
+                                fontWeight: FontWeight.w600,
+                                color: p.nextDepText,
                                 fontFeatures: const [
                                   FontFeature.tabularFigures(),
                                 ],
                               ),
                             ),
-                          ),
-                      ],
-                    ),
-                  ] else if (leg.nextDeparturesLabel != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      leg.nextDeparturesLabel!,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: p.nextDepText,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
+                          ],
+                          if (leg.extraSlotText != null &&
+                              leg.extraSlotText!.trim().isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              leg.extraSlotText!.trim(),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: p.textSecondary,
+                              ),
+                            ),
+                          ],
+                          if (leg.inlineWidget != null) ...[
+                            const SizedBox(height: 6),
+                            leg.inlineWidget!,
+                          ],
                   if (leg.sectionFareNote != null) ...[
                     const SizedBox(height: 4),
                     Text(

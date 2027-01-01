@@ -19,7 +19,6 @@ import 'reminders/journey_reminder_service.dart';
 import 'ui/favourites_placeholder_screen.dart';
 import 'ui/home_map_first_screen.dart';
 import 'ui/journey_planner_screen.dart';
-import 'ui/nearby_map_screen.dart';
 import 'ui/route_search_screen.dart';
 import 'ui/settings_screen.dart';
 import 'ui/theme/hophk_theme.dart';

@@ -8,7 +8,7 @@ import 'package:hophk_transit/data/transit_repository.dart';
 import 'package:hophk_transit/eta/eta_coordinator.dart';
 import 'package:hophk_transit/routing/routing.dart';
 import 'package:hophk_transit/ui/journey_planner_screen.dart';
-import 'package:hophk_transit/ui/nearby_map_screen.dart';
+import 'package:hophk_transit/map/stop_clusterer.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';

@@ -21,7 +21,6 @@ import 'package:hophk_transit/data/transit_repository.dart';
 import 'package:hophk_transit/eta/eta_coordinator.dart';
 import 'package:hophk_transit/map/location_provider.dart';
 import 'package:hophk_transit/map/stop_clusterer.dart';
-import 'package:hophk_transit/ui/nearby_map_screen.dart';
 import 'package:hophk_transit/ui/route_detail_screen.dart';
 import 'package:hophk_transit/ui/theme.dart';
 
@@ -467,106 +466,6 @@ void main() {
   });
 
   group('NearbyMapScreen offline widget tests', () {
-    testWidgets('Renders offline grid, OSM attribution, mode filter, pole detail sheet, and Planner/ETA actions', (tester) async {
-      tester.view.physicalSize = const Size(412, 860);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      final fakeTiles = _OfflineFailingTileProvider();
-      final fakeLoc = _FakeLocationProvider(
-        const LocationResult(
-          status: LocationOutcomeStatus.denied,
-          message: 'Location permission denied. Using Hong Kong centre instead.',
-        ),
-      );
-      final mockEtaClient = MockClient((_) async => http.Response('offline', 500));
-      final etaCoordinator = EtaCoordinator(httpClient: mockEtaClient);
-      addTearDown(etaCoordinator.dispose);
-
-      TransitStop? pickedOrigin;
-      TransitStop? pickedDest;
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: HopHkTheme.lightTheme(),
-          home: NearbyMapScreen(
-            repository: repo,
-            etaCoordinator: etaCoordinator,
-            locationProvider: fakeLoc,
-            tileProvider: fakeTiles,
-            initialCenter: const LatLng(22.2820, 114.1588), // Central
-            initialZoom: 16.0,
-            nearbyRadiusMeters: 1200,
-            onSetPlannerOrigin: (s) => pickedOrigin = s,
-            onSetPlannerDestination: (s) => pickedDest = s,
-          ),
-        ),
-      );
-      await _settle(tester);
-
-      // Location permission MUST NOT be requested until user taps GPS button.
-      expect(fakeLoc.callCount, equals(0));
-      // OSM attribution is visible even offline.
-      expect(find.textContaining('OpenStreetMap'), findsOneWidget);
-      // Exact poles label at zoom 16.
-      expect(find.textContaining('Exact poles'), findsOneWidget);
-      // Nearby list populated with Central poles (non-color-only mode suffixes).
-      expect(find.textContaining('[FERRY]'), findsWidgets);
-      expect(find.textContaining('[MTR]'), findsWidgets);
-
-      // Filter to FERRY only (scroll horizontal chip list to reveal Ferry chip).
-      await tester.drag(
-        find.byKey(const Key('nearby_mode_chip_ALL')),
-        const Offset(-500, 0),
-      );
-      await _settle(tester);
-      await tester.tap(find.byKey(const Key('nearby_mode_chip_FERRY')));
-      await _settle(tester);
-      expect(find.byKey(const Key('nearby_stop_tile_FERRY:S7')), findsOneWidget);
-      expect(find.byKey(const Key('nearby_stop_tile_MTR:CEN')), findsNothing);
-
-      // Tap FERRY:S7 pole tile -> opens bottom sheet with disambiguator, Set Origin/Dest, serving routes.
-      await tester.tap(find.byKey(const Key('nearby_stop_tile_FERRY:S7')));
-      await _settle(tester);
-      expect(find.byKey(const Key('pole_detail_card_FERRY:S7')), findsOneWidget);
-      expect(find.byKey(const Key('pole_set_origin_FERRY:S7')), findsOneWidget);
-      expect(find.byKey(const Key('pole_set_dest_FERRY:S7')), findsOneWidget);
-
-      // Tap Set Origin callback.
-      await tester.tap(find.byKey(const Key('pole_set_origin_FERRY:S7')));
-      await _settle(tester);
-      expect(pickedOrigin?.stopUid, equals('FERRY:S7'));
-
-      // Reopen pole sheet and tap Set Dest callback.
-      await tester.tap(find.byKey(const Key('nearby_stop_tile_FERRY:S7')));
-      await _settle(tester);
-      await tester.tap(find.byKey(const Key('pole_set_dest_FERRY:S7')));
-      await _settle(tester);
-      expect(pickedDest?.stopUid, equals('FERRY:S7'));
-
-      // Reopen pole sheet and tap a serving route badge to open unified RouteDetailScreen.
-      await tester.tap(find.byKey(const Key('nearby_stop_tile_FERRY:S7')));
-      await _settle(tester);
-      final routeBadge = find.byKey(
-        const Key('pole_route_eta_FERRY:S7_FERRY:SF:O:1'),
-      );
-      expect(routeBadge, findsOneWidget);
-      await tester.tap(routeBadge);
-      await _settle(tester);
-      expect(find.byType(RouteDetailScreen), findsOneWidget);
-
-      // Navigate back and test permission-denied GPS button fallback.
-      await tester.pageBack();
-      await tester.pump(const Duration(milliseconds: 400));
-      await _settle(tester);
-      await tester.tap(find.byKey(const Key('nearby_gps_button')));
-      await _settle(tester);
-      expect(fakeLoc.callCount, equals(1));
-      expect(find.byKey(const Key('nearby_status_banner')), findsOneWidget);
-      expect(find.textContaining('Location permission denied'), findsOneWidget);
-    });
-
     test('AndroidManifest declares foreground-only location (no background location)', () {
       final manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
       expect(manifest, contains('ACCESS_COARSE_LOCATION'));

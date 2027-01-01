@@ -26,7 +26,6 @@ import 'package:hophk_transit/places/place_models.dart';
 import 'package:hophk_transit/places/place_search_service.dart';
 import 'package:hophk_transit/routing/walk_model.dart';
 import 'package:hophk_transit/ui/journey_planner_screen.dart';
-import 'package:hophk_transit/ui/nearby_map_screen.dart';
 import 'package:hophk_transit/ui/theme.dart';
 
 const String _sampleLandsdJson = '''
@@ -437,62 +436,5 @@ void main() {
       );
     });
 
-    testWidgets('NearbyMapScreen search jumps to selected Place, shows PLACE marker, sheet, and fires Set Origin callback', (tester) async {
-      tester.view.physicalSize = const Size(412, 860);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      final placeSvc = PlaceSearchService(
-        httpClient: MockClient((req) async {
-          if (req.url.host == 'www.map.gov.hk') {
-            return http.Response.bytes(utf8.encode(_sampleLandsdJson), 200);
-          }
-          return http.Response.bytes(utf8.encode(_sampleAlsJson), 200);
-        }),
-        debounceDuration: const Duration(milliseconds: 300),
-      );
-      addTearDown(placeSvc.dispose);
-      final etaCoord = EtaCoordinator(httpClient: MockClient((_) async => http.Response('err', 500)));
-      addTearDown(etaCoord.dispose);
-
-      PlaceResult? handedOffOrigin;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: HopHkTheme.lightTheme(),
-          home: NearbyMapScreen(
-            repository: repo,
-            etaCoordinator: etaCoord,
-            placeSearchService: placeSvc,
-            tileProvider: _OfflineTileProvider(),
-            initialCenter: const LatLng(22.2820, 114.1588),
-            initialZoom: 14.0,
-            onSetPlannerOrigin: (_) {},
-            onSetPlannerDestination: (_) {},
-            onSetPlannerOriginPlace: (p) => handedOffOrigin = p,
-            onSetPlannerDestinationPlace: (_) {},
-          ),
-        ),
-      );
-      await _settle(tester, ticks: 4);
-
-      await tester.tap(find.byKey(const Key('nearby_search_button')));
-      await _settle(tester, ticks: 4);
-      await tester.enterText(find.byKey(const Key('stop_picker_search_field')), 'IFC');
-      await tester.pump(const Duration(milliseconds: 420));
-      await _settle(tester, ticks: 5);
-
-      final ifcTile = find.byKey(const Key('picker_place_tile_als:3432516207T20050430'));
-      await tester.ensureVisible(ifcTile);
-      await tester.tap(ifcTile);
-      await _settle(tester, ticks: 5);
-
-      // Place detail sheet opens with Set Origin button and attribution.
-      expect(find.byKey(const Key('nearby_place_set_origin')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('nearby_place_set_origin')));
-      await _settle(tester, ticks: 4);
-      expect(handedOffOrigin?.nameEn, equals('IFC MALL'));
-      expect(find.byKey(const Key('nearby_selected_place_marker')), findsOneWidget);
-    });
   });
 }

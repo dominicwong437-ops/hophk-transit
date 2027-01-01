@@ -108,6 +108,7 @@ class _FakeBatchCRepo extends TransitRepository {
     String? modeFilter,
     int limit = 80,
     bool includeRoutes = true,
+    bool excludeTerminating = false,
   }) async {
     return const [
       NearbyStopInfo(
@@ -347,12 +348,6 @@ void main() {
       expect(find.textContaining('樂悠卡'), findsNothing);
     });
 
-    test('NearbyMapScreen wires stripConcessionParenthetical on pole card', () {
-      final src = File('lib/ui/nearby_map_screen.dart').readAsStringSync();
-      expect(src.contains('stripConcessionParenthetical(s.nameZh)'), isTrue);
-      expect(src.contains('stripConcessionParenthetical('), isTrue);
-    });
-
     test('JourneyPlannerScreen wires stripConcessionParenthetical in _zhStopLabel', () {
       final src = File('lib/ui/journey_planner_screen.dart').readAsStringSync();
       expect(src.contains('stripConcessionParenthetical(raw)'), isTrue);
@@ -360,10 +355,9 @@ void main() {
   });
 
   group('BATCH C — Item 3: Force LIGHT Basemap on All 4 Map Surfaces', () {
-    test('All 4 map surfaces use HopHkOfflineVectorLayer forced light basemap', () {
+    test('All 3 map surfaces use HopHkOfflineVectorLayer forced light basemap', () {
       const files = [
         'lib/ui/home_map_first_screen.dart',
-        'lib/ui/nearby_map_screen.dart',
         'lib/ui/widgets/route_shape_map_card.dart',
         'lib/ui/widgets/walk_leg_map_sheet.dart',
       ];

@@ -33,7 +33,7 @@ void main() {
           minEtaMinutes: 3,
           estimatedWaitMinutes: 5,
         ),
-        '下個班次 4 · 9 · 14 分鐘',
+        '4 · 9 · 14 分',
       );
 
       // State 2: custom departure suppresses live ETAs (copy removed in BATCH F).
@@ -58,7 +58,7 @@ void main() {
           estimatedWaitMinutes: 6,
           headwayEstimateMinutes: 10,
         ),
-        '約 10 分鐘（估算）',
+        '約 10 分',
       );
 
       // State 3b: live ETAs exist but none catchable, no headway estimate.
@@ -70,7 +70,7 @@ void main() {
           minEtaMinutes: 5,
           estimatedWaitMinutes: 6,
         ),
-        '超出預報範圍（抵站時班次尚未公佈）',
+        '超出預報範圍',
       );
 
       // State 4: ETA checked, empty result.
@@ -82,7 +82,7 @@ void main() {
           minEtaMinutes: 0,
           estimatedWaitMinutes: 8,
         ),
-        '暫無即時班次 · 預計候車約 8 分鐘',
+        '約 8 分',
       );
 
       // State 5: Ferry timetable / schedule note.
@@ -114,14 +114,14 @@ void main() {
           fareCents: 680,
           bbiAppliedCents: 0,
         ),
-        'HK\$6.8',
+        '\$6.8',
       );
       expect(
         formatTransitLegFareLabel(
           fareKnown: false,
           fareCents: null,
         ),
-        '車費未提供',
+        '--',
       );
 
       expect(
@@ -131,7 +131,7 @@ void main() {
           fromStopId: 'MTR:ADM:1',
           toStopId: 'MTR:ADM:2',
         ),
-        '站內轉乘',
+        '站內',
       );
       expect(
         formatTransferLabel(
@@ -140,7 +140,7 @@ void main() {
           fromStopId: 'KMB:123',
           toStopId: 'KMB:123',
         ),
-        '同站轉乘',
+        '同站',
       );
       expect(
         formatTransferLabel(
@@ -149,7 +149,7 @@ void main() {
           fromStopId: 'KMB:123',
           toStopId: 'CTB:456',
         ),
-        '同站轉乘',
+        '同站',
       );
       expect(
         formatTransferLabel(
@@ -158,7 +158,7 @@ void main() {
           fromStopId: 'KMB:123',
           toStopId: 'CTB:999',
         ),
-        '步行轉乘',
+        '步行',
       );
     });
 
@@ -342,9 +342,10 @@ void main() {
       expect(find.text('此站分段收費 \$6.4（本線全程 \$11.2）'), findsOneWidget);
       expect(find.text('轉乘免費'), findsOneWidget);
       expect(find.byKey(const Key('timeline_tight_badge')), findsNWidgets(2));
-      expect(find.text('沙田（3 號月台） → 九龍塘'), findsOneWidget);
+      expect(find.text('沙田（3 號月台）'), findsOneWidget);
+      expect(find.text('九龍塘'), findsWidgets);
       expect(find.textContaining('約 280 米 · 含過馬路 · 含天橋或隧道'), findsOneWidget);
-      expect(find.text('下個班次 4 · 7 · 11 分鐘'), findsOneWidget);
+      expect(find.text('4 · 7 · 11 分'), findsOneWidget);
     });
   });
 

@@ -29,6 +29,7 @@ import '../routing/mtr_exit_recommender.dart';
 import '../routing/routing.dart';
 import '../routing/sqlite_routing_loader.dart';
 import '../routing/walk_penalty.dart';
+import 'itinerary_presenter.dart';
 import 'route_detail_screen.dart';
 import 'route_service_status.dart';
 import 'settings_screen.dart';
@@ -1434,22 +1435,6 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   String _formatClockHhMm(DateTime dt) =>
       '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
 
-  Color _legColor(TransitLeg leg) {
-    final op = leg.operatorCode.toUpperCase();
-    if (op == 'MTR' || op == 'AEL') {
-      return HopHkTheme.mtrLineColor(leg.routeCode);
-    }
-    return HopHkTheme.operatorColor(leg.operatorCode);
-  }
-
-  Color _legForeground(TransitLeg leg) {
-    final op = leg.operatorCode.toUpperCase();
-    if (op == 'MTR' || op == 'AEL') {
-      return HopHkTheme.mtrLineForeground(leg.routeCode);
-    }
-    return HopHkTheme.operatorForeground(leg.operatorCode);
-  }
-
   LatLng? _resolveWalkEndpoint(String nodeId, RoutingGraph? activeGraph) {
     final g = activeGraph ?? _cachedGraph;
     final stop = g?.stops[nodeId];
@@ -1497,481 +1482,180 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     final expanded = _expandedSignatures.contains(sig) ||
         (typhoonAdvisory?.isDemoted == true);
     final now = _now();
-    final totalMinutes =
-        (itinerary.totalTimeSec / 60).round().clamp(1, 999);
-    final arrTime = _departureTime.add(Duration(seconds: itinerary.totalTimeSec));
     final isJoyYou = itinerary.fareProfile == FareProfile.joyYou;
-    final fareLabel = itinerary.totalFareCents != null
-        ? '${isJoyYou ? '長者優惠 ' : ''}HK\$${(itinerary.totalFareCents! / 100).toStringAsFixed(1)}'
-        : '車費未提供';
-    final hasSectionFare =
-        itinerary.transitLegs.any((l) => l.fareSource == 'section');
     final hasWikiBbi = itinerary.transitLegs.any(
       (l) => l.bbiAppliedCents > 0 && l.bbiConfidence == 'community_wiki',
     );
-    final totalBbiCents = itinerary.transitLegs.fold<int>(0, (sum, l) {
-      if (l.bbiAppliedCents <= 0) return sum;
-      if (isJoyYou &&
-          !l.concessionExcluded &&
-          !l.deluxeConcessionExcluded &&
-          l.adultFareCents != null &&
-          l.fareCents != null) {
-        final noBbiJoy = computeJoyYouFareCents(l.adultFareCents!);
-        final saving = noBbiJoy - l.fareCents!;
-        return sum + (saving > 0 ? saving : 0);
-      }
-      return sum + l.bbiAppliedCents;
-    });
     final excludedLegs = itinerary.transitLegs
         .where((l) => l.concessionExcluded || l.deluxeConcessionExcluded)
         .toList(growable: false);
 
-    final segments = itinerary.legs.map((leg) {
-      if (leg is WalkLeg) {
-        return ItineraryBarSegment(
-          durationSec: leg.durationSec,
-          color: Colors.transparent,
-          isWalk: true,
-        );
-      }
-      final tLeg = leg as TransitLeg;
-      final isFerrySeg = tLeg.mode.toLowerCase() == 'ferry' ||
-          tLeg.operatorCode.toUpperCase() == 'FERRY';
-      return ItineraryBarSegment(
-        durationSec: tLeg.durationSec,
-        color: _legColor(tLeg),
-        foregroundColor: _legForeground(tLeg),
-        isFerry: isFerrySeg,
-        label: formatTransitBadgeLabel(
-          operatorCode: tLeg.operatorCode,
-          routeCode: tLeg.routeCode,
-          mode: tLeg.mode,
-        ),
-        icon: transitModeIcon(
-          operatorCode: tLeg.operatorCode,
-          mode: tLeg.mode,
-        ),
+    final legEtaSnapshots = <String, LegEtaSnapshot>{};
+    for (final tLeg in itinerary.transitLegs) {
+      final k = _etaKey(tLeg);
+      final etaRes = _legEtas[k];
+      if (etaRes == null) continue;
+      legEtaSnapshots[k] = LegEtaSnapshot(
+        etaTimes: etaRes.entries.map((e) => e.etaTime).whereType<DateTime>().toList(growable: false),
+        isLive: etaRes.status == EtaStatus.live,
+        checked: true,
+        platform: etaRes.entries.isNotEmpty ? etaRes.entries.first.platform : null,
       );
-    }).toList(growable: false);
-
-    final firstTransit =
-        itinerary.transitLegs.isNotEmpty ? itinerary.transitLegs.first : null;
-    final firstWalk = itinerary.legs.isNotEmpty && itinerary.legs.first is WalkLeg
-        ? itinerary.legs.first as WalkLeg
-        : null;
-    var statusTone = ServiceStatusTone.normal;
-    var countdownLabel = '';
-    var boardingStopName =
-        _origin?.nameZh.isNotEmpty == true ? _origin!.nameZh : (_origin?.nameEn ?? '');
-    final isCustomDeparture =
-        _useCustomDeparture || _departureTime.difference(now).inMinutes.abs() >= 5;
-    final firstWalkSec = firstWalk?.durationSec ?? 0;
-    final firstArriveStopTime = _departureTime.add(Duration(seconds: firstWalkSec));
-    if (firstTransit != null) {
-      boardingStopName = _zhStopLabel(
-        firstTransit.fromStopUid,
-        firstTransit.fromStopName,
-      );
-      if (firstTransit.isSuspended) {
-        statusTone = ServiceStatusTone.red;
-      } else if (firstTransit.disruptionWarnings.isNotEmpty ||
-          firstTransit.disruptionDelaySec > 0 ||
-          (typhoonAdvisory?.isDemoted ?? false)) {
-        statusTone = ServiceStatusTone.amber;
-      }
-      final firstEta = _legEtas[_etaKey(firstTransit)];
-      final catchableThreshold =
-          firstArriveStopTime.subtract(const Duration(seconds: 30));
-      final catchableFirst = (!isCustomDeparture &&
-              firstEta != null &&
-              firstEta.entries.isNotEmpty)
-          ? firstEta.entries
-              .map((e) => e.etaTime)
-              .whereType<DateTime>()
-              .where((t) => !t.isBefore(catchableThreshold))
-              .toList(growable: false)
-          : const <DateTime>[];
-      final firstBoardClocks = resolveLegTimelineClocks(
-        arriveStopClock: firstArriveStopTime,
-        catchableEtaClock:
-            catchableFirst.isNotEmpty ? catchableFirst.first : null,
-        fallbackWaitSec: firstTransit.waitSec,
-        rideSec: firstTransit.inVehicleSec,
-      );
-      final waitMin = (firstBoardClocks.effectiveWaitSec / 60).round();
-      if (catchableFirst.isNotEmpty) {
-        countdownLabel = waitMin <= 1 ? '即將到站' : '$waitMin 分鐘後有車';
-      } else if (firstBoardClocks.effectiveWaitSec > 0) {
-        countdownLabel = waitMin <= 1 ? '即將開出' : '約 $waitMin 分鐘後有車';
-      }
     }
 
-    final transferSummary =
-        itinerary.transfers == 0 ? '直達' : '轉乘 ${itinerary.transfers} 次';
-    final summaryParts = <String>[
-      if (firstWalk != null && boardingStopName.trim().isNotEmpty)
-        '${(firstWalk.durationSec / 60).round().clamp(1, 120)} 分鐘到${boardingStopName.trim()}'
-      else if (boardingStopName.trim().isNotEmpty)
-        '於 ${boardingStopName.trim()} 上車',
-      if (countdownLabel.isNotEmpty) countdownLabel,
-      transferSummary,
-    ];
-    final summaryLine = summaryParts.join(' · ');
+    final originLabel = _origin?.nameZh.isNotEmpty == true
+        ? _origin!.nameZh
+        : (_origin?.nameEn ?? _originPlace?.displayName);
+    final destLabel = _destination?.nameZh.isNotEmpty == true
+        ? _destination!.nameZh
+        : (_destination?.nameEn ?? _destinationPlace?.displayName);
 
-    var cursor = _departureTime;
-    final timelineLegs = <ItineraryTimelineLeg>[];
-    for (var i = 0; i < itinerary.legs.length; i++) {
-      final leg = itinerary.legs[i];
-      final startTime = cursor;
-      final endTime = startTime.add(Duration(seconds: leg.durationSec));
-      cursor = endTime;
-      if (leg is WalkLeg) {
-        final walkMin = (leg.durationSec / 60).round().clamp(1, 120);
-        final distM = leg.distanceMeters.round();
-        final transferLabel = leg.isTransfer || leg.isMtrInterchange
-            ? formatTransferLabel(
-                isMtrInterchange: leg.isMtrInterchange,
-                isSameStopGroup: leg.isSameStopGroup,
-                fromStopId: leg.fromId,
-                toStopId: leg.toId,
-              )
-            : '';
-        final penaltyTags = walkPenaltyHintTags(hardSlope: leg.hardSlope);
-        final walkLine2 = formatWalkStepLine2(
-          durationMinutes: walkMin,
-          distanceMeters: distM,
-          transferLabel: transferLabel,
-          extraHints: penaltyTags,
-        );
-        final walkHintForMap = formatWalkLegHint(
-          distanceMeters: leg.distanceMeters,
-          hardSlope: leg.hardSlope,
-        );
-        final nextLeg = i + 1 < itinerary.legs.length ? itinerary.legs[i + 1] : null;
-        final isTightWalk = leg.isTransfer &&
-            nextLeg is TransitLeg &&
-            isTightTransferWait(nextLeg.waitSec);
-        final startCoord = _resolveWalkEndpoint(leg.fromId, activeGraph);
-        final endCoord = _resolveWalkEndpoint(leg.toId, activeGraph);
-        final showWalkMap = canShowWalkLegMap(
-          isMtrInterchange: leg.isMtrInterchange,
-          fromStopId: leg.fromId,
-          toStopId: leg.toId,
-          distanceMeters: leg.distanceMeters,
-          startLat: startCoord?.latitude,
-          startLon: startCoord?.longitude,
-          endLat: endCoord?.latitude,
-          endLon: endCoord?.longitude,
-        );
-        timelineLegs.add(
-          ItineraryTimelineLeg(
-            startTimeLabel: _formatClockHhMm(startTime),
-            endTimeLabel: _formatClockHhMm(endTime),
-            color: const Color(0xFF94A3B8),
-            isWalk: true,
-            badgeLabel: '步行',
-            fareLabel: '',
-            transferLabel: transferLabel.isNotEmpty ? transferLabel : null,
-            directionLabel: '',
-            durationLabel: walkLine2,
-            fromStopName: _zhStopLabel(leg.fromId, leg.fromLabel),
-            toStopName: _zhStopLabel(leg.toId, leg.toLabel),
-            walkHint: null,
-            isTight: isTightWalk,
-            onTapWalk: showWalkMap && startCoord != null && endCoord != null
-                ? () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => WalkLegMapScreen(
-                          fromLabel: _zhStopLabel(leg.fromId, leg.fromLabel),
-                          toLabel: _zhStopLabel(leg.toId, leg.toLabel),
-                          start: startCoord,
-                          end: endCoord,
-                          durationMinutes: walkMin,
-                          distanceMeters: distM,
-                          hint: walkHintForMap.isNotEmpty ? walkHintForMap : null,
-                          offlineMapManager: widget.offlineMapManager,
-                          offlinePedGraphManager:
-                              widget.offlinePedGraphManager,
-                        ),
-                      ),
-                    )
-                : null,
-          ),
-        );
-      } else {
-        final tLeg = leg as TransitLeg;
-        // Guarantee a dedicated consistent walk/transfer step between any two consecutive transit legs.
-        if (i > 0 && itinerary.legs[i - 1] is TransitLeg) {
-          final prevLeg = itinerary.legs[i - 1] as TransitLeg;
-          final sameId = prevLeg.toStopUid.isNotEmpty &&
-              prevLeg.toStopUid == tLeg.fromStopUid;
-          final isMtrTransfer = prevLeg.operatorCode.toUpperCase() == 'MTR' &&
-              tLeg.operatorCode.toUpperCase() == 'MTR';
-          final transferLabel = formatTransferLabel(
-            isMtrInterchange: isMtrTransfer,
-            isSameStopGroup: sameId,
-            fromStopId: prevLeg.toStopUid,
-            toStopId: tLeg.fromStopUid,
-          );
-          final waitMin = (tLeg.waitSec / 60).round().clamp(1, 60);
-          timelineLegs.add(
-            ItineraryTimelineLeg(
-              startTimeLabel: _formatClockHhMm(startTime),
-              endTimeLabel: _formatClockHhMm(startTime),
-              color: const Color(0xFF94A3B8),
-              isWalk: true,
-              badgeLabel: '步行',
-              fareLabel: '',
-              transferLabel: transferLabel,
-              directionLabel: '',
-              durationLabel: formatWalkStepLine2(
-                durationMinutes: isMtrTransfer ? waitMin : 1,
-                distanceMeters: 0,
-                transferLabel: transferLabel,
-              ),
-              fromStopName: _zhStopLabel(prevLeg.toStopUid, prevLeg.toStopName),
-              toStopName: _zhStopLabel(tLeg.fromStopUid, tLeg.fromStopName),
-              isTight: isTightTransferWait(tLeg.waitSec),
-              onTapWalk: null,
-            ),
-          );
-        }
+    final vm = const ItineraryPresenter().present(
+      itinerary,
+      PresentationContext(
+        departTime: _departureTime,
+        now: now,
+        isCustomDeparture: !departNow,
+        stopNameZh: _zhStopLabel,
+        legEtas: legEtaSnapshots,
+        selectedFerryVariant: selectedFerryVariant,
+        originLabel: originLabel,
+        destinationLabel: destLabel,
+        isFastest: isFastest,
+        isCheapest: isCheapest,
+        isTyphoonDemoted: typhoonAdvisory?.isDemoted ?? false,
+        walkPenalties: _walkPenalties,
+      ),
+    );
+    final fareLabel = vm.fareLabel;
+    final totalBbiCents = vm.totalBbiSavedCents;
 
-        final etaRes = _legEtas[_etaKey(tLeg)];
-        final isFerryLeg = tLeg.mode.toLowerCase() == 'ferry' ||
-            tLeg.operatorCode.toUpperCase() == 'FERRY';
-        final ferryScheduleNote = (isFerryLeg &&
-                selectedFerryVariant?.nextSailingLabel != null &&
-                selectedFerryVariant!.nextSailingLabel!.isNotEmpty)
-            ? '${selectedFerryVariant.label} · ${selectedFerryVariant.nextSailingLabel}'
-            : null;
-        final catchableThreshold =
-            startTime.subtract(const Duration(seconds: 30));
-        final liveEtaTimes = (etaRes != null && etaRes.entries.isNotEmpty)
-            ? etaRes.entries
-                .map((e) => e.etaTime)
-                .whereType<DateTime>()
-                .toList(growable: false)
-            : const <DateTime>[];
-        final catchableLiveTimes = !isCustomDeparture
-            ? liveEtaTimes
-                .where((t) => !t.isBefore(catchableThreshold))
-                .toList(growable: false)
-            : const <DateTime>[];
-        // Single source of truth for wait: live catchable ETA updates wait,
-        // board clock, alight clock, and ETA chip atomically (or none).
-        final effectiveWaitSec = catchableLiveTimes.isNotEmpty
-            ? math.max(0, catchableLiveTimes.first.difference(startTime).inSeconds)
-            : tLeg.waitSec;
-        final estBoard = startTime.add(Duration(seconds: effectiveWaitSec));
-        final estAlight = estBoard.add(Duration(seconds: tLeg.inVehicleSec));
-        cursor = estAlight;
-        final stopCount = (tLeg.toSeq - tLeg.fromSeq).abs();
-        final inVehMin = (tLeg.inVehicleSec / 60).round().clamp(1, 240);
-        final effectiveWaitMin = (effectiveWaitSec / 60).round();
-        final waitDurationLabel = effectiveWaitSec >= 30
-            ? '候車 $effectiveWaitMin 分鐘'
-            : '即將開出';
-        final liveEtaMinutes = liveEtaTimes
-            .map((t) => (t.difference(now).inSeconds / 60).round())
-            .toList(growable: false);
-        final minEtaMin =
-            (startTime.difference(now).inSeconds / 60).floor().clamp(0, 180);
-        final headwayMin =
-            (tLeg.headwaySec != null && tLeg.headwaySec! > 0)
-                ? (tLeg.headwaySec! / 60).round()
-                : null;
-        final nextDepLabel = formatNextDeparturesLabel(
-          isCustomDeparture: isCustomDeparture,
-          etaChecked: etaRes != null,
-          liveEtaMinutes: liveEtaMinutes,
-          minEtaMinutes: minEtaMin,
-          estimatedWaitMinutes: effectiveWaitMin,
-          headwayEstimateMinutes: headwayMin,
-          ferryScheduleNote: ferryScheduleNote,
-        );
-        // Build compact ETA pill strip strictly from real catchable live ETAs.
-        final catchableLiveMins = catchableLiveTimes
-            .map((t) => (t.difference(now).inSeconds / 60).round().clamp(0, 180))
-            .take(3)
-            .toList(growable: false);
-        final List<String> etaPills;
-        final String etaPrefix;
-        if (catchableLiveMins.isNotEmpty && ferryScheduleNote == null) {
-          etaPrefix = 'ETA';
-          etaPills = catchableLiveMins.map((m) => "$m'").toList(growable: false);
-        } else {
-          etaPrefix = 'ETA';
-          etaPills = const [];
-        }
-
-        final isRail = tLeg.operatorCode.toUpperCase() == 'MTR' ||
-            tLeg.operatorCode.toUpperCase() == 'AEL' ||
-            tLeg.operatorCode.toUpperCase() == 'LRT';
-        final firstPlatform = (etaRes != null && etaRes.entries.isNotEmpty)
-            ? etaRes.entries.first.platform
-            : null;
-        // STRICT DATA RULE: only show platform when live ETA reports a real platform.
-        final String? realPlatformLabel =
-            (isRail && firstPlatform != null && firstPlatform.trim().isNotEmpty)
-                ? '${firstPlatform.trim()} 號月台'
-                : null;
-        final legFare = formatTransitLegFareLabel(
-          fareKnown: tLeg.fareKnown,
-          fareCents: tLeg.fareCents,
-          bbiAppliedCents: tLeg.bbiAppliedCents,
-        );
-        final sectionNote = tLeg.fareSource == 'section'
-            ? formatSectionFareNote(
-                legFareCents: tLeg.fareCents,
-                fullRouteFareCents: tLeg.adultFareCents != null &&
-                        tLeg.fareCents != null &&
-                        tLeg.adultFareCents! > tLeg.fareCents!
-                    ? tLeg.adultFareCents
-                    : null,
-              )
-            : null;
-        final isTightLeg = i > 0 && isTightTransferWait(tLeg.waitSec);
-        final legStatusTone = tLeg.isSuspended
-            ? ServiceStatusTone.red
-            : (tLeg.disruptionWarnings.isNotEmpty || tLeg.disruptionDelaySec > 0
-                ? ServiceStatusTone.amber
-                : ServiceStatusTone.normal);
-        final Widget? inlineFerryWidget = (isFerryLeg && ferryVariants.isNotEmpty)
-            ? Builder(
-                builder: (ctx) {
-                  final dark = Theme.of(ctx).brightness == Brightness.dark;
-                  return Wrap(
-                    key: const Key('ferry_variant_selector'),
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final v in ferryVariants)
-                        ChoiceChip(
-                          key: Key('ferry_variant_pill_${v.id}'),
-                          showCheckmark: false,
-                          label: Text(
-                            v.pillLabel,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: (v.id == selectedFerryVariant?.id ||
-                                      (selectedFerryVariant == null &&
-                                          v == ferryVariants.first))
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              color: (v.id == selectedFerryVariant?.id ||
-                                      (selectedFerryVariant == null &&
-                                          v == ferryVariants.first))
-                                  ? (dark
-                                      ? const Color(0xFFCCFBF1)
-                                      : HopHkTheme.primaryInk)
-                                  : (dark
-                                      ? HopHkDarkTokens.textSecondary
-                                      : HopHkTheme.textSecondary),
-                            ),
-                          ),
-                          selected: v.id == selectedFerryVariant?.id ||
-                              (selectedFerryVariant == null &&
-                                  v == ferryVariants.first),
-                          backgroundColor: dark
-                              ? const Color(0xFF1E293B)
-                              : const Color(0xFFF1F5F9),
-                          selectedColor: dark
-                              ? const Color(0xFF134E4A)
-                              : const Color(0xFFCCFBF1),
-                          side: BorderSide(
-                            color: (v.id == selectedFerryVariant?.id ||
-                                    (selectedFerryVariant == null &&
-                                        v == ferryVariants.first))
-                                ? (dark
-                                    ? HopHkDarkTokens.accentTeal
-                                    : HopHkTheme.accentTeal)
-                                : (dark
-                                    ? HopHkDarkTokens.cardBorder
-                                    : HopHkTheme.cardBorder),
-                            width: 1,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          labelPadding: const EdgeInsets.symmetric(horizontal: 2),
-                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          onSelected: onSelectFerryVariant == null
-                              ? null
-                              : (s) {
-                                  if (s) onSelectFerryVariant(v);
-                                },
-                        ),
-                    ],
-                  );
-                },
-              )
-            : null;
-        timelineLegs.add(
-          ItineraryTimelineLeg(
-            startTimeLabel: _formatClockHhMm(estBoard),
-            endTimeLabel: _formatClockHhMm(estAlight),
-            arriveStopTimeLabel: _formatClockHhMm(startTime),
-            waitDurationLabel: waitDurationLabel,
-            color: _legColor(tLeg),
-            badgeForegroundColor: _legForeground(tLeg),
-            modeIcon: transitModeIcon(
-              operatorCode: tLeg.operatorCode,
-              mode: tLeg.mode,
-            ),
-            statusTone: legStatusTone,
-            isWalk: false,
-            badgeLabel: formatTransitBadgeLabel(
-              operatorCode: tLeg.operatorCode,
-              routeCode: tLeg.routeCode,
-              mode: tLeg.mode,
-            ),
-            fareLabel: legFare,
-            directionLabel: '往 ${_zhStopLabel(tLeg.toStopUid, tLeg.toStopName)}',
-            platformLabel: realPlatformLabel,
-            durationLabel: '$inVehMin 分鐘',
-            fromStopName: _zhStopLabel(tLeg.fromStopUid, tLeg.fromStopName),
-            toStopName: _zhStopLabel(tLeg.toStopUid, tLeg.toStopName),
-            stopCount: stopCount > 0 ? stopCount : 1,
-            nextDeparturesLabel: nextDepLabel,
-            etaPills: etaPills,
-            etaPrefix: etaPrefix,
-            sectionFareNote: sectionNote,
-            isTight: isTightLeg,
-            inlineWidget: inlineFerryWidget,
-            onTapStops: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => RouteDetailScreen(
-                  initialRouteUid: tLeg.routeUid,
-                  repository: widget.repository,
-                  etaCoordinator: widget.etaCoordinator,
-                  entrySource: RouteDetailEntrySource.planRoute,
-                  boardingStopUid: tLeg.fromStopUid,
-                  alightingStopUid: tLeg.toStopUid,
-                  estimatedBoardTime: estBoard,
-                  boardingStopEtaCount:
-                      (etaRes != null && etaRes.status == EtaStatus.live)
-                          ? etaRes.entries.length
-                          : null,
-                  disruptionTone: tLeg.isSuspended
-                      ? ServiceStatusTone.red
-                      : (tLeg.disruptionWarnings.isNotEmpty ||
-                              tLeg.disruptionDelaySec > 0
-                          ? ServiceStatusTone.amber
-                          : null),
-                  disruptionCoordinator: widget.disruptionCoordinator,
-                  offlineMapManager: widget.offlineMapManager,
-                  locationProvider: widget.locationProvider,
+    Widget? buildInlineFerryWidget(LegViewModel l) {
+      if (l.mode != TransitMode.ferry || ferryVariants.isEmpty) return null;
+      return Builder(
+        builder: (ctx) {
+          final dark = Theme.of(ctx).brightness == Brightness.dark;
+          return Wrap(
+            key: const Key('ferry_variant_selector'),
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final v in ferryVariants)
+                ChoiceChip(
+                  key: Key('ferry_variant_pill_${v.id}'),
+                  showCheckmark: false,
+                  label: Text(
+                    v.pillLabel,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: (v.id == selectedFerryVariant?.id ||
+                              (selectedFerryVariant == null && v == ferryVariants.first))
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                      color: (v.id == selectedFerryVariant?.id ||
+                              (selectedFerryVariant == null && v == ferryVariants.first))
+                          ? (dark ? const Color(0xFFCCFBF1) : HopHkTheme.primaryInk)
+                          : (dark ? HopHkDarkTokens.textSecondary : HopHkTheme.textSecondary),
+                    ),
+                  ),
+                  selected: v.id == selectedFerryVariant?.id ||
+                      (selectedFerryVariant == null && v == ferryVariants.first),
+                  backgroundColor: dark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
+                  selectedColor: dark ? const Color(0xFF134E4A) : const Color(0xFFCCFBF1),
+                  side: BorderSide(
+                    color: (v.id == selectedFerryVariant?.id ||
+                            (selectedFerryVariant == null && v == ferryVariants.first))
+                        ? (dark ? HopHkDarkTokens.accentTeal : HopHkTheme.accentTeal)
+                        : (dark ? HopHkDarkTokens.cardBorder : HopHkTheme.cardBorder),
+                    width: 1,
+                  ),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  onSelected: onSelectFerryVariant == null
+                      ? null
+                      : (s) {
+                          if (s) onSelectFerryVariant(v);
+                        },
                 ),
+            ],
+          );
+        },
+      );
+    }
+
+    VoidCallback? buildTapStops(LegViewModel l) {
+      final tIdx = l.transitLegIndex;
+      if (tIdx == null) return null;
+      final tLeg = itinerary.transitLegs[tIdx];
+      final etaRes = _legEtas[_etaKey(tLeg)];
+      final estBoard = tLeg.boardClock ?? _departureTime;
+      return () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => RouteDetailScreen(
+                initialRouteUid: tLeg.routeUid,
+                repository: widget.repository,
+                etaCoordinator: widget.etaCoordinator,
+                entrySource: RouteDetailEntrySource.planRoute,
+                boardingStopUid: tLeg.fromStopUid,
+                alightingStopUid: tLeg.toStopUid,
+                estimatedBoardTime: estBoard,
+                boardingStopEtaCount:
+                    (etaRes != null && etaRes.status == EtaStatus.live)
+                        ? etaRes.entries.length
+                        : null,
+                disruptionTone: tLeg.isSuspended
+                    ? ServiceStatusTone.red
+                    : (tLeg.disruptionWarnings.isNotEmpty || tLeg.disruptionDelaySec > 0
+                        ? ServiceStatusTone.amber
+                        : null),
+                disruptionCoordinator: widget.disruptionCoordinator,
+                offlineMapManager: widget.offlineMapManager,
+                locationProvider: widget.locationProvider,
               ),
             ),
-          ),
-        );
-      }
+          );
+    }
+
+    VoidCallback? buildTapWalk(LegViewModel l) {
+      if (!l.isWalk) return null;
+      final raw = itinerary.legs[l.sourceLegIndex];
+      if (raw is! WalkLeg) return null;
+      final startCoord = _resolveWalkEndpoint(raw.fromId, activeGraph);
+      final endCoord = _resolveWalkEndpoint(raw.toId, activeGraph);
+      final showWalkMap = canShowWalkLegMap(
+        isMtrInterchange: raw.isMtrInterchange,
+        fromStopId: raw.fromId,
+        toStopId: raw.toId,
+        distanceMeters: raw.distanceMeters,
+        startLat: startCoord?.latitude,
+        startLon: startCoord?.longitude,
+        endLat: endCoord?.latitude,
+        endLon: endCoord?.longitude,
+      );
+      if (!showWalkMap || startCoord == null || endCoord == null) return null;
+      final walkMin = (raw.durationSec / 60).round().clamp(1, 120);
+      final distM = raw.distanceMeters.round();
+      final hint = formatWalkLegHint(
+        distanceMeters: raw.distanceMeters,
+        hardSlope: raw.hardSlope,
+      );
+      return () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => WalkLegMapScreen(
+                fromLabel: _zhStopLabel(raw.fromId, raw.fromLabel),
+                toLabel: _zhStopLabel(raw.toId, raw.toLabel),
+                start: startCoord,
+                end: endCoord,
+                durationMinutes: walkMin,
+                distanceMeters: distM,
+                hint: hint.isNotEmpty ? hint : null,
+                offlineMapManager: widget.offlineMapManager,
+                offlinePedGraphManager: widget.offlinePedGraphManager,
+              ),
+            ),
+          );
     }
 
     final extraChildren = <Widget>[
@@ -2061,8 +1745,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                       builder: (_) {
                         final tLeg = itinerary.transitLegs[i];
                         final legPrice = tLeg.fareKnown && tLeg.fareCents != null
-                            ? 'HK\$${(tLeg.fareCents! / 100).toStringAsFixed(1)}'
-                            : '車費未明';
+                            ? formatFare(tLeg.fareCents)
+                            : '--';
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 2),
                           child: Column(
@@ -2095,9 +1779,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                                 Text(
                                   [
                                     if (tLeg.bbiAppliedCents > 0)
-                                      '轉乘優惠 -HK\$${(tLeg.bbiAppliedCents / 100).toStringAsFixed(1)}',
+                                      '轉乘優惠 -${formatFare(tLeg.bbiAppliedCents)}',
                                     if (isJoyYou && tLeg.adultFareCents != null)
-                                      '成人 HK\$${(tLeg.adultFareCents! / 100).toStringAsFixed(1)}',
+                                      '成人 ${formatFare(tLeg.adultFareCents)}',
                                   ].join(' · '),
                                   style: TextStyle(
                                     fontSize: 11,
@@ -2119,7 +1803,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                     ),
                   if (totalBbiCents > 0)
                     Text(
-                      '已扣轉乘優惠 HK\$${(totalBbiCents / 100).toStringAsFixed(1)}',
+                      '已扣轉乘優惠 ${formatFare(totalBbiCents)}',
                       key: const Key('fare_breakdown_bbi'),
                       style: TextStyle(
                         fontSize: 11,
@@ -2173,37 +1857,17 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         ),
     ];
 
-    final originLabel = _origin?.nameZh.isNotEmpty == true
-        ? _origin!.nameZh
-        : (_origin?.nameEn ?? _originPlace?.displayName);
-    final destLabel = _destination?.nameZh.isNotEmpty == true
-        ? _destination!.nameZh
-        : (_destination?.nameEn ?? _destinationPlace?.displayName);
-
-    return ItineraryCard(
-      totalMinutes: totalMinutes,
-      arrivalClockLabel: _formatClockHhMm(arrTime),
-      departureClockLabel: _formatClockHhMm(_departureTime),
-      originLabel: originLabel,
-      destinationLabel: destLabel,
-      summaryLineOverride: summaryLine,
-      fareLabel: fareLabel,
-      isFastest: isFastest,
-      isCheapest: isCheapest,
-      hasSectionFare: hasSectionFare,
-      hasBbiDiscount: totalBbiCents > 0,
-      segments: segments,
-      statusTone: statusTone,
-      countdownLabel: countdownLabel,
-      boardingStopName: boardingStopName,
-      transferCount: itinerary.transfers,
+    return ItineraryCard.fromViewModel(
+      viewModel: vm,
       expanded: expanded,
       onToggleExpanded: () => setState(() {
         if (!_expandedSignatures.remove(sig)) {
           _expandedSignatures.add(sig);
         }
       }),
-      timelineLegs: timelineLegs,
+      legTapStopsBuilder: buildTapStops,
+      legTapWalkBuilder: buildTapWalk,
+      legInlineWidgetBuilder: buildInlineFerryWidget,
       onRefreshEta: onRefreshEta,
       onSetAlightingReminder:
           onRemindMe != null ? () => onRemindMe(itinerary) : null,

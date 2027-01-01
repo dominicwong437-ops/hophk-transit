@@ -13,7 +13,6 @@ import 'package:hophk_transit/eta/eta_coordinator.dart';
 import 'package:hophk_transit/map/offline_map_manager.dart';
 import 'package:hophk_transit/map/offline_pmtiles_theme.dart';
 import 'package:hophk_transit/map/route_shape.dart';
-import 'package:hophk_transit/ui/nearby_map_screen.dart';
 import 'package:hophk_transit/ui/route_detail_screen.dart';
 import 'package:hophk_transit/ui/widgets/route_shape_map_card.dart';
 import 'package:hophk_transit/ui/widgets/walk_leg_map_sheet.dart';
@@ -186,73 +185,6 @@ void main() {
     expect(mgr.state.status, OfflineMapStatus.absent);
     expect(await pack.exists(), isFalse);
     mgr.dispose();
-  });
-
-  testWidgets('NearbyMapScreen shows Option E fallback badge, offline sheet, and Wi-Fi advisory', (tester) async {
-    late Directory dbDir;
-    late Directory mapsDir;
-    late DatabaseManager dm;
-    late OfflineMapManager mgr;
-
-    await tester.runAsync(() async {
-      dbDir = Directory(p.join(tempDir.path, 'db'));
-      await dbDir.create(recursive: true);
-      mapsDir = Directory(p.join(tempDir.path, 'maps'));
-      await mapsDir.create(recursive: true);
-      // Write corrupt pack to verify corrupt fallback badge + remove button.
-      await File(p.join(mapsDir.path, OfflineMapManager.packFileName))
-          .writeAsBytes(utf8.encode('CORRUPT' * 30));
-
-      dm = await _createMinimalDb(dbDir);
-      mgr = OfflineMapManager(mapsDirProvider: () async => mapsDir);
-      await mgr.initialize();
-    });
-
-    final repo = TransitRepository(dm);
-    final eta = EtaCoordinator();
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: NearbyMapScreen(
-          repository: repo,
-          etaCoordinator: eta,
-          onSetPlannerOrigin: (_) {},
-          onSetPlannerDestination: (_) {},
-          enableTiles: false,
-          offlineMapManager: mgr,
-        ),
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 200));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
-    await tester.pump();
-
-    expect(find.byKey(const Key('nearby_offline_map_badge')), findsOneWidget);
-    expect(find.text(AppConfig.offlineMapFallbackBadge), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('nearby_offline_map_button')));
-    await tester.pumpAndSettle();
-
-    expect(find.textContaining('Wi-Fi'), findsOneWidget);
-    expect(find.byKey(const Key('nearby_offline_map_download')), findsOneWidget);
-    expect(find.byKey(const Key('nearby_offline_map_delete')), findsOneWidget);
-    expect(find.text(AppConfig.offlineMapAttributionLabel), findsOneWidget);
-
-    final deleteBtn = tester.widget<OutlinedButton>(
-      find.byKey(const Key('nearby_offline_map_delete')),
-    );
-    await tester.runAsync(() async {
-      deleteBtn.onPressed!();
-      for (var i = 0; i < 20 && mgr.state.status != OfflineMapStatus.absent; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 25));
-      }
-    });
-    await tester.pumpAndSettle();
-    expect(mgr.state.status, OfflineMapStatus.absent);
-    expect(find.textContaining('Default transit grid (0 MB'), findsOneWidget);
-
-    mgr.dispose();
-    await tester.runAsync(() => dm.close());
   });
 
   test('T27c-fix1: rejects HTTP and arbitrary hosts and >40MB manifest bytes', () async {
@@ -526,10 +458,9 @@ void main() {
     mgr.dispose();
   });
 
-  test('BATCH MAP-IMPL: all 4 map surfaces use HopHkOfflineVectorLayer with zero online TileLayer/HTTP', () {
+  test('BATCH MAP-IMPL: all 3 map surfaces use HopHkOfflineVectorLayer with zero online TileLayer/HTTP', () {
     for (final rel in [
       'lib/ui/home_map_first_screen.dart',
-      'lib/ui/nearby_map_screen.dart',
       'lib/ui/widgets/route_shape_map_card.dart',
       'lib/ui/widgets/walk_leg_map_sheet.dart',
     ]) {

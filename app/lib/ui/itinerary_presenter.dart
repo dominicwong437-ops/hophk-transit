@@ -329,6 +329,16 @@ List<WalkFacilityTag> _walkTagsFor(
   WalkLeg leg,
   Map<String, WalkPenaltyProfile> walkPenalties,
 ) {
+  final resTags = leg.walkResult?.tags;
+  if (resTags != null && resTags.isNotEmpty) {
+    final tags = <WalkFacilityTag>[];
+    if (resTags.contains('traffic')) tags.add(WalkFacilityTag.traffic);
+    if (resTags.contains('stairs')) tags.add(WalkFacilityTag.stairs);
+    if (resTags.contains('slope') || leg.hardSlope) {
+      tags.add(WalkFacilityTag.slope);
+    }
+    return tags;
+  }
   final tags = <WalkFacilityTag>[];
   final fromProf = walkPenalties[leg.fromId];
   final toProf = walkPenalties[leg.toId];

@@ -557,6 +557,9 @@ class OfflinePedGraphManager extends ChangeNotifier {
     }
   }
 
+  /// Previously loaded [PedestrianPathfinder] instance, if cached in memory.
+  PedestrianPathfinder? get cachedPathfinder => _cachedPathfinder;
+
   /// Lazy cached [PedestrianPathfinder] loader.
   Future<PedestrianPathfinder?> loadPathfinder() async {
     final st = _state;

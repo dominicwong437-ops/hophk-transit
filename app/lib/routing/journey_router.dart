@@ -11,6 +11,8 @@
 
 import 'dart:math' as math;
 
+import 'package:latlong2/latlong.dart';
+
 import 'bbi_engine.dart';
 import 'itinerary_evaluator.dart';
 import 'itinerary_filters.dart';
@@ -18,6 +20,7 @@ import 'itinerary_selector.dart';
 import 'routing_graph.dart';
 import 'routing_models.dart';
 import 'schedule_and_fare.dart';
+import 'walk_estimator.dart';
 import 'walk_model.dart';
 import 'walk_penalty.dart';
 
@@ -66,12 +69,14 @@ class JourneyRouter {
     this.walkPenalties = const {},
     this.stopElevations = const {},
     this.globalExpansionBudget = defaultGlobalExpansionBudget,
+    this.walkEstimator,
   });
 
   final RoutingGraph graph;
   final RoutingConfig defaultConfig;
   final Map<String, WalkPenaltyProfile> walkPenalties;
   final Map<String, double> stopElevations;
+  final WalkEstimator? walkEstimator;
 
   /// Single global expansion budget across all rounds (replaces per-round frontier cap &
   /// per-stop state cap so search and ranking use the same objective without hiding routes).
@@ -1359,43 +1364,212 @@ class JourneyRouter {
       ],
       isCircular: (routeUid) => graph.circularRoutes.contains(routeUid),
     );
-    final evaluated = <JourneyItinerary>[];
-    for (final drafts in rawDrafts) {
-      final it = evaluator.evaluate(drafts, evalCtx);
-      if (it != null) evaluated.add(it);
+
+    String legSig(List<JourneyLeg> legs) => [
+          for (final l in legs)
+            switch (l) {
+              WalkLeg() =>
+                'W:${l.fromId}->${l.toId}:${l.isTransfer ? 1 : 0}:${l.isMtrInterchange ? 1 : 0}',
+              TransitLeg() =>
+                'T:${l.routeUid}:${l.fromSeq}:${l.toSeq}:${l.ferryVariantCode ?? ''}',
+            },
+        ].join('|');
+
+    (LatLng, double?, bool)? resolveEndpointCoord(String id) {
+      final s = graph.stops[id];
+      if (s != null) {
+        return (LatLng(s.lat, s.lon), stopElevations[s.stopUid], false);
+      }
+      for (final e in query.origin.entrances) {
+        if (e.id == id) {
+          return (LatLng(e.lat, e.lon), originEntElev[e.id], e.hardSlope);
+        }
+      }
+      for (final e in query.destination.entrances) {
+        if (e.id == id) {
+          return (LatLng(e.lat, e.lon), destEntElev[e.id], e.hardSlope);
+        }
+      }
+      return null;
     }
 
-    // 5. Apply the 6 pure, route-agnostic filters in order.
+    final evaluated = <JourneyItinerary>[];
+    final draftsBySig = <String, (int, List<LegDraft>)>{};
+    for (final drafts in rawDrafts) {
+      final it = evaluator.evaluate(drafts, evalCtx);
+      if (it == null) continue;
+      evaluated.add(it);
+      final sig = legSig(it.legs);
+      final prev = draftsBySig[sig];
+      if (prev == null || it.rankingScoreSec < prev.$1) {
+        draftsBySig[sig] = (it.rankingScoreSec, drafts);
+      }
+    }
+
+    // 5. Dedupe + marginal-transfer pruning first so Stage 2 walk refinement runs
+    // only on a tight candidate shortlist (~10-30 PedGraph queries).
+    var filtered = dedupeByRouteSequence(evaluated);
+    final beforeDomCount = filtered.length;
+    filtered = dropMarginalTransfers(filtered);
+
+    int? effectiveDirectWalkSec = bestDirectWalk?.durationSec;
+    double? effectiveDirectWalkMeters = bestDirectWalk?.effectiveMeters;
+
+    final estimator = walkEstimator;
+    if (estimator != null && filtered.isNotEmpty) {
+      final sortedForRefine = [...filtered]..sort(compareItineraries);
+      final shortlistSigs = <String>{};
+      final shortlist = <JourneyItinerary>[];
+      void addToShortlist(JourneyItinerary it) {
+        final sig = legSig(it.legs);
+        if (shortlistSigs.add(sig)) {
+          shortlist.add(it);
+        }
+      }
+
+      // Always keep direct walk candidate in shortlist if present.
+      for (final it in sortedForRefine) {
+        if (it.transitLegCount == 0) addToShortlist(it);
+      }
+      var nonDisruptedAdded = 0;
+      for (final it in sortedForRefine) {
+        if (!it.effectiveTags.contains(ItineraryTag.disrupted) &&
+            nonDisruptedAdded < 12) {
+          final before = shortlist.length;
+          addToShortlist(it);
+          if (shortlist.length > before) nonDisruptedAdded++;
+        }
+      }
+      var extraAdded = 0;
+      for (final it in sortedForRefine) {
+        if (extraAdded >= 4) break;
+        final before = shortlist.length;
+        addToShortlist(it);
+        if (shortlist.length > before) extraAdded++;
+      }
+
+      final refinedBySig = <String, JourneyItinerary>{};
+      for (final it in shortlist) {
+        final sig = legSig(it.legs);
+        final draftEntry = draftsBySig[sig];
+        if (draftEntry == null) continue;
+        final origDrafts = draftEntry.$2;
+        final refinedDrafts = <LegDraft>[];
+        var changed = false;
+
+        for (var i = 0; i < origDrafts.length; i++) {
+          final d = origDrafts[i];
+          if (d is! WalkDraft) {
+            refinedDrafts.add(d);
+            continue;
+          }
+          final leg = d.leg;
+          if (leg.isMtrInterchange || leg.fromId == leg.toId) {
+            refinedDrafts.add(d);
+            continue;
+          }
+          final fromCoord = resolveEndpointCoord(leg.fromId);
+          final toCoord = resolveEndpointCoord(leg.toId);
+          if (fromCoord == null || toCoord == null) {
+            refinedDrafts.add(d);
+            continue;
+          }
+          final res = estimator.estimate(
+            fromCoord.$1,
+            toCoord.$1,
+            WalkContext(
+              config: cfg,
+              fromId: leg.fromId,
+              toId: leg.toId,
+              fromElevationM: fromCoord.$2,
+              toElevationM: toCoord.$2,
+              isElderly: query.fareProfile == FareProfile.joyYou,
+              hardSlope: leg.hardSlope,
+              walkPenalties: walkPenalties,
+              stopElevations: stopElevations,
+            ),
+          );
+          var distM = res.distanceM;
+          var dur = res.durationSec;
+          if (i == 0 && !leg.isTransfer) {
+            final toStop = graph.stops[leg.toId];
+            if (toStop != null) dur += walk.deepExitPenaltyForStop(toStop);
+          } else if (i == origDrafts.length - 1 && !leg.isTransfer) {
+            final fromStop = graph.stops[leg.fromId];
+            if (fromStop != null) dur += walk.deepExitPenaltyForStop(fromStop);
+          }
+          if (leg.isSameStopGroup) {
+            distM = math.max(1, distM);
+            dur = math.max(cfg.sameGroupMinTransferSec, dur);
+          }
+          final aligned = res.copyWith(distanceM: distM, durationSec: dur);
+          refinedDrafts.add(
+            WalkDraft(
+              leg.copyWith(
+                distanceMeters: distM.toDouble(),
+                durationSec: dur,
+                distanceSource: res.source == WalkSource.pedGraph
+                    ? WalkDistanceSource.verified
+                    : leg.distanceSource,
+                slopeFactor: res.slopeFactor,
+                badWeatherApplied: res.badWeatherApplied,
+                walkResult: aligned,
+              ),
+            ),
+          );
+          changed = true;
+        }
+
+        if (!changed) continue;
+        final reEvaluated = evaluator.evaluate(refinedDrafts, evalCtx);
+        if (reEvaluated != null) {
+          refinedBySig[sig] = reEvaluated;
+        }
+      }
+
+      if (refinedBySig.isNotEmpty) {
+        filtered = [
+          for (final it in filtered) refinedBySig[legSig(it.legs)] ?? it,
+        ];
+        for (final it in filtered) {
+          if (it.transitLegCount == 0) {
+            effectiveDirectWalkSec = it.totalTimeSec;
+            effectiveDirectWalkMeters = it.totalWalkMeters;
+            break;
+          }
+        }
+      }
+    }
+
+    // Apply remaining pure, route-agnostic filters in order.
     final origCoord = (lat: origRef.lat, lon: origRef.lon);
     final destCoord = (lat: destRef.lat, lon: destRef.lon);
-    final directWalkSec = bestDirectWalk?.durationSec;
-    final shortWalkActive = directWalkSec != null && directWalkSec <= 600;
+    final shortWalkActive =
+        effectiveDirectWalkSec != null && effectiveDirectWalkSec <= 600;
 
     LatLon? locateStop(String stopUid) {
       final s = graph.stops[stopUid];
       return s == null ? null : (lat: s.lat, lon: s.lon);
     }
 
-    var filtered = dedupeByRouteSequence(evaluated);
-    final beforeDomCount = filtered.length;
-    filtered = dropMarginalTransfers(filtered);
     filtered = suppressShortWalkTransfers(
       filtered,
-      directWalkSec: directWalkSec,
+      directWalkSec: effectiveDirectWalkSec,
       origin: origCoord,
       destination: destCoord,
       locate: locateStop,
     );
-    final directWalkDominatesShort = bestDirectWalk != null &&
-        bestDirectWalk.effectiveMeters <= cfg.shortWalkDominanceMeters &&
+    final directWalkDominatesShort = effectiveDirectWalkMeters != null &&
+        effectiveDirectWalkMeters <= cfg.shortWalkDominanceMeters &&
         !cfg.badWeather &&
         !(directOrigEnt?.hardSlope ?? false) &&
         !(directDestEnt?.hardSlope ?? false);
-    if (directWalkDominatesShort && directWalkSec != null) {
+    if (directWalkDominatesShort && effectiveDirectWalkSec != null) {
       filtered = [
         for (final it in filtered)
           it.transitLegCount > 0 &&
-                  it.totalTimeSec > directWalkSec - cfg.shortWalkMinSavingsSec
+                  it.totalTimeSec >
+                      effectiveDirectWalkSec - cfg.shortWalkMinSavingsSec
               ? it.copyWith(tags: {...it.tags, ItineraryTag.shortWalkDominated})
               : it,
       ];
@@ -1418,21 +1592,84 @@ class JourneyRouter {
         it.effectiveTags.contains(ItineraryTag.disrupted) ||
         it.effectiveTags.contains(ItineraryTag.shortWalkDominated);
 
-    final primaryCandidates = filtered.where((it) => !isIsolatedFallback(it)).toList();
+    final primaryCandidates =
+        filtered.where((it) => !isIsolatedFallback(it)).toList();
     final fallbackPool = filtered.where(isIsolatedFallback).toList()
       ..sort(compareItineraries);
+
+    JourneyItinerary attachFallbackWalkResults(JourneyItinerary it) {
+      var modified = false;
+      final newLegs = <JourneyLeg>[];
+      for (final leg in it.legs) {
+        if (leg is WalkLeg &&
+            leg.walkResult == null &&
+            !leg.isMtrInterchange &&
+            leg.fromId != leg.toId) {
+          final fromCoord = resolveEndpointCoord(leg.fromId);
+          final toCoord = resolveEndpointCoord(leg.toId);
+          if (fromCoord != null && toCoord != null) {
+            final fromProf = walkPenalties[leg.fromId];
+            final toProf = walkPenalties[leg.toId];
+            final combined = WalkPenaltyProfile.combine(fromProf, toProf);
+            final tags = <String>{};
+            if (leg.distanceMeters >= 60.0 &&
+                (combined.signalized > 0 || combined.zebra > 0)) {
+              tags.add('traffic');
+            }
+            if (leg.distanceMeters >= 60.0 &&
+                (combined.stairs > 0 ||
+                    combined.footbridge > 0 ||
+                    combined.subway > 0)) {
+              tags.add('stairs');
+            }
+            if (leg.hardSlope || leg.slopeFactor >= 1.15) {
+              tags.add('slope');
+            }
+            newLegs.add(
+              leg.copyWith(
+                walkResult: WalkResult(
+                  distanceM: leg.distanceMeters.round(),
+                  durationSec: leg.durationSec,
+                  polyline: List<LatLng>.unmodifiable([fromCoord.$1, toCoord.$1]),
+                  tags: tags,
+                  source: WalkSource.haversine,
+                  slopeFactor: leg.slopeFactor,
+                  badWeatherApplied: leg.badWeatherApplied,
+                ),
+              ),
+            );
+            modified = true;
+            continue;
+          }
+        }
+        newLegs.add(leg);
+      }
+      return modified ? it.copyWith(legs: newLegs) : it;
+    }
 
     final selected = selectItineraries(
       primaryCandidates.isNotEmpty ? primaryCandidates : filtered,
       minResults: cfg.minResults,
       maxResults: cfg.maxResults,
       directWalkFirst: shortWalkActive,
-    );
+    ).map(attachFallbackWalkResults).toList(growable: false);
+
+    final finalFallbacks = fallbackPool
+        .take(cfg.maxResults)
+        .map(attachFallbackWalkResults)
+        .toList(growable: false);
+
+    final extraHits = estimator is PedGraphWalkEstimator
+        ? estimator.cacheHits + estimator.fallback.cacheHits
+        : (estimator is HaversineWalkEstimator ? estimator.cacheHits : 0);
+    final extraMisses = estimator is PedGraphWalkEstimator
+        ? estimator.cacheMisses + estimator.fallback.cacheMisses
+        : (estimator is HaversineWalkEstimator ? estimator.cacheMisses : 0);
 
     sw.stop();
     return RoutingResult(
       itineraries: selected,
-      fallbackItineraries: fallbackPool.take(cfg.maxResults).toList(growable: false),
+      fallbackItineraries: finalFallbacks,
       isTruncated: truncation != null,
       truncation: truncation,
       stats: RoutingStats(
@@ -1441,8 +1678,8 @@ class JourneyRouter {
         prunedSchedule: prunedSchedule,
         prunedBacktrack: prunedBacktrack,
         prunedDominance: prunedDominance,
-        walkCacheHits: walk.cacheHits,
-        walkCacheMisses: walk.cacheMisses,
+        walkCacheHits: walk.cacheHits + extraHits,
+        walkCacheMisses: walk.cacheMisses + extraMisses,
         candidatesBeforePareto: evaluated.length,
       ),
     );

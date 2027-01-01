@@ -137,20 +137,31 @@ class _HopHkAppState extends State<HopHkApp> {
       if (widget.offlinePedGraphManager == null) {
         unawaited(
           _offlinePedGraphManager.initialize().then((_) {
+            if (_offlinePedGraphManager.state.isReady) {
+              unawaited(_offlinePedGraphManager.loadPathfinder());
+            }
             if (_preferences.autoUpdateData && mounted) {
               unawaited(
-                _offlinePedGraphManager.checkAndUpdateIfNeeded(
-                  allowInitialDownload: true,
-                ),
+                _offlinePedGraphManager
+                    .checkAndUpdateIfNeeded(allowInitialDownload: true)
+                    .then((_) {
+                  if (_offlinePedGraphManager.state.isReady) {
+                    unawaited(_offlinePedGraphManager.loadPathfinder());
+                  }
+                }),
               );
             }
           }),
         );
       } else if (_preferences.autoUpdateData && mounted) {
         unawaited(
-          _offlinePedGraphManager.checkAndUpdateIfNeeded(
-            allowInitialDownload: true,
-          ),
+          _offlinePedGraphManager
+              .checkAndUpdateIfNeeded(allowInitialDownload: true)
+              .then((_) {
+            if (_offlinePedGraphManager.state.isReady) {
+              unawaited(_offlinePedGraphManager.loadPathfinder());
+            }
+          }),
         );
       }
       if (!mounted) return;

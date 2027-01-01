@@ -17,6 +17,7 @@ import '../eta/eta_coordinator.dart';
 import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
 import '../map/offline_ped_graph_manager.dart';
+import '../map/pedestrian_pathfinder.dart';
 import '../eta/eta_models.dart';
 import '../eta/eta_trust.dart';
 import '../eta/tram_ferry_mappings.dart';
@@ -64,6 +65,36 @@ Future<RoutingResult> planInIsolate(
 ) =>
     Isolate.run(() => _runPlanInIsolate(args));
 
+RoutingResult _runPlanInIsolateWithPedGraph(
+  (
+    RoutingGraph,
+    RoutingQuery,
+    Map<String, WalkPenaltyProfile>,
+    Map<String, double>,
+    PedestrianPathfinder?,
+  ) args,
+) {
+  final (graph, query, walkPenalties, stopElevations, pathfinder) = args;
+  return JourneyRouter(
+    graph,
+    walkPenalties: walkPenalties,
+    stopElevations: stopElevations,
+    walkEstimator:
+        pathfinder != null ? PedGraphWalkEstimator(pathfinder: pathfinder) : null,
+  ).plan(query);
+}
+
+Future<RoutingResult> planInIsolateWithPedGraph(
+  (
+    RoutingGraph,
+    RoutingQuery,
+    Map<String, WalkPenaltyProfile>,
+    Map<String, double>,
+    PedestrianPathfinder?,
+  ) args,
+) =>
+    Isolate.run(() => _runPlanInIsolateWithPedGraph(args));
+
 String _fmtDuration(int sec) {
   final mins = (sec / 60).ceil();
   if (mins < 60) return '$mins min';
@@ -106,6 +137,7 @@ class JourneyPlannerScreen extends StatefulWidget {
     this.initialFerryVariants,
     this.offlineMapManager,
     this.offlinePedGraphManager,
+    this.walkEstimator,
     this.isPublicHoliday,
   });
 
@@ -114,6 +146,7 @@ class JourneyPlannerScreen extends StatefulWidget {
   final EtaCoordinator etaCoordinator;
   final OfflineMapManager? offlineMapManager;
   final OfflinePedGraphManager? offlinePedGraphManager;
+  final WalkEstimator? walkEstimator;
 
   /// Optional override for HK public holiday timetable mode.
   /// When null, automatically computed from departure date via
@@ -727,10 +760,17 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         _getGraph(),
         _refreshDisruptions(),
         _refreshTyphoonWarning(),
+        if (widget.walkEstimator == null &&
+            widget.offlinePedGraphManager != null &&
+            widget.offlinePedGraphManager!.state.isReady)
+          widget.offlinePedGraphManager!.loadPathfinder()
+        else
+          Future<PedestrianPathfinder?>.value(null),
       ]);
       if (!mounted || gen != _planGen) return;
       final graph = results[0] as RoutingGraph;
       final snap = results[1] as DisruptionSnapshot?;
+      final pf = results[3] as PedestrianPathfinder?;
       final query = RoutingQuery(
         origin: origAnchor,
         destination: destAnchor,
@@ -746,15 +786,17 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
 
       // Run in a background isolate on large live-scale graphs to keep UI jank-free.
       final RoutingResult res;
-      if (graph.stops.length > 200) {
+      if (graph.stops.length > 200 && widget.walkEstimator == null) {
         final pen = _walkPenalties;
         final elev = _stopElevations;
-        res = await planInIsolate((graph, query, pen, elev));
+        res = await planInIsolateWithPedGraph((graph, query, pen, elev, pf));
       } else {
         res = JourneyRouter(
           graph,
           walkPenalties: _walkPenalties,
           stopElevations: _stopElevations,
+          walkEstimator: widget.walkEstimator ??
+              (pf != null ? PedGraphWalkEstimator(pathfinder: pf) : null),
         ).plan(query);
       }
 
@@ -1799,8 +1841,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         endLon: endCoord?.longitude,
       );
       if (!showWalkMap || startCoord == null || endCoord == null) return null;
-      final walkMin = (raw.durationSec / 60).round().clamp(1, 120);
-      final distM = raw.distanceMeters.round();
+      final walkMin =
+          ((raw.walkResult?.durationSec ?? raw.durationSec) / 60).round().clamp(1, 120);
+      final distM = raw.walkResult?.distanceM ?? raw.distanceMeters.round();
       final hint = formatWalkLegHint(
         distanceMeters: raw.distanceMeters,
         hardSlope: raw.hardSlope,
@@ -1817,6 +1860,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 hint: hint.isNotEmpty ? hint : null,
                 offlineMapManager: widget.offlineMapManager,
                 offlinePedGraphManager: widget.offlinePedGraphManager,
+                walkResult: raw.walkResult,
               ),
             ),
           );

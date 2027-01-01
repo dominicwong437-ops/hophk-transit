@@ -2,6 +2,7 @@
 // See docs/ROUTING_RULES.md for the locked specification.
 
 import 'disruption_overlay.dart';
+import 'walk_estimator.dart';
 
 const Set<String> excludedAgencies = {'DB', 'XB', 'PI', 'PTRAM'};
 
@@ -605,6 +606,7 @@ class WalkLeg extends JourneyLeg {
     this.badWeatherApplied = false,
     this.slopeFactor = 1.0,
     this.hardSlope = false,
+    this.walkResult,
   });
 
   final String fromId;
@@ -622,6 +624,35 @@ class WalkLeg extends JourneyLeg {
   final bool badWeatherApplied;
   final double slopeFactor;
   final bool hardSlope;
+  final WalkResult? walkResult;
+
+  WalkLeg copyWith({
+    double? distanceMeters,
+    int? durationSec,
+    WalkDistanceSource? distanceSource,
+    bool? badWeatherApplied,
+    double? slopeFactor,
+    bool? hardSlope,
+    WalkResult? walkResult,
+  }) {
+    return WalkLeg(
+      fromId: fromId,
+      toId: toId,
+      fromLabel: fromLabel,
+      toLabel: toLabel,
+      distanceMeters: distanceMeters ?? this.distanceMeters,
+      durationSec: durationSec ?? this.durationSec,
+      distanceSource: distanceSource ?? this.distanceSource,
+      isTransfer: isTransfer,
+      isMtrInterchange: isMtrInterchange,
+      isSameStopGroup: isSameStopGroup,
+      isCentroidFallback: isCentroidFallback,
+      badWeatherApplied: badWeatherApplied ?? this.badWeatherApplied,
+      slopeFactor: slopeFactor ?? this.slopeFactor,
+      hardSlope: hardSlope ?? this.hardSlope,
+      walkResult: walkResult ?? this.walkResult,
+    );
+  }
 }
 
 class TransitLeg extends JourneyLeg {
@@ -866,6 +897,7 @@ class JourneyItinerary {
   }
 
   JourneyItinerary copyWith({
+    List<JourneyLeg>? legs,
     int? generalizedCostSec,
     int? backtrackPenaltySec,
     List<String>? cautionBadges,
@@ -873,7 +905,7 @@ class JourneyItinerary {
     Set<ItineraryTag>? tags,
   }) {
     return JourneyItinerary(
-      legs: legs,
+      legs: legs ?? this.legs,
       totalTimeSec: totalTimeSec,
       generalizedCostSec: generalizedCostSec ?? this.generalizedCostSec,
       totalWalkMeters: totalWalkMeters,

@@ -11,4 +11,5 @@ export 'live_eta_filter.dart';
 export 'routing_graph.dart';
 export 'routing_models.dart';
 export 'schedule_and_fare.dart';
+export 'walk_estimator.dart';
 export 'walk_model.dart';

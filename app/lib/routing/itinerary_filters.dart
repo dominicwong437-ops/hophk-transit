@@ -11,12 +11,14 @@ typedef StopLocator = LatLon? Function(String stopUid);
 
 int _cost(JourneyItinerary it) => it.generalizedCostSec ?? it.totalTimeSec;
 
-String _routeSeqKey(JourneyItinerary it) =>
-    it.transitLegs.map((l) => '${l.operatorCode}|${l.routeCode}|${l.bound}').join('>');
+String _routeSeqKey(JourneyItinerary it) => it.transitLegs
+    .map((l) =>
+        '${l.mode.toUpperCase()}|${l.routeCode.toUpperCase()}|${l.bound.toUpperCase()}${l.ferryVariantCode != null && l.ferryVariantCode!.isNotEmpty ? '#${l.ferryVariantCode!.toUpperCase()}' : ''}')
+    .join('>');
 
-/// 1. Keep one itinerary per transit route sequence `(operator, routeCode, direction)*`
-/// (lowest generalized cost). Differing only in board/alight stop is NOT a different option.
-/// Order of first appearance is preserved.
+/// 1. Keep one itinerary per transit route sequence `(mode, routeCode, direction, ferryVariant)*`
+/// (lowest generalized cost). Differing only in board/alight stop or joint-op operator is NOT a
+/// different option. Order of first appearance is preserved.
 List<JourneyItinerary> dedupeByRouteSequence(List<JourneyItinerary> items) {
   final best = <String, JourneyItinerary>{};
   final order = <String>[];
@@ -29,16 +31,25 @@ List<JourneyItinerary> dedupeByRouteSequence(List<JourneyItinerary> items) {
   return [for (final k in order) best[k]!];
 }
 
-/// 2. Drop a k-leg itinerary A when some itinerary B with fewer transit legs is
-/// `B.time <= A.time + max(300 s, 15% of A.time)` and `B.fare <= A.fare + HK$1`.
+/// 2. Drop a k-leg transfer itinerary A (k >= 2) when some transit itinerary B with fewer
+/// transit legs (1 <= legs < k) has `B.time <= A.time + max(300 s, 15% of A.time)` AND
+/// `B.fare <= A.fare + HK$1` AND `B.totalWalkSec <= A.totalWalkSec + 300` (a fewer-leg option
+/// does not dominate a transfer if it forces > 5 min more walking).
 /// Fares must both be known; an unknown fare is never used to justify dropping.
 List<JourneyItinerary> dropMarginalTransfers(List<JourneyItinerary> items) {
   bool dominated(JourneyItinerary a) {
+    if (a.transitLegCount < 2) return false;
     final delta = math.max(300, (0.15 * a.totalTimeSec).round());
     for (final b in items) {
-      if (identical(a, b) || b.transitLegCount >= a.transitLegCount) continue;
+      if (identical(a, b) ||
+          b.transitLegCount < 1 ||
+          b.transitLegCount >= a.transitLegCount) {
+        continue;
+      }
       if (a.totalFareCents == null || b.totalFareCents == null) continue;
-      if (b.totalTimeSec <= a.totalTimeSec + delta && b.totalFareCents! <= a.totalFareCents! + 100) {
+      if (b.totalTimeSec <= a.totalTimeSec + delta &&
+          b.totalFareCents! <= a.totalFareCents! + 100 &&
+          b.totalWalkSec <= a.totalWalkSec + 300) {
         return true;
       }
     }

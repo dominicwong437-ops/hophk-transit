@@ -39,6 +39,7 @@ List<JourneyItinerary> selectItineraries(
   List<JourneyItinerary> candidates, {
   int minResults = 5,
   int maxResults = 10,
+  bool directWalkFirst = false,
 }) {
   // 1. Partition: disrupted options only compete among themselves, never displace healthy ones.
   final healthy = [for (final c in candidates) if (!_disrupted(c)) c];
@@ -70,7 +71,14 @@ List<JourneyItinerary> selectItineraries(
     seen.addAll(_familyKeys(pick));
   }
 
-  // 4. Single comparator, then cap.
+  // 4. Single comparator, then cap (keeping walk-only first when short-walk rule is active).
   selected.sort(compareItineraries);
+  if (directWalkFirst) {
+    final walkIdx = selected.indexWhere((i) => i.transitLegCount == 0);
+    if (walkIdx > 0) {
+      final w = selected.removeAt(walkIdx);
+      selected.insert(0, w);
+    }
+  }
   return selected.length > maxResults ? selected.sublist(0, maxResults) : selected;
 }

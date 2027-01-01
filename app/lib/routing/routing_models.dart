@@ -731,6 +731,12 @@ class TransitLeg extends JourneyLeg {
     bool clearFare = false,
     bool? fareKnown,
     int? bbiAppliedCents,
+    String? bbiRuleId,
+    String? bbiSourceId,
+    String? bbiConfidence,
+    String? bbiSourceUrl,
+    bool? concessionApplied,
+    bool? concessionExcluded,
     bool? headwayEstimated,
     int? headwaySec,
     int? peakCongestionSec,
@@ -757,12 +763,12 @@ class TransitLeg extends JourneyLeg {
       adultFareCents: adultFareCents,
       fareSource: fareSource,
       bbiAppliedCents: bbiAppliedCents ?? this.bbiAppliedCents,
-      bbiRuleId: bbiRuleId,
-      bbiSourceId: bbiSourceId,
-      bbiConfidence: bbiConfidence,
-      bbiSourceUrl: bbiSourceUrl,
-      concessionApplied: concessionApplied,
-      concessionExcluded: concessionExcluded,
+      bbiRuleId: bbiRuleId ?? this.bbiRuleId,
+      bbiSourceId: bbiSourceId ?? this.bbiSourceId,
+      bbiConfidence: bbiConfidence ?? this.bbiConfidence,
+      bbiSourceUrl: bbiSourceUrl ?? this.bbiSourceUrl,
+      concessionApplied: concessionApplied ?? this.concessionApplied,
+      concessionExcluded: concessionExcluded ?? this.concessionExcluded,
       headwayEstimated: headwayEstimated ?? this.headwayEstimated,
       headwaySec: headwaySec ?? this.headwaySec,
       peakCongestionSec: peakCongestionSec ?? this.peakCongestionSec,
@@ -795,10 +801,6 @@ class JourneyItinerary {
     this.totalFareCents,
     this.knownFareSubtotalCents = 0,
     this.hasPremiumRoute = false,
-    this.isHigherFareFallback = false,
-    this.isWalkRadiusFallback = false,
-    this.isDisruptionDemoted = false,
-    this.isShortWalkDominated = false,
     this.backtrackPenaltySec = 0,
     this.cautionBadges = const [],
     this.disruptionWarnings = const [],
@@ -830,28 +832,22 @@ class JourneyItinerary {
   final FareProfile fareProfile;
   final bool hasPremiumRoute;
 
-  /// Explicit fallback isolation flags — never mix into primary Pareto frontier.
-  final bool isHigherFareFallback;
-  final bool isWalkRadiusFallback;
-  final bool isDisruptionDemoted;
-  final bool isShortWalkDominated;
   final int backtrackPenaltySec;
   final List<String> cautionBadges;
   final List<String> disruptionWarnings;
   final TimeLabel timeLabel;
   final String signature;
 
-  /// Explicit reasons for de-prioritisation / caution (Batch 1A). Union with the legacy
-  /// boolean flags is exposed by [effectiveTags] until Batch 1B removes the booleans.
+  /// Explicit reasons for de-prioritisation / caution (replaces the four boolean fallback pools).
   final Set<ItineraryTag> tags;
 
-  Set<ItineraryTag> get effectiveTags => {
-        ...tags,
-        if (isHigherFareFallback) ItineraryTag.higherFare,
-        if (isWalkRadiusFallback) ItineraryTag.walkRadius,
-        if (isDisruptionDemoted) ItineraryTag.disrupted,
-        if (isShortWalkDominated) ItineraryTag.shortWalkDominated,
-      };
+  Set<ItineraryTag> get effectiveTags => tags;
+
+  /// Compatibility getters backed by [tags].
+  bool get isHigherFareFallback => tags.contains(ItineraryTag.higherFare);
+  bool get isWalkRadiusFallback => tags.contains(ItineraryTag.walkRadius);
+  bool get isDisruptionDemoted => tags.contains(ItineraryTag.disrupted);
+  bool get isShortWalkDominated => tags.contains(ItineraryTag.shortWalkDominated);
 
   int get transitLegCount => legs.whereType<TransitLeg>().length;
 
@@ -871,10 +867,6 @@ class JourneyItinerary {
 
   JourneyItinerary copyWith({
     int? generalizedCostSec,
-    bool? isHigherFareFallback,
-    bool? isWalkRadiusFallback,
-    bool? isDisruptionDemoted,
-    bool? isShortWalkDominated,
     int? backtrackPenaltySec,
     List<String>? cautionBadges,
     List<String>? disruptionWarnings,
@@ -892,10 +884,6 @@ class JourneyItinerary {
       totalFareCents: totalFareCents,
       knownFareSubtotalCents: knownFareSubtotalCents,
       hasPremiumRoute: hasPremiumRoute,
-      isHigherFareFallback: isHigherFareFallback ?? this.isHigherFareFallback,
-      isWalkRadiusFallback: isWalkRadiusFallback ?? this.isWalkRadiusFallback,
-      isDisruptionDemoted: isDisruptionDemoted ?? this.isDisruptionDemoted,
-      isShortWalkDominated: isShortWalkDominated ?? this.isShortWalkDominated,
       backtrackPenaltySec: backtrackPenaltySec ?? this.backtrackPenaltySec,
       cautionBadges: cautionBadges ?? this.cautionBadges,
       disruptionWarnings: disruptionWarnings ?? this.disruptionWarnings,

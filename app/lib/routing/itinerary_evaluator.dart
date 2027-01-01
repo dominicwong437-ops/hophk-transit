@@ -58,6 +58,7 @@ class TransitDraft extends LegDraft {
     this.leg, {
     this.baseFareCents,
     this.extraPenaltySec = 0,
+    this.waitUnknown = false,
   });
 
   /// Template leg (identity, stops, free-flow `inVehicleSec`, caution/disruption data).
@@ -68,6 +69,9 @@ class TransitDraft extends LegDraft {
 
   /// Pre-evaluated inconvenience penalty (full-risk, near-last-service, disruption delay ...).
   final int extraPenaltySec;
+
+  /// True when layered wait resolution found no honest wait/headway estimate.
+  final bool waitUnknown;
 }
 
 class WaitEstimate {
@@ -83,9 +87,24 @@ class WaitEstimate {
 }
 
 class BbiLegOutcome {
-  const BbiLegOutcome({required this.fareCents, this.bbiAppliedCents = 0});
+  const BbiLegOutcome({
+    required this.fareCents,
+    this.bbiAppliedCents = 0,
+    this.bbiRuleId,
+    this.bbiSourceId,
+    this.bbiConfidence,
+    this.bbiSourceUrl,
+    this.concessionApplied,
+    this.concessionExcluded,
+  });
   final int? fareCents;
   final int bbiAppliedCents;
+  final String? bbiRuleId;
+  final String? bbiSourceId;
+  final String? bbiConfidence;
+  final String? bbiSourceUrl;
+  final bool? concessionApplied;
+  final bool? concessionExcluded;
 }
 
 typedef WaitResolver = WaitEstimate Function(TransitDraft leg, DateTime arriveAtStop);
@@ -112,6 +131,7 @@ class EvaluationContext {
     this.transferBufferSec = 0,
     this.bbiApplier = noBbi,
     this.isContinuous,
+    this.isCircular,
   });
 
   final DateTime departTime;
@@ -126,6 +146,9 @@ class EvaluationContext {
 
   /// Optional override for leg continuity when stop ids differ (e.g. same stop group).
   final bool Function(String fromStopId, String toStopId)? isContinuous;
+
+  /// Optional predicate identifying circular routes allowed to wrap `fromSeq > toSeq`.
+  final bool Function(String routeUid)? isCircular;
 }
 
 class ItineraryEvaluator {
@@ -165,9 +188,10 @@ class ItineraryEvaluator {
           }
         case TransitDraft():
           final w = ctx.waitResolver(d, clock);
-          var wait = w.unknown ? 0 : math.max(0, w.waitSec);
-          if (transitIdx > 0 && !w.unknown) wait += ctx.transferBufferSec;
-          waitUnknown |= w.unknown;
+          final isWaitUnknown = w.unknown || d.waitUnknown;
+          var wait = isWaitUnknown ? 0 : math.max(0, w.waitSec);
+          if (transitIdx > 0 && !isWaitUnknown) wait += ctx.transferBufferSec;
+          waitUnknown |= isWaitUnknown;
           final board = clock.add(Duration(seconds: wait));
           final congestion = math.max(0, ctx.congestionResolver(d, board));
           final ride = d.leg.inVehicleSec + congestion;
@@ -180,6 +204,12 @@ class ItineraryEvaluator {
             clearFare: out.fareCents == null,
             fareKnown: out.fareCents != null,
             bbiAppliedCents: out.bbiAppliedCents,
+            bbiRuleId: out.bbiRuleId,
+            bbiSourceId: out.bbiSourceId,
+            bbiConfidence: out.bbiConfidence,
+            bbiSourceUrl: out.bbiSourceUrl,
+            concessionApplied: out.concessionApplied,
+            concessionExcluded: out.concessionExcluded,
             headwayEstimated: w.estimated,
             peakCongestionSec: congestion,
             boardClock: board,
@@ -235,11 +265,17 @@ class ItineraryEvaluator {
       tags: {if (waitUnknown) ItineraryTag.waitUnknown},
     );
 
+    final hasConcession = transitLegs.any((l) => l.concessionApplied);
     final violations = checkInvariants(
       it,
       departTime: ctx.departTime,
-      undiscountedCents: allKnown && transitDrafts.every((d) => d.baseFareCents != null) ? undiscounted : null,
+      undiscountedCents: !hasConcession &&
+              allKnown &&
+              transitDrafts.every((d) => d.baseFareCents != null)
+          ? undiscounted
+          : null,
       isContinuous: ctx.isContinuous,
+      isCircular: ctx.isCircular,
     );
     assert(violations.isEmpty, 'Itinerary invariant violation: ${violations.join('; ')}');
     if (violations.isNotEmpty) return null;
@@ -266,12 +302,13 @@ class ItineraryEvaluator {
   ///  2. Σ leg fare == total fare (when every leg fare is known)
   ///  3. Σ leg BBI == undiscounted − final fare
   ///  4. every leg starts where the previous one ended
-  ///  5. every transit leg boards before it alights (`fromSeq < toSeq`)
+  ///  5. every non-circular transit leg boards before it alights (`fromSeq < toSeq`)
   static List<String> checkInvariants(
     JourneyItinerary it, {
     required DateTime departTime,
     int? undiscountedCents,
     bool Function(String fromStopId, String toStopId)? isContinuous,
+    bool Function(String routeUid)? isCircular,
   }) {
     final v = <String>[];
     final legSum = it.legs.fold<int>(0, (a, l) => a + l.durationSec);
@@ -314,7 +351,9 @@ class ItineraryEvaluator {
       prevEnd = end;
     }
     for (final l in tl) {
-      if (l.fromSeq >= l.toSeq) v.add('I5 ${l.routeCode} fromSeq ${l.fromSeq} >= toSeq ${l.toSeq}');
+      if (l.fromSeq >= l.toSeq && !(isCircular?.call(l.routeUid) ?? false)) {
+        v.add('I5 ${l.routeCode} fromSeq ${l.fromSeq} >= toSeq ${l.toSeq}');
+      }
     }
     return v;
   }

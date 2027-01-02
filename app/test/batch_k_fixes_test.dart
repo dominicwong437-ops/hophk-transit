@@ -59,6 +59,7 @@ class _BatchKNearbyRepo extends Fake implements TransitRepository {
     int limit = 20,
     String? modeFilter,
     bool includeRoutes = false,
+    bool excludeTerminating = false,
   }) async {
     searchedCenters.add(LatLng(lat, lon));
     return nearbyStops;
@@ -66,8 +67,9 @@ class _BatchKNearbyRepo extends Fake implements TransitRepository {
 
   @override
   Future<Map<String, List<TransitRoute>>> getServingRoutesForStops(
-    List<String> stopUids,
-  ) async {
+    List<String> stopUids, {
+    bool excludeTerminating = false,
+  }) async {
     queriedStopUids.add(List<String>.from(stopUids));
     return {
       for (final uid in stopUids) uid: fullRoutesByStop[uid] ?? const [],

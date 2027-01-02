@@ -110,6 +110,7 @@ class _FakeUnifiedRepo extends TransitRepository {
     String? modeFilter,
     int limit = 80,
     bool includeRoutes = true,
+    bool excludeTerminating = false,
   }) async =>
       nearby;
 }

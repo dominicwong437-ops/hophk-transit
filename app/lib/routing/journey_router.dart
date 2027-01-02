@@ -1330,7 +1330,7 @@ class JourneyRouter {
                     minRemainingMeters: math.min(state.minRemainingMeters, distRem),
                     prevTransit: tLeg,
                   );
-                  _insertBounded(nextBuckets, ns);
+                  _insertBounded(nextBuckets, ns, pruneDominated: cfg.enforceDominance);
                 }
               }
             }
@@ -1714,8 +1714,16 @@ class JourneyRouter {
     return false;
   }
 
-  void _insertBounded(Map<String, List<_SearchState>> buckets, _SearchState ns) {
+  void _insertBounded(
+    Map<String, List<_SearchState>> buckets,
+    _SearchState ns, {
+    bool pruneDominated = true,
+  }) {
     final list = buckets.putIfAbsent(ns.currentStopUid, () => []);
+    if (!pruneDominated) {
+      list.add(ns);
+      return;
+    }
     // True per-(stop, transitLegCount) Pareto dominance on (generalizedCostSec, fare, hasUnknownFare).
     // No arbitrary top-3 cap; unknown-fare states never falsely dominate known-fare states.
     for (final ex in list) {

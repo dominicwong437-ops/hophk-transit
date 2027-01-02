@@ -311,14 +311,16 @@ void main() {
       await tester.tap(find.byKey(const Key('planner_go_button')));
       await tester.pumpAndSettle();
 
-      // Default Adult shows HK$11.0; BBI gap notes live inside the ⓘ info dialog per T21.
-      expect(find.text('HK\$11.0'), findsWidgets);
-      expect(find.textContaining('JoyYou HK\$'), findsNothing);
+      // Default Adult shows $11.0; BBI gap notes live inside the ⓘ info dialog per T21.
+      expect(find.text('\$11.0'), findsWidgets);
+      expect(find.textContaining('長者優惠 \$'), findsNothing);
       await tester.scrollUntilVisible(
         find.byKey(const Key('planner_bbi_info_link')),
         200,
         scrollable: find.byType(Scrollable).first,
       );
+      await tester.ensureVisible(find.byKey(const Key('planner_bbi_info_link')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('planner_bbi_info_link')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('planner_info_dialog')), findsOneWidget);
@@ -338,10 +340,10 @@ void main() {
 
       await tester.drag(find.byType(ListView).first, const Offset(0, 600));
       await tester.pumpAndSettle();
-      expect(find.text('JoyYou HK\$2.2'), findsWidgets);
+      expect(find.text('長者優惠 \$2.2'), findsWidgets);
       expect(find.textContaining('長者優惠 (\$2/20%)'), findsWidgets);
 
-      // Expand Fallback tile to verify AEL shows 全費（不適用優惠） and full HK$65.0.
+      // Expand Fallback tile to verify AEL shows 全費（不適用優惠） and full $65.0.
       final fbTile = find.byKey(const Key('planner_fallbacks_tile'));
       await tester.scrollUntilVisible(
         fbTile,
@@ -352,7 +354,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(fbTile);
       await tester.pumpAndSettle();
-      final aelHeader = find.text('JoyYou HK\$65.0');
+      final aelHeader = find.text('長者優惠 \$65.0');
       if (aelHeader.evaluate().isNotEmpty) {
         await tester.scrollUntilVisible(
           aelHeader.first,

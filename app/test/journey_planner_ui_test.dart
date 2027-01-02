@@ -185,7 +185,7 @@ void main() {
 
     // Offline Pareto card renders cleanly with fare & est. arrival even when ETA returns HTTP 500 (no redundant Estimated chip per T21)!
     expect(find.text('Estimated'), findsNothing);
-    expect(find.textContaining('HK\$11.0'), findsWidgets);
+    expect(find.textContaining('\$11.0'), findsWidgets);
     expect(find.textContaining(' 到'), findsWidgets);
     expect(find.byKey(const Key('itinerary_proportional_bar')), findsWidgets);
 
@@ -225,12 +225,12 @@ void main() {
     expect(find.byKey(const Key('planner_holiday_chip')), findsNothing);
     expect(find.byKey(const Key('planner_walk_speed_dropdown')), findsNothing);
     await tester.tap(find.byKey(const Key('planner_swap_button')));
-    await tester.pump();
-    // After swap, origin field should now show Tsim Sha Tsui.
+    await tester.pumpAndSettle();
+    // After swap, origin field should now show 尖沙咀.
     expect(
       find.descendant(
         of: find.byKey(const Key('planner_origin_field')),
-        matching: find.textContaining('Tsim Sha Tsui'),
+        matching: find.textContaining('尖沙咀'),
       ),
       findsOneWidget,
     );

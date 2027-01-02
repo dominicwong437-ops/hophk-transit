@@ -709,7 +709,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
           dis.level == ServiceDisruptionLevel.notice) {
         effectiveDisruptionTone = ServiceStatusTone.amber;
         if (dis.level == ServiceDisruptionLevel.notice) {
-          specialArrangementLabel = dis.reasonLabel ?? '特別服務安排';
+          specialArrangementLabel = '特別服務安排';
         }
       }
     }

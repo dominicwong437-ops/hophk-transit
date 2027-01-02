@@ -22,6 +22,7 @@ import 'theme.dart';
 import 'timeline_formatters.dart';
 import 'widgets/eta_status_chip.dart';
 import 'widgets/operator_badge.dart';
+import 'widgets/ui_state_views.dart';
 
 /// Main HopHK Transit screen: FTS5 + alias route search, operator filter chips,
 /// DB version status + atomic update trigger, smart search recent history,
@@ -652,58 +653,31 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
                 : _entries.isEmpty
-                ? Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        key: const Key('empty_search_state'),
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.search_off_outlined,
-                            size: 36,
-                            color: colors.textMuted,
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            'No matching routes or stops found.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: colors.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Active data: ${ver.dataVersion}${ver.isSeed || ver.dataVersion == AppConfig.seedDataVersion ? ' (sample/fixture DB)' : ''}',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: colors.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          FilledButton.icon(
-                            key: const Key('empty_search_update_button'),
-                            onPressed: _updating ? null : _checkForUpdates,
-                            icon: _updating
-                                ? SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onPrimary,
-                                    ),
-                                  )
-                                : const Icon(Icons.system_update_alt),
-                            label: Text(
-                              _updating ? 'Updating...' : 'Update transit data',
-                            ),
-                          ),
-                        ],
+                ? SingleChildScrollView(
+                    key: const Key('empty_search_state'),
+                    padding: const EdgeInsets.all(16),
+                    child: HopHkEmptyView(
+                      icon: Icons.search_off_outlined,
+                      title: '找不到相符的路線或車站',
+                      subtitle:
+                          '可嘗試簡化關鍵字或更新路線資料（目前版本：${ver.dataVersion}${ver.isSeed || ver.dataVersion == AppConfig.seedDataVersion ? ' (sample/fixture DB)' : ''}）',
+                      action: FilledButton.icon(
+                        key: const Key('empty_search_update_button'),
+                        onPressed: _updating ? null : _checkForUpdates,
+                        icon: _updating
+                            ? SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color:
+                                      Theme.of(context).colorScheme.onPrimary,
+                                ),
+                              )
+                            : const Icon(Icons.system_update_alt),
+                        label: Text(
+                          _updating ? '更新中…' : '更新路線資料',
+                        ),
                       ),
                     ),
                   )

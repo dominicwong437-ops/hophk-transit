@@ -309,7 +309,7 @@ void main() {
       expect(find.byKey(const Key('ferry_variant_pill_ORD_STD')), findsOneWidget);
       expect(find.byKey(const Key('ferry_variant_pill_ORD_DELUXE')), findsOneWidget);
       expect(find.byKey(const Key('ferry_variant_pill_FAST_STD')), findsOneWidget);
-      expect(find.text('HK\$17.2'), findsWidgets);
+      expect(find.text('\$17.2'), findsWidgets);
       expect(find.textContaining('下班 10:00（普通）'), findsOneWidget);
 
       // Tap 豪華位 ($26.8): fare jumps to $26.8, ETA line updates, ALT bus ($22.0) becomes cheapest!
@@ -321,7 +321,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('ferry_variant_pill_ORD_DELUXE')));
       await tester.pumpAndSettle();
-      expect(find.text('HK\$26.8'), findsWidgets);
+      expect(find.text('\$26.8'), findsWidgets);
       expect(find.textContaining('下班 10:00（豪華）'), findsOneWidget);
 
       // Tap 高速船 ($33.9, 10m wait + 35m sail = 45m -> boarding shifts to 10:10, arrival 10:45).
@@ -333,7 +333,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('ferry_variant_pill_FAST_STD')));
       await tester.pumpAndSettle();
-      expect(find.text('HK\$33.9'), findsWidgets);
+      expect(find.text('\$33.9'), findsWidgets);
       expect(find.textContaining('下班 10:10（高速）'), findsOneWidget);
       expect(find.text('10:00'), findsOneWidget);
       expect(find.text('10:45'), findsNWidgets(2));

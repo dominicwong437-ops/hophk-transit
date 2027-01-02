@@ -3,23 +3,12 @@
 
 import 'dart:math' as math;
 
+import '../service/service_calendar.dart';
 import 'routing_models.dart';
 
 /// Parse HH:MM:SS or HH:MM into seconds since service-day midnight (supports >= 24:00:00).
-int? parseServiceSeconds(String? raw) {
-  if (raw == null) return null;
-  final s = raw.trim();
-  if (s.isEmpty) return null;
-  final parts = s.split(':');
-  if (parts.length < 2 || parts.length > 3) return null;
-  final h = int.tryParse(parts[0]);
-  final m = int.tryParse(parts[1]);
-  final sec = parts.length == 3 ? int.tryParse(parts[2]) : 0;
-  if (h == null || m == null || sec == null || h < 0 || m < 0 || m >= 60 || sec < 0 || sec >= 60) {
-    return null;
-  }
-  return h * 3600 + m * 60 + sec;
-}
+int? parseServiceSeconds(String? raw) =>
+    parseServiceTimeSec(raw, wrapEarlyMorning: false);
 
 String formatYyyymmdd(DateTime dt) {
   final y = dt.year.toString().padLeft(4, '0');
@@ -105,9 +94,7 @@ bool isWithinFirstLast({
     final first = parseServiceSeconds(r.firstTime);
     final last = parseServiceSeconds(r.lastTime);
     if (first == null || last == null) continue;
-    if (timeSec >= first && timeSec <= last) return true;
-    // Post-midnight service (e.g. 00:30 checked against 05:30–25:00)
-    if (last >= 86400 && (timeSec + 86400) >= first && (timeSec + 86400) <= last) {
+    if (isInServiceTimeWindow(timeSec: timeSec, startSec: first, endSec: last)) {
       return true;
     }
   }
@@ -141,8 +128,11 @@ List<String> _dayTypePriority(DateTime date, bool isPublicHoliday) {
     final start = parseServiceSeconds(f.startTime);
     final end = parseServiceSeconds(f.endTime);
     if (start == null || end == null) continue;
-    final inWindow = (timeSec >= start && timeSec <= end) ||
-        (end >= 86400 && (timeSec + 86400) >= start && (timeSec + 86400) <= end);
+    final inWindow = isInServiceTimeWindow(
+      timeSec: timeSec,
+      startSec: start,
+      endSec: end,
+    );
     if (inWindow) {
       if (bestHeadway == null || f.headwaySec < bestHeadway) {
         bestHeadway = f.headwaySec;
@@ -172,8 +162,11 @@ List<String> _dayTypePriority(DateTime date, bool isPublicHoliday) {
     final start = parseServiceSeconds(f.startTime);
     final end = parseServiceSeconds(f.endTime);
     if (start == null || end == null) continue;
-    final inWindow = (timeSec >= start && timeSec <= end) ||
-        (end >= 86400 && (timeSec + 86400) >= start && (timeSec + 86400) <= end);
+    final inWindow = isInServiceTimeWindow(
+      timeSec: timeSec,
+      startSec: start,
+      endSec: end,
+    );
     if (inWindow) {
       if (bestHeadway == null || f.headwaySec < bestHeadway) {
         bestHeadway = f.headwaySec;
@@ -185,6 +178,125 @@ List<String> _dayTypePriority(DateTime date, bool isPublicHoliday) {
   }
   final avgWait = (bestHeadway / 2.0).round();
   return (math.min(avgWait, config.maxWaitSec), true, bestHeadway);
+}
+
+/// Typical HK headway (seconds) by `(operator, mode, isPeak)` used ONLY as tier 3
+/// when a route lacks active `frequency` rows. Returns `null` for unknown modes so
+/// callers mark `ItineraryTag.waitUnknown` instead of fabricating 600s.
+int? modeTypicalHeadwaySec({
+  required String operatorCode,
+  required String mode,
+  required bool isPeak,
+}) {
+  final op = operatorCode.trim().toUpperCase();
+  final m = mode.trim().toLowerCase();
+  if (op == 'AEL' || m == 'ael') return 600; // 10 min
+  if (op == 'MTR' || op == 'LRT' || m == 'mtr' || m == 'lrt') {
+    return isPeak ? 240 : 360; // 4–6 min
+  }
+  if (op == 'TRAM' || m == 'tram') return 360; // 6 min
+  if (op == 'FERRY' || m == 'ferry') return 1800; // 30 min
+  if (op == 'GMB' || m == 'gmb' || m == 'minibus') {
+    return isPeak ? 600 : 720; // 10–12 min
+  }
+  if (m == 'bus' ||
+      op == 'KMB' ||
+      op == 'CTB' ||
+      op == 'LWB' ||
+      op == 'NLB' ||
+      op == 'MTR_BUS' ||
+      op == 'LRTFEEDER' ||
+      op == 'KMB+CTB' ||
+      op == 'LWB+CTB') {
+    return isPeak ? 720 : 900; // 12–15 min
+  }
+  return null;
+}
+
+/// Layered wait/headway resolver (replaces blind `defaultWaitSec = 600`):
+/// 1) Live ETA wait (when within catch window),
+/// 2) Active `frequency` band headway (`headway/2`, capped at `config.maxWaitSec`),
+/// 3) Mode-typical headway by `(operator, mode, isPeak)` (when route is active or has `first_last`),
+/// 4) Fallback: `waitSec = 0, waitUnknown = true` (tagged `ItineraryTag.waitUnknown`).
+({int waitSec, bool isFromFrequency, int? headwaySec, bool waitUnknown, String source})
+    resolveLayeredWait({
+  required RoutingRoute route,
+  required List<RoutingFrequency> frequencies,
+  required Set<String>? activeServices,
+  required int timeSec,
+  required bool isPeak,
+  required RoutingConfig config,
+  int? liveEtaWaitSec,
+  bool hasFirstLast = false,
+}) {
+  // 1) Live ETA (when caller provides a catchable live wait).
+  if (liveEtaWaitSec != null && liveEtaWaitSec >= 0) {
+    return (
+      waitSec: math.min(liveEtaWaitSec, config.maxWaitSec),
+      isFromFrequency: false,
+      headwaySec: null,
+      waitUnknown: false,
+      source: 'live_eta',
+    );
+  }
+
+  // 2) Active frequency band.
+  int? bestHeadway;
+  for (final f in frequencies) {
+    if (activeServices != null && !activeServices.contains(f.serviceId)) {
+      continue;
+    }
+    if (f.headwaySec <= 0) continue;
+    final start = parseServiceSeconds(f.startTime);
+    final end = parseServiceSeconds(f.endTime);
+    if (start == null || end == null) continue;
+    final inWindow = isInServiceTimeWindow(
+      timeSec: timeSec,
+      startSec: start,
+      endSec: end,
+    );
+    if (inWindow) {
+      if (bestHeadway == null || f.headwaySec < bestHeadway) {
+        bestHeadway = f.headwaySec;
+      }
+    }
+  }
+  if (bestHeadway != null) {
+    final avgWait = (bestHeadway / 2.0).round();
+    return (
+      waitSec: math.min(avgWait, config.maxWaitSec),
+      isFromFrequency: true,
+      headwaySec: bestHeadway,
+      waitUnknown: false,
+      source: 'frequency',
+    );
+  }
+
+  // 3) Mode-typical headway (only when schedule is not explicitly missing for unknown mode).
+  final typical = modeTypicalHeadwaySec(
+    operatorCode: route.operatorCode,
+    mode: route.mode,
+    isPeak: isPeak,
+  );
+  if (typical != null) {
+    final avgWait = (typical / 2.0).round();
+    return (
+      waitSec: math.min(avgWait, config.maxWaitSec),
+      isFromFrequency: false,
+      headwaySec: typical,
+      waitUnknown: false,
+      source: hasFirstLast ? 'first_last_mode_typical' : 'mode_typical',
+    );
+  }
+
+  // 4) Unknown — never fabricate 600s.
+  return (
+    waitSec: 0,
+    isFromFrequency: false,
+    headwaySec: null,
+    waitUnknown: true,
+    source: 'unknown',
+  );
 }
 
 /// True on weekday non-holiday AM 07:30-09:30 or PM 17:30-19:30 peak periods.
@@ -461,6 +573,7 @@ ResolvedFare resolveLegFare({
   required bool isPublicHoliday,
   required Map<String, List<RoutingFareMatrixEntry>> fareMatrixByPair,
   required List<RoutingFareStage> fareStages,
+  List<RoutingFareStage>? siblingFareStages,
 }) {
   // 1) fare_matrix exact (from_stop_uid, to_stop_uid)
   final entries = fareMatrixByPair['$fromStopUid|$toStopUid'];
@@ -482,15 +595,15 @@ ResolvedFare resolveLegFare({
     assert(entries.every((e) => _adultFareTypes.contains(e.fareType) || e.cents >= 0));
   }
 
-  // 2) fare_stage section fare (adult full fare only)
-  if (fareStages.isNotEmpty) {
+  ResolvedFare? matchStage(List<RoutingFareStage> stages, String prefix) {
+    if (stages.isEmpty) return null;
     final dayPriority = _dayTypePriority(date, isPublicHoliday);
     final isWrapped = toSeq < fromSeq;
     RoutingFareStage? best;
     int bestRank = 999;
     int bestFrom = -1;
     int bestSpan = 1 << 30;
-    for (final st in fareStages) {
+    for (final st in stages) {
       if (st.fareFullCents == null || st.fareFullCents! <= 0) continue;
 
       final bool eligible;
@@ -521,18 +634,27 @@ ResolvedFare resolveLegFare({
         bestSpan = span;
       }
     }
-    if (best != null) {
-      final kind = best.isTwoWaySection ? 'two_way' : 'one_way';
-      return ResolvedFare(
-        cents: best.fareFullCents,
-        source: 'fare_stage:$kind:${best.dayType}',
-        bbiGroup: best.bbiGroup ?? route.bbiSchemeId,
-        concessionEligible: best.concessionEligible,
-      );
-    }
+    if (best == null) return null;
+    final kind = best.isTwoWaySection ? 'two_way' : 'one_way';
+    return ResolvedFare(
+      cents: best.fareFullCents,
+      source: '$prefix:$kind:${best.dayType}',
+      bbiGroup: best.bbiGroup ?? route.bbiSchemeId,
+      concessionEligible: best.concessionEligible,
+    );
   }
 
-  // 3) Unknown — NEVER coerce to 0.
+  // 2) fare_stage section fare (adult full fare only)
+  final direct = matchStage(fareStages, 'fare_stage');
+  if (direct != null) return direct;
+
+  // 3) sibling / joint-operator direction match
+  if (siblingFareStages != null && siblingFareStages.isNotEmpty) {
+    final sib = matchStage(siblingFareStages, 'fare_stage_sibling');
+    if (sib != null) return sib;
+  }
+
+  // 4) Unknown — NEVER coerce to 0.
   return ResolvedFare(cents: null, source: 'unknown', bbiGroup: route.bbiSchemeId);
 }
 

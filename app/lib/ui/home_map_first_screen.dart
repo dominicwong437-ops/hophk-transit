@@ -17,6 +17,7 @@ import '../map/offline_pmtiles_theme.dart';
 import '../map/offline_vector_map_adapter.dart';
 import '../map/stop_dot_declutter.dart';
 import '../places/smart_search_utils.dart';
+import '../service/service_status_resolver.dart';
 import 'route_detail_screen.dart';
 import 'theme/hophk_theme.dart';
 import 'timeline_formatters.dart';
@@ -323,7 +324,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
             distanceMeters: dist,
             walkMinutes: walkMin,
             etaLabel: '班次未提供',
-            statusTone: ServiceStatusTone.normal,
+            statusTone: ServiceStatusTone.grey,
             isLive: false,
           );
           final isBound =
@@ -336,7 +337,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
               distanceMeters: dist,
               walkMinutes: walkMin,
               etaLabel: isBound ? '載入中…' : '班次未提供',
-              statusTone: ServiceStatusTone.normal,
+              statusTone: ServiceStatusTone.grey,
               isLive: isBound,
             ),
           );
@@ -344,7 +345,47 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
         }
         if (rows.length >= 120) break;
       }
-      final dedupedRows = deduplicateNearbyDepartures(rows);
+      final dedupedRaw = deduplicateNearbyDepartures(rows);
+      Map<String,
+          ({List<FirstLastInfo> firstLast, List<FrequencyInfo> frequencies})>
+          schedules = const {};
+      try {
+        schedules = await widget.repository.getScheduleSummariesForRoutes(
+          dedupedRaw.map((r) => r.route.routeUid),
+        );
+      } catch (_) {
+        // Fake/legacy repositories may not implement batched schedules; stay grey.
+      }
+      if (!mounted || seq != _nearbyLoadSeq) return;
+      final now = DateTime.now();
+      final dedupedRows = [
+        for (final row in dedupedRaw)
+          () {
+            final summary = schedules[row.route.routeUid];
+            final incidents = widget.disruptionCoordinator?.incidentsForRoute(
+                  row.route.operatorCode,
+                  row.route.routeCode,
+                ) ??
+                const [];
+            final resolved = ServiceStatusResolver.resolve(
+              routeUid: row.route.routeUid,
+              mode: row.route.mode,
+              referenceTime: now,
+              firstLastRows: summary?.firstLast ?? const [],
+              frequencies: summary?.frequencies ?? const [],
+              incidents: incidents,
+            );
+            return NearbyDepartureRow(
+              stop: row.stop,
+              route: row.route,
+              distanceMeters: row.distanceMeters,
+              walkMinutes: row.walkMinutes,
+              etaLabel: row.etaLabel,
+              statusTone: resolved.tone,
+              isLive: row.isLive,
+            );
+          }(),
+      ];
       final routesMap = <String, List<TransitRoute>>{
         for (final info in nearby) info.stop.stopUid: info.servingRoutes,
       };

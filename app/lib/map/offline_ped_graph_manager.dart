@@ -538,12 +538,14 @@ class OfflinePedGraphManager extends ChangeNotifier {
 
   /// Non-blocking update check for an already-installed graph pack.
   /// Silently preserves the existing LKG pack when offline or on any error.
-  Future<bool> checkAndUpdateIfNeeded() async {
+  Future<bool> checkAndUpdateIfNeeded({bool allowInitialDownload = false}) async {
     final prevState = _state;
-    if (!prevState.isReady || prevState.packPath == null) return false;
+    if (!allowInitialDownload && (!prevState.isReady || prevState.packPath == null)) {
+      return false;
+    }
     try {
       final remote = await fetchManifest();
-      if (remote.sha256 == prevState.manifest?.sha256) {
+      if (prevState.isReady && remote.sha256 == prevState.manifest?.sha256) {
         return false;
       }
       return await downloadPack(remote);
@@ -554,6 +556,9 @@ class OfflinePedGraphManager extends ChangeNotifier {
       return false;
     }
   }
+
+  /// Previously loaded [PedestrianPathfinder] instance, if cached in memory.
+  PedestrianPathfinder? get cachedPathfinder => _cachedPathfinder;
 
   /// Lazy cached [PedestrianPathfinder] loader.
   Future<PedestrianPathfinder?> loadPathfinder() async {

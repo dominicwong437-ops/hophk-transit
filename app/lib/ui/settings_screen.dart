@@ -33,6 +33,7 @@ class SettingsScreen extends StatefulWidget {
     this.offlinePedGraphManager,
     this.onDataUpdated,
     this.activeReminders = const [],
+    this.reminderController,
   });
 
   final NotificationPermissionSource permissionSource;
@@ -43,6 +44,7 @@ class SettingsScreen extends StatefulWidget {
   final OfflinePedGraphManager? offlinePedGraphManager;
   final Future<void> Function()? onDataUpdated;
   final List<String> activeReminders;
+  final JourneyReminderController? reminderController;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -163,34 +165,73 @@ class _SettingsScreenState extends State<SettingsScreen>
               padding: const EdgeInsets.all(16),
               children: [
                 const _SectionHeader('通知與提醒'),
-                Card(
-                  key: const Key('settings_reminders_card'),
-                  child: ListTile(
-                    key: const Key('settings_reminders_tile'),
-                    leading: const Icon(Icons.notifications_active_outlined),
-                    title: const Text(
-                      '提醒管理',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      widget.activeReminders.isEmpty
-                          ? '管理落車提醒及出門提醒（暫無啟用提醒）'
-                          : '${widget.activeReminders.length} 個啟用提醒',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: HopHkColors.of(context).textSecondary,
+                if (widget.reminderController != null)
+                  ListenableBuilder(
+                    listenable: widget.reminderController!,
+                    builder: (ctx, _) {
+                      final items = <String>[
+                        ...widget.reminderController!.activeReminderLabels,
+                        ...widget.activeReminders,
+                      ];
+                      return Card(
+                        key: const Key('settings_reminders_card'),
+                        child: ListTile(
+                          key: const Key('settings_reminders_tile'),
+                          leading: const Icon(Icons.notifications_active_outlined),
+                          title: const Text(
+                            '提醒管理',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            items.isEmpty
+                                ? '管理落車提醒及出門提醒（暫無啟用提醒）'
+                                : '${items.length} 個啟用提醒',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: HopHkColors.of(ctx).textSecondary,
+                            ),
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => Navigator.of(ctx).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => RemindersScreen(
+                                activeReminders: items,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  )
+                else
+                  Card(
+                    key: const Key('settings_reminders_card'),
+                    child: ListTile(
+                      key: const Key('settings_reminders_tile'),
+                      leading: const Icon(Icons.notifications_active_outlined),
+                      title: const Text(
+                        '提醒管理',
+                        style: TextStyle(fontWeight: FontWeight.w600),
                       ),
-                    ),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => RemindersScreen(
-                          activeReminders: widget.activeReminders,
+                      subtitle: Text(
+                        widget.activeReminders.isEmpty
+                            ? '管理落車提醒及出門提醒（暫無啟用提醒）'
+                            : '${widget.activeReminders.length} 個啟用提醒',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: HopHkColors.of(context).textSecondary,
+                        ),
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => RemindersScreen(
+                            activeReminders: widget.activeReminders,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
                 const SizedBox(height: 8),
                 Card(
                   key: const Key('settings_notification_card'),

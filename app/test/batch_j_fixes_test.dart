@@ -76,6 +76,7 @@ class _FakeNearbyRepo extends Fake implements TransitRepository {
     int limit = 20,
     String? modeFilter,
     bool includeRoutes = false,
+    bool excludeTerminating = false,
   }) async {
     calls++;
     return stops;
@@ -83,8 +84,9 @@ class _FakeNearbyRepo extends Fake implements TransitRepository {
 
   @override
   Future<Map<String, List<TransitRoute>>> getServingRoutesForStops(
-    List<String> stopUids,
-  ) async {
+    List<String> stopUids, {
+    bool excludeTerminating = false,
+  }) async {
     return {
       for (final uid in stopUids) uid: routesByStop[uid] ?? const [],
     };

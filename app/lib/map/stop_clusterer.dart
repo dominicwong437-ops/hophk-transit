@@ -7,6 +7,7 @@
 // - At or above [exactPoleZoomThreshold], every physical pole is emitted individually.
 // - Output ordering is 100% deterministic regardless of input list order.
 
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import '../data/models.dart';
@@ -207,3 +208,15 @@ class StopClusterer {
     return (meanLat, meanLon);
   }
 }
+
+List<StopCluster> _clusterStopsInIsolate((List<TransitStop>, double) args) {
+  final (stops, zoom) = args;
+  return StopClusterer.cluster(stops, zoom: zoom);
+}
+
+/// Top-level isolate dispatcher so the closure passed to [Isolate.run] captures
+/// ONLY the sendable [args] record and NEVER `State`/`BuildContext`/completers.
+Future<List<StopCluster>> clusterStopsInIsolate(
+  (List<TransitStop>, double) args,
+) =>
+    Isolate.run(() => _clusterStopsInIsolate(args));

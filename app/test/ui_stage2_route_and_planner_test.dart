@@ -568,12 +568,12 @@ void main() {
 
       // Tap N 站 › link -> navigates to RouteDetailScreen with 上車 and 落車 badges.
       await tester.scrollUntilVisible(
-        find.text('· 2 站 ›'),
+        find.textContaining('2 站'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('· 2 站 ›'));
+      await tester.tap(find.textContaining('2 站'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));

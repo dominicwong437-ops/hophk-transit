@@ -11,22 +11,29 @@
 
 import 'dart:math' as math;
 
+import 'package:latlong2/latlong.dart';
+
 import 'bbi_engine.dart';
+import 'itinerary_evaluator.dart';
+import 'itinerary_filters.dart';
+import 'itinerary_selector.dart';
 import 'routing_graph.dart';
-import 'walk_penalty.dart';
 import 'routing_models.dart';
 import 'schedule_and_fare.dart';
+import 'walk_estimator.dart';
 import 'walk_model.dart';
+import 'walk_penalty.dart';
 
 class _SearchState {
   _SearchState({
     required this.currentStopUid,
     required this.elapsedSec,
+    required this.generalizedCostSec,
     required this.totalWalkMeters,
     required this.totalWalkSec,
     required this.knownFareCents,
     required this.hasUnknownFare,
-    required this.legs,
+    required this.drafts,
     required this.usedRoutes,
     required this.visitedStops,
     required this.lastRouteScheme,
@@ -34,15 +41,17 @@ class _SearchState {
     required this.bbiSuccessiveCount,
     required this.hasPremiumRoute,
     required this.minRemainingMeters,
+    this.prevTransit,
   });
 
   final String currentStopUid;
   final int elapsedSec;
+  final int generalizedCostSec;
   final double totalWalkMeters;
   final int totalWalkSec;
   final int knownFareCents;
   final bool hasUnknownFare;
-  final List<JourneyLeg> legs;
+  final List<LegDraft> drafts;
   final Set<String> usedRoutes;
   final Set<String> visitedStops;
   final String? lastRouteScheme;
@@ -50,6 +59,7 @@ class _SearchState {
   final int bbiSuccessiveCount;
   final bool hasPremiumRoute;
   final double minRemainingMeters;
+  final TransitLeg? prevTransit;
 }
 
 class JourneyRouter {
@@ -58,17 +68,22 @@ class JourneyRouter {
     this.defaultConfig = const RoutingConfig(),
     this.walkPenalties = const {},
     this.stopElevations = const {},
+    this.globalExpansionBudget = defaultGlobalExpansionBudget,
+    this.walkEstimator,
   });
 
   final RoutingGraph graph;
   final RoutingConfig defaultConfig;
   final Map<String, WalkPenaltyProfile> walkPenalties;
   final Map<String, double> stopElevations;
+  final WalkEstimator? walkEstimator;
 
-  static const int _maxStatesPerStopPerRound = 3;
-  static const int _maxFrontierPerRound = 80;
+  /// Single global expansion budget across all rounds (replaces per-round frontier cap &
+  /// per-stop state cap so search and ranking use the same objective without hiding routes).
+  final int globalExpansionBudget;
+
+  static const int defaultGlobalExpansionBudget = 1200;
   static const int _maxTransfersPerStop = 4;
-  static const int _maxTotalExpandedPerRound = 800;
 
   RoutingResult plan(RoutingQuery query) {
     final sw = Stopwatch()..start();
@@ -207,8 +222,29 @@ class JourneyRouter {
       return false;
     }
     final isAirportTrip = nearAirportOrExpo(query.origin) || nearAirportOrExpo(query.destination);
+    final weights = RoutingCostWeights.fromConfig(cfg);
+    final isPeak = isWeekdayPeakHour(
+      query.departureTime,
+      isPublicHoliday: query.isPublicHoliday,
+    );
+    final rawDrafts = <List<LegDraft>>[];
 
-    final candidates = <JourneyItinerary>[];
+    // Lazy index of fare stages by (routeCode, bound) for tier-3 sibling / joint-op fallback.
+    Map<String, List<RoutingFareStage>>? siblingStagesByKey;
+    List<RoutingFareStage>? lookupSiblingFareStages(RoutingRoute route) {
+      if (siblingStagesByKey == null) {
+        final idx = <String, List<RoutingFareStage>>{};
+        for (final r in graph.routes.values) {
+          final stages = graph.fareStagesByRoute[r.routeUid];
+          if (stages == null || stages.isEmpty) continue;
+          final key = '${r.routeCode.trim().toUpperCase()}|${r.bound.trim().toUpperCase()}';
+          idx.putIfAbsent(key, () => stages);
+        }
+        siblingStagesByKey = idx;
+      }
+      final key = '${route.routeCode.trim().toUpperCase()}|${route.bound.trim().toUpperCase()}';
+      return siblingStagesByKey![key];
+    }
 
     // Direct walk option (only if origin->destination real entrance pair is within maxAccessWalkMeters).
     WalkEstimate? bestDirectWalk;
@@ -251,19 +287,7 @@ class JourneyRouter {
         badWeatherApplied: bestDirectWalk.badWeatherApplied,
         slopeFactor: bestDirectWalk.slopeFactor,
       );
-      candidates.add(
-        JourneyItinerary(
-          legs: [leg],
-          totalTimeSec: leg.durationSec,
-          totalWalkMeters: leg.distanceMeters,
-          totalWalkSec: leg.durationSec,
-          transfers: 0,
-          fareStatus: FareStatus.known,
-          totalFareCents: 0,
-          knownFareSubtotalCents: 0,
-          signature: 'WALK:${directOrigEnt.id}->${directDestEnt.id}',
-        ),
-      );
+      rawDrafts.add([WalkDraft(leg)]);
     }
 
     // Seed round 0 frontier with access walks.
@@ -298,15 +322,17 @@ class JourneyRouter {
         slopeFactor: est.slopeFactor,
         hardSlope: ent.hardSlope,
       );
+      final initCost = (accessDurSec * weights.walkScoreWeight).round();
       frontier.add(
         _SearchState(
           currentStopUid: stop.stopUid,
           elapsedSec: accessDurSec,
+          generalizedCostSec: initCost,
           totalWalkMeters: est.effectiveMeters,
           totalWalkSec: accessDurSec,
           knownFareCents: 0,
           hasUnknownFare: false,
-          legs: [accessLeg],
+          drafts: [WalkDraft(accessLeg)],
           usedRoutes: const {},
           visitedStops: {stop.stopUid},
           lastRouteScheme: null,
@@ -476,7 +502,8 @@ class JourneyRouter {
 
     // 3. Round-based expansion up to cfg.maxLegs transit legs.
     const maxPlausibleSpeedMps = 85.0 / 3.6; // AEL cruise speed (admissible heuristic).
-    var searchTruncated = false;
+    TruncationInfo? truncation;
+    var globalExpanded = 0;
     double frontierHeuristicSec(_SearchState st) {
       final stop = graph.stops[st.currentStopUid];
       if (stop == null) return 0.0;
@@ -484,71 +511,39 @@ class JourneyRouter {
     }
 
     for (var round = 1; round <= cfg.maxLegs && frontier.isNotEmpty; round++) {
+      if (globalExpanded >= globalExpansionBudget) {
+        truncation = TruncationInfo(reason: 'expansion_budget', reachedRound: round);
+        break;
+      }
       final nextBuckets = <String, List<_SearchState>>{};
-      var expandedThisRound = 0;
 
-      // Precompute weighted A* f-score once per state instead of inside the sort comparator.
+      // Precompute admissible A* f-score (g = generalizedCostSec, h = 1.0x straight-line bound).
       final scoredFrontier = List<(double, _SearchState)>.generate(
         frontier.length,
         (i) {
           final st = frontier[i];
-          return (st.elapsedSec + 2.0 * frontierHeuristicSec(st), st);
+          return (st.generalizedCostSec + frontierHeuristicSec(st), st);
         },
         growable: false,
       );
       scoredFrontier.sort((a, b) {
         final c = a.$1.compareTo(b.$1);
         if (c != 0) return c;
+        final gc = a.$2.generalizedCostSec.compareTo(b.$2.generalizedCostSec);
+        if (gc != 0) return gc;
         final ec = a.$2.elapsedSec.compareTo(b.$2.elapsedSec);
         if (ec != 0) return ec;
         return a.$2.currentStopUid.compareTo(b.$2.currentStopUid);
       });
-      final frontierLimit = math.min(scoredFrontier.length, _maxFrontierPerRound);
-      if (round == 1 && scoredFrontier.length > _maxFrontierPerRound) {
-        // Reserve one Round-1 slot per distinct (operator, routeCode) by best f-score
-        // so duplicate poles of nearer feeders cannot crowd out trunk routes (e.g. KMB:58M).
-        final picked = <_SearchState>[];
-        final pickedIdx = <int>{};
-        final coveredRoutes = <String>{};
-        for (var i = 0; i < scoredFrontier.length && picked.length < frontierLimit; i++) {
-          final st = scoredFrontier[i].$2;
-          final srvs = graph.routesByStop[st.currentStopUid];
-          if (srvs == null || srvs.isEmpty) continue;
-          var addsNew = false;
-          for (final srv in srvs) {
-            final rt = graph.routes[srv.routeUid];
-            if (rt == null) continue;
-            final rk = '${rt.operatorCode.toUpperCase()}:${rt.routeCode.toUpperCase()}';
-            if (!coveredRoutes.contains(rk)) {
-              addsNew = true;
-              break;
-            }
-          }
-          if (!addsNew) continue;
-          for (final srv in srvs) {
-            final rt = graph.routes[srv.routeUid];
-            if (rt == null) continue;
-            coveredRoutes.add('${rt.operatorCode.toUpperCase()}:${rt.routeCode.toUpperCase()}');
-          }
-          picked.add(st);
-          pickedIdx.add(i);
-        }
-        for (var i = 0; i < scoredFrontier.length && picked.length < frontierLimit; i++) {
-          if (pickedIdx.contains(i)) continue;
-          picked.add(scoredFrontier[i].$2);
-        }
-        frontier = picked;
-      } else {
-        frontier = List<_SearchState>.generate(
-          frontierLimit,
-          (i) => scoredFrontier[i].$2,
-          growable: false,
-        );
-      }
+      frontier = List<_SearchState>.generate(
+        scoredFrontier.length,
+        (i) => scoredFrontier[i].$2,
+        growable: false,
+      );
 
       for (final state in frontier) {
-        if (expandedThisRound >= _maxTotalExpandedPerRound) {
-          searchTruncated = true;
+        if (globalExpanded >= globalExpansionBudget) {
+          truncation = TruncationInfo(reason: 'expansion_budget', reachedRound: round);
           break;
         }
         final boardStop = graph.stops[state.currentStopUid];
@@ -586,9 +581,7 @@ class JourneyRouter {
           final servings = graph.routesByStop[fromStop.stopUid];
           if (servings == null || servings.isEmpty) continue;
 
-          final prevTransit = state.legs.whereType<TransitLeg>().isNotEmpty
-              ? state.legs.whereType<TransitLeg>().last
-              : null;
+          final prevTransit = state.prevTransit;
 
           for (final srv in servings) {
             if (state.usedRoutes.contains(srv.routeUid)) continue;
@@ -694,14 +687,21 @@ class JourneyRouter {
               continue;
             }
 
-            // Estimate wait time = min(headway/2, maxWaitSec) and retain raw headwaySec.
+            // Layered wait resolver: live ETA -> frequency -> mode-typical -> waitUnknown (never blind 600s).
             final freqs = graph.frequenciesByRoute[route.routeUid] ?? const [];
-            final (waitSec, fromFreq, matchedHeadwaySec) = estimateWaitAndHeadway(
+            final layeredWait = resolveLayeredWait(
+              route: route,
               frequencies: freqs,
               activeServices: activeSvcs,
               timeSec: boardTimeSec,
+              isPeak: isPeak,
               config: cfg,
+              hasFirstLast: flRows.isNotEmpty,
             );
+            final waitSec = layeredWait.waitSec;
+            final fromFreq = layeredWait.isFromFrequency;
+            final matchedHeadwaySec = layeredWait.headwaySec;
+            final isWaitUnknown = layeredWait.waitUnknown;
 
             // Last-service safety margin check (>= 5m buffer before cutoff).
             final remLastSec = remainingSecondsUntilLastService(
@@ -713,10 +713,6 @@ class JourneyRouter {
             final nearLastService =
                 remLastSec != null && remLastSec < cfg.lastServiceSafetyMarginSec;
 
-            final isPeak = isWeekdayPeakHour(
-              query.departureTime,
-              isPublicHoliday: query.isPublicHoliday,
-            );
             final roadMode = isRoadMode(route.mode);
             final disruptionNow = query.disruptionNow ?? query.departureTime;
 
@@ -792,7 +788,7 @@ class JourneyRouter {
               }
             }
             scanStopForCorridors(fromStop);
-            expandedThisRound++;
+            globalExpanded++;
 
             var nonCircTargetIdx = startIdx;
             for (final targetRs in legTargets) {
@@ -881,6 +877,7 @@ class JourneyRouter {
                 estRideSec = cumInVehicle;
               }
               final inVehSec = math.max(30, schedDiff ?? estRideSec.round());
+              final routeStages = graph.fareStagesByRoute[route.routeUid] ?? const [];
               final fare = resolveLegFare(
                 route: route,
                 fromStopUid: fromStop.stopUid,
@@ -891,7 +888,9 @@ class JourneyRouter {
                 date: query.departureTime,
                 isPublicHoliday: query.isPublicHoliday,
                 fareMatrixByPair: graph.fareMatrixByPair,
-                fareStages: graph.fareStagesByRoute[route.routeUid] ?? const [],
+                fareStages: routeStages,
+                siblingFareStages:
+                    routeStages.isEmpty ? lookupSiblingFareStages(route) : null,
               );
 
               final concessionExcluded = isElderlyConcessionExcluded(
@@ -1185,108 +1184,154 @@ class JourneyRouter {
               }
 
               for (final opt in legOptions) {
-              final tLeg = opt.leg;
-              final newLegs = <JourneyLeg>[...state.legs];
-              if (xferWalk != null) newLegs.add(xferWalk);
-              newLegs.add(tLeg);
-
-              final newElapsed = state.elapsedSec + xferSec + waitSec + opt.inVehSec;
-              final newWalkMeters = state.totalWalkMeters + xferDist;
-              final newWalkSec = state.totalWalkSec + xferSec;
-              final newKnownFare = state.knownFareCents + (opt.fareCents ?? 0);
-              final newHasUnknown = state.hasUnknownFare || !opt.fareKnown;
-              final newPremium = state.hasPremiumRoute || isPremium;
-
-              expandedStates++;
-
-              // Record finished candidate if target stop can egress to destination.
-              final egress = egressByStop[targetStop.stopUid];
-              if (egress != null) {
-                final (destEnt, egressEst) = egress;
-                final deepExitSec = walk.deepExitPenaltyForStop(targetStop);
-                final egressDurSec = egressEst.durationSec + deepExitSec;
-                final egressLeg = WalkLeg(
-                  fromId: targetStop.stopUid,
-                  toId: destEnt.id,
-                  fromLabel: targetStop.nameEn.isNotEmpty ? targetStop.nameEn : targetStop.stopUid,
-                  toLabel: destEnt.labelEn ?? query.destination.nameEn,
-                  distanceMeters: egressEst.effectiveMeters,
-                  durationSec: egressDurSec,
-                  distanceSource: egressEst.distanceSource,
-                  isCentroidFallback: query.destination.isCentroidFallback,
-                  badWeatherApplied: egressEst.badWeatherApplied,
-                  slopeFactor: egressEst.slopeFactor,
-                  hardSlope: destEnt.hardSlope,
-                );
-                final finalLegs = <JourneyLeg>[...newLegs, egressLeg];
-                final totalTime = newElapsed + egressLeg.durationSec;
-                final totalWalkM = newWalkMeters + egressLeg.distanceMeters;
-                final totalWalkS = newWalkSec + egressLeg.durationSec;
-                final tLegs = finalLegs.whereType<TransitLeg>().toList(growable: false);
-                final fareStatus = newHasUnknown
-                    ? (newKnownFare > 0 ? FareStatus.partial : FareStatus.unknown)
-                    : FareStatus.known;
-                // Canonical dedup key collapses MTR trunk branches (EAL LMC/LOW, TKL POA/LHP)
-                // and joint-op duplicates (KMB+CTB / LWB+CTB vs single-op) serving the exact
-                // same boarding->alighting corridor segment.
-                final sig = tLegs
-                    .map((l) =>
-                        '${l.mode}:${l.routeCode}:${l.ferryVariantCode ?? ''}:${l.fromStopUid}->${l.toStopUid}')
-                    .join('|');
-                candidates.add(
-                  JourneyItinerary(
-                    legs: finalLegs,
-                    totalTimeSec: totalTime,
-                    totalWalkMeters: totalWalkM,
-                    totalWalkSec: totalWalkS,
-                    transfers: math.max(0, tLegs.length - 1),
-                    fareStatus: fareStatus,
-                    fareProfile: query.fareProfile,
-                    totalFareCents: newHasUnknown ? null : newKnownFare,
-                    knownFareSubtotalCents: newKnownFare,
-                    hasPremiumRoute: newPremium,
-                    signature: sig,
-                  ),
-                );
-              }
-
-              // Queue for next round if below maxLegs (pruning backward transfer reversals).
-              if (round < cfg.maxLegs) {
-                final xferCos = _directionCosineToAnchor(fromStop, targetStop, query.destination);
-                final isBackwardTransfer = !isEgressStop &&
-                    distRem > boardDistToDest + cfg.maxBacktrackMeters &&
-                    distRem > boardDistToDest * cfg.maxBacktrackRatio &&
-                    xferCos < cfg.backtrackCosineThreshold;
-                if (isBackwardTransfer) {
-                  prunedBacktrack++;
-                  continue;
+                final tLeg = opt.leg;
+                var extraPen = tLeg.disruptionDelaySec;
+                if (tLeg.cautionBadges.contains('Full risk (GMB)')) {
+                  extraPen += isPeak
+                      ? cfg.gmbFullRiskPeakPenaltySec
+                      : cfg.gmbFullRiskOffPeakPenaltySec;
+                } else if (tLeg.cautionBadges.contains('Peak mid-route')) {
+                  extraPen += cfg.busPeakMidRoutePenaltySec;
                 }
-                final newVisited = Set<String>.from(state.visitedStops)
-                  ..add(fromStop.stopUid)
-                  ..add(targetStop.stopUid);
-                final newRoutes = Set<String>.from(state.usedRoutes)
-                  ..add(route.routeUid)
-                  ..add(routeKey);
-                final ns = _SearchState(
-                  currentStopUid: targetStop.stopUid,
-                  elapsedSec: newElapsed,
-                  totalWalkMeters: newWalkMeters,
-                  totalWalkSec: newWalkSec,
-                  knownFareCents: newKnownFare,
-                  hasUnknownFare: newHasUnknown,
-                  legs: newLegs,
-                  usedRoutes: newRoutes,
-                  visitedStops: newVisited,
-                  lastRouteScheme: fare.bbiGroup ?? route.bbiSchemeId,
-                  transitLegCount: state.transitLegCount + 1,
-                  bbiSuccessiveCount: bbiAppliedThisLeg
-                      ? state.bbiSuccessiveCount + 1
-                      : 0,
-                  hasPremiumRoute: newPremium,
-                  minRemainingMeters: math.min(state.minRemainingMeters, distRem),
+                if (tLeg.cautionBadges.contains('Low-freq xfer risk')) {
+                  extraPen += cfg.lowFreqTransferRiskPenaltySec;
+                }
+                if (tLeg.cautionBadges.contains('Near last service')) {
+                  extraPen += cfg.nearLastServicePenaltySec;
+                }
+                final rideDistM = tLeg.rideDistanceMeters;
+                if (rideDistM != null && rideDistM < cfg.shortRideDistanceMeters) {
+                  final estWalk = walk.estimate(
+                    fromId: fromStop.stopUid,
+                    fromLat: fromStop.lat,
+                    fromLon: fromStop.lon,
+                    toId: targetStop.stopUid,
+                    toLat: targetStop.lat,
+                    toLon: targetStop.lon,
+                    slopeFactor: cfg.slopeFactor,
+                  );
+                  if (estWalk.durationSec <= (cfg.shortRideMaxWalkMinutes * 60)) {
+                    extraPen += cfg.shortRidePenaltySec;
+                    if (opt.fareKnown &&
+                        opt.fareCents != null &&
+                        opt.fareCents! >= cfg.shortRideHighFareCents) {
+                      extraPen += cfg.shortRideHighFarePenaltySec;
+                    }
+                  }
+                }
+                final tDraft = TransitDraft(
+                  tLeg,
+                  baseFareCents: tLeg.adultFareCents ?? opt.fareCents,
+                  extraPenaltySec: extraPen,
+                  waitUnknown: isWaitUnknown,
                 );
-                _insertBounded(nextBuckets, ns);
-              }
+                final newDrafts = <LegDraft>[...state.drafts];
+                if (xferWalk != null) newDrafts.add(WalkDraft(xferWalk));
+                newDrafts.add(tDraft);
+
+                final newElapsed =
+                    state.elapsedSec + xferSec + waitSec + opt.inVehSec + tLeg.peakCongestionSec;
+                final newWalkMeters = state.totalWalkMeters + xferDist;
+                final newWalkSec = state.totalWalkSec + xferSec;
+                final newKnownFare = state.knownFareCents + (opt.fareCents ?? 0);
+                final newHasUnknown = state.hasUnknownFare || !opt.fareKnown;
+                final newPremium = state.hasPremiumRoute || isPremium;
+
+                // Incremental generalized cost using the EXACT same weights as ItineraryEvaluator.
+                final int boardPen;
+                if (prevTransit == null) {
+                  boardPen = weights.boardingInconvenienceSec;
+                } else {
+                  final sameSys = prevTransit.mode.toLowerCase() == tLeg.mode.toLowerCase() &&
+                      prevTransit.operatorCode.toUpperCase() == tLeg.operatorCode.toUpperCase();
+                  final xPen = sameSys
+                      ? weights.sameSystemTransferPenaltySec
+                      : weights.crossModeTransferPenaltySec;
+                  boardPen = math.min(
+                    weights.maxBoardingPlusTransferPenaltySec,
+                    weights.boardingInconvenienceSec + xPen,
+                  );
+                }
+                final fareInc = (!newHasUnknown && opt.fareCents != null)
+                    ? ((opt.fareCents! / 100.0) * weights.fareWeightSecPerDollar).round()
+                    : 0;
+                final walkInc = xferSec > 0 && weights.walkScoreWeight != 1.0
+                    ? ((weights.walkScoreWeight - 1.0) * xferSec).round()
+                    : 0;
+                final newGenCost = state.generalizedCostSec +
+                    xferSec +
+                    waitSec +
+                    opt.inVehSec +
+                    tLeg.peakCongestionSec +
+                    boardPen +
+                    extraPen +
+                    fareInc +
+                    walkInc;
+
+                expandedStates++;
+
+                // Record finished candidate draft if target stop can egress to destination.
+                final egress = egressByStop[targetStop.stopUid];
+                if (egress != null) {
+                  final (destEnt, egressEst) = egress;
+                  final deepExitSec = walk.deepExitPenaltyForStop(targetStop);
+                  final egressDurSec = egressEst.durationSec + deepExitSec;
+                  final egressLeg = WalkLeg(
+                    fromId: targetStop.stopUid,
+                    toId: destEnt.id,
+                    fromLabel:
+                        targetStop.nameEn.isNotEmpty ? targetStop.nameEn : targetStop.stopUid,
+                    toLabel: destEnt.labelEn ?? query.destination.nameEn,
+                    distanceMeters: egressEst.effectiveMeters,
+                    durationSec: egressDurSec,
+                    distanceSource: egressEst.distanceSource,
+                    isCentroidFallback: query.destination.isCentroidFallback,
+                    badWeatherApplied: egressEst.badWeatherApplied,
+                    slopeFactor: egressEst.slopeFactor,
+                    hardSlope: destEnt.hardSlope,
+                  );
+                  rawDrafts.add([...newDrafts, WalkDraft(egressLeg)]);
+                }
+
+                // Queue for next round if below maxLegs (pruning backward transfer reversals).
+                if (round < cfg.maxLegs) {
+                  final xferCos =
+                      _directionCosineToAnchor(fromStop, targetStop, query.destination);
+                  final isBackwardTransfer = !isEgressStop &&
+                      distRem > boardDistToDest + cfg.maxBacktrackMeters &&
+                      distRem > boardDistToDest * cfg.maxBacktrackRatio &&
+                      xferCos < cfg.backtrackCosineThreshold;
+                  if (isBackwardTransfer) {
+                    prunedBacktrack++;
+                    continue;
+                  }
+                  final newVisited = Set<String>.from(state.visitedStops)
+                    ..add(fromStop.stopUid)
+                    ..add(targetStop.stopUid);
+                  final newRoutes = Set<String>.from(state.usedRoutes)
+                    ..add(route.routeUid)
+                    ..add(routeKey);
+                  final ns = _SearchState(
+                    currentStopUid: targetStop.stopUid,
+                    elapsedSec: newElapsed,
+                    generalizedCostSec: newGenCost,
+                    totalWalkMeters: newWalkMeters,
+                    totalWalkSec: newWalkSec,
+                    knownFareCents: newKnownFare,
+                    hasUnknownFare: newHasUnknown,
+                    drafts: newDrafts,
+                    usedRoutes: newRoutes,
+                    visitedStops: newVisited,
+                    lastRouteScheme: fare.bbiGroup ?? route.bbiSchemeId,
+                    transitLegCount: state.transitLegCount + 1,
+                    bbiSuccessiveCount:
+                        bbiAppliedThisLeg ? state.bbiSuccessiveCount + 1 : 0,
+                    hasPremiumRoute: newPremium,
+                    minRemainingMeters: math.min(state.minRemainingMeters, distRem),
+                    prevTransit: tLeg,
+                  );
+                  _insertBounded(nextBuckets, ns, pruneDominated: cfg.enforceDominance);
+                }
               }
             }
           }
@@ -1296,347 +1341,346 @@ class JourneyRouter {
       frontier = nextBuckets.values.expand((e) => e).toList();
     }
 
-    // 3b. Score every candidate with generalized ranking score (display `totalTimeSec` stays honest!).
-    final isPeak = isWeekdayPeakHour(
-      query.departureTime,
-      isPublicHoliday: query.isPublicHoliday,
+    // 4. Evaluate every draft ONCE through ItineraryEvaluator (single source of truth
+    // for clocks, wait, ride, fare, BBI, generalizedCostSec, and all 5 invariants).
+    const evaluator = ItineraryEvaluator();
+    final evalCtx = EvaluationContext(
+      departTime: query.departureTime,
+      fareProfile: query.fareProfile,
+      weights: weights,
+      congestionResolver: (d, _) => d.leg.peakCongestionSec,
+      bbiApplier: (legs) => [
+        for (final d in legs)
+          BbiLegOutcome(
+            fareCents: d.leg.fareKnown ? d.leg.fareCents : null,
+            bbiAppliedCents: d.leg.bbiAppliedCents,
+            bbiRuleId: d.leg.bbiRuleId,
+            bbiSourceId: d.leg.bbiSourceId,
+            bbiConfidence: d.leg.bbiConfidence,
+            bbiSourceUrl: d.leg.bbiSourceUrl,
+            concessionApplied: d.leg.concessionApplied,
+            concessionExcluded: d.leg.concessionExcluded,
+          ),
+      ],
+      isCircular: (routeUid) => graph.circularRoutes.contains(routeUid),
     );
-    final directWalkDominatesShort = bestDirectWalk != null &&
-        bestDirectWalk.effectiveMeters <= cfg.shortWalkDominanceMeters &&
+
+    String legSig(List<JourneyLeg> legs) => [
+          for (final l in legs)
+            switch (l) {
+              WalkLeg() =>
+                'W:${l.fromId}->${l.toId}:${l.isTransfer ? 1 : 0}:${l.isMtrInterchange ? 1 : 0}',
+              TransitLeg() =>
+                'T:${l.routeUid}:${l.fromSeq}:${l.toSeq}:${l.ferryVariantCode ?? ''}',
+            },
+        ].join('|');
+
+    (LatLng, double?, bool)? resolveEndpointCoord(String id) {
+      final s = graph.stops[id];
+      if (s != null) {
+        return (LatLng(s.lat, s.lon), stopElevations[s.stopUid], false);
+      }
+      for (final e in query.origin.entrances) {
+        if (e.id == id) {
+          return (LatLng(e.lat, e.lon), originEntElev[e.id], e.hardSlope);
+        }
+      }
+      for (final e in query.destination.entrances) {
+        if (e.id == id) {
+          return (LatLng(e.lat, e.lon), destEntElev[e.id], e.hardSlope);
+        }
+      }
+      return null;
+    }
+
+    final evaluated = <JourneyItinerary>[];
+    final draftsBySig = <String, (int, List<LegDraft>)>{};
+    for (final drafts in rawDrafts) {
+      final it = evaluator.evaluate(drafts, evalCtx);
+      if (it == null) continue;
+      evaluated.add(it);
+      final sig = legSig(it.legs);
+      final prev = draftsBySig[sig];
+      if (prev == null || it.rankingScoreSec < prev.$1) {
+        draftsBySig[sig] = (it.rankingScoreSec, drafts);
+      }
+    }
+
+    // 5. Dedupe + marginal-transfer pruning first so Stage 2 walk refinement runs
+    // only on a tight candidate shortlist (~10-30 PedGraph queries).
+    var filtered = dedupeByRouteSequence(evaluated);
+    final beforeDomCount = filtered.length;
+    filtered = dropMarginalTransfers(filtered);
+
+    int? effectiveDirectWalkSec = bestDirectWalk?.durationSec;
+    double? effectiveDirectWalkMeters = bestDirectWalk?.effectiveMeters;
+
+    final estimator = walkEstimator;
+    if (estimator != null && filtered.isNotEmpty) {
+      final sortedForRefine = [...filtered]..sort(compareItineraries);
+      final shortlistSigs = <String>{};
+      final shortlist = <JourneyItinerary>[];
+      void addToShortlist(JourneyItinerary it) {
+        final sig = legSig(it.legs);
+        if (shortlistSigs.add(sig)) {
+          shortlist.add(it);
+        }
+      }
+
+      // Always keep direct walk candidate in shortlist if present.
+      for (final it in sortedForRefine) {
+        if (it.transitLegCount == 0) addToShortlist(it);
+      }
+      var nonDisruptedAdded = 0;
+      for (final it in sortedForRefine) {
+        if (!it.effectiveTags.contains(ItineraryTag.disrupted) &&
+            nonDisruptedAdded < 12) {
+          final before = shortlist.length;
+          addToShortlist(it);
+          if (shortlist.length > before) nonDisruptedAdded++;
+        }
+      }
+      var extraAdded = 0;
+      for (final it in sortedForRefine) {
+        if (extraAdded >= 4) break;
+        final before = shortlist.length;
+        addToShortlist(it);
+        if (shortlist.length > before) extraAdded++;
+      }
+
+      final refinedBySig = <String, JourneyItinerary>{};
+      for (final it in shortlist) {
+        final sig = legSig(it.legs);
+        final draftEntry = draftsBySig[sig];
+        if (draftEntry == null) continue;
+        final origDrafts = draftEntry.$2;
+        final refinedDrafts = <LegDraft>[];
+        var changed = false;
+
+        for (var i = 0; i < origDrafts.length; i++) {
+          final d = origDrafts[i];
+          if (d is! WalkDraft) {
+            refinedDrafts.add(d);
+            continue;
+          }
+          final leg = d.leg;
+          if (leg.isMtrInterchange || leg.fromId == leg.toId) {
+            refinedDrafts.add(d);
+            continue;
+          }
+          final fromCoord = resolveEndpointCoord(leg.fromId);
+          final toCoord = resolveEndpointCoord(leg.toId);
+          if (fromCoord == null || toCoord == null) {
+            refinedDrafts.add(d);
+            continue;
+          }
+          final res = estimator.estimate(
+            fromCoord.$1,
+            toCoord.$1,
+            WalkContext(
+              config: cfg,
+              fromId: leg.fromId,
+              toId: leg.toId,
+              fromElevationM: fromCoord.$2,
+              toElevationM: toCoord.$2,
+              isElderly: query.fareProfile == FareProfile.joyYou,
+              hardSlope: leg.hardSlope,
+              walkPenalties: walkPenalties,
+              stopElevations: stopElevations,
+            ),
+          );
+          var distM = res.distanceM;
+          var dur = res.durationSec;
+          if (i == 0 && !leg.isTransfer) {
+            final toStop = graph.stops[leg.toId];
+            if (toStop != null) dur += walk.deepExitPenaltyForStop(toStop);
+          } else if (i == origDrafts.length - 1 && !leg.isTransfer) {
+            final fromStop = graph.stops[leg.fromId];
+            if (fromStop != null) dur += walk.deepExitPenaltyForStop(fromStop);
+          }
+          if (leg.isSameStopGroup) {
+            distM = math.max(1, distM);
+            dur = math.max(cfg.sameGroupMinTransferSec, dur);
+          }
+          final aligned = res.copyWith(distanceM: distM, durationSec: dur);
+          refinedDrafts.add(
+            WalkDraft(
+              leg.copyWith(
+                distanceMeters: distM.toDouble(),
+                durationSec: dur,
+                distanceSource: res.source == WalkSource.pedGraph
+                    ? WalkDistanceSource.verified
+                    : leg.distanceSource,
+                slopeFactor: res.slopeFactor,
+                badWeatherApplied: res.badWeatherApplied,
+                walkResult: aligned,
+              ),
+            ),
+          );
+          changed = true;
+        }
+
+        if (!changed) continue;
+        final reEvaluated = evaluator.evaluate(refinedDrafts, evalCtx);
+        if (reEvaluated != null) {
+          refinedBySig[sig] = reEvaluated;
+        }
+      }
+
+      if (refinedBySig.isNotEmpty) {
+        filtered = [
+          for (final it in filtered) refinedBySig[legSig(it.legs)] ?? it,
+        ];
+        for (final it in filtered) {
+          if (it.transitLegCount == 0) {
+            effectiveDirectWalkSec = it.totalTimeSec;
+            effectiveDirectWalkMeters = it.totalWalkMeters;
+            break;
+          }
+        }
+      }
+    }
+
+    // Apply remaining pure, route-agnostic filters in order.
+    final origCoord = (lat: origRef.lat, lon: origRef.lon);
+    final destCoord = (lat: destRef.lat, lon: destRef.lon);
+    final shortWalkActive =
+        effectiveDirectWalkSec != null && effectiveDirectWalkSec <= 600;
+
+    LatLon? locateStop(String stopUid) {
+      final s = graph.stops[stopUid];
+      return s == null ? null : (lat: s.lat, lon: s.lon);
+    }
+
+    filtered = suppressShortWalkTransfers(
+      filtered,
+      directWalkSec: effectiveDirectWalkSec,
+      origin: origCoord,
+      destination: destCoord,
+      locate: locateStop,
+    );
+    final directWalkDominatesShort = effectiveDirectWalkMeters != null &&
+        effectiveDirectWalkMeters <= cfg.shortWalkDominanceMeters &&
         !cfg.badWeather &&
         !(directOrigEnt?.hardSlope ?? false) &&
         !(directDestEnt?.hardSlope ?? false);
+    if (directWalkDominatesShort && effectiveDirectWalkSec != null) {
+      filtered = [
+        for (final it in filtered)
+          it.transitLegCount > 0 &&
+                  it.totalTimeSec >
+                      effectiveDirectWalkSec - cfg.shortWalkMinSavingsSec
+              ? it.copyWith(tags: {...it.tags, ItineraryTag.shortWalkDominated})
+              : it,
+      ];
+    }
+    filtered = guardDetours(filtered);
+    if (cfg.enforceDominance) {
+      filtered = applyPremiumFareRule(
+        filtered,
+        sameSide: sameSide,
+        dominantTimeRatio: cfg.dominantTimeRatio,
+      );
+    }
+    filtered = demoteDisrupted(filtered);
+    prunedDominance += math.max(0, beforeDomCount - filtered.length);
 
-    JourneyItinerary applyGeneralizedScoring(JourneyItinerary it) {
-      final tLegs = it.transitLegs;
-      if (tLegs.isEmpty) {
-        return it.copyWith(generalizedCostSec: it.totalTimeSec);
-      }
-      var score = it.totalTimeSec;
-      final badges = <String>{};
-      final warnings = <String>{};
-      var hasSuspended = false;
+    // 6. Isolate higherFare / disrupted / detour options into fallbackItineraries when
+    // healthy non-isolated primary candidates exist (keeps T13/T14 fallback contracts clean).
+    bool isIsolatedFallback(JourneyItinerary it) =>
+        it.effectiveTags.contains(ItineraryTag.higherFare) ||
+        it.effectiveTags.contains(ItineraryTag.disrupted) ||
+        it.effectiveTags.contains(ItineraryTag.shortWalkDominated);
 
-      for (var i = 0; i < tLegs.length; i++) {
-        final leg = tLegs[i];
-        badges.addAll(leg.cautionBadges);
-        warnings.addAll(leg.disruptionWarnings);
-        if (leg.isSuspended) hasSuspended = true;
+    final primaryCandidates =
+        filtered.where((it) => !isIsolatedFallback(it)).toList();
+    final fallbackPool = filtered.where(isIsolatedFallback).toList()
+      ..sort(compareItineraries);
 
-        // PLAN-11 boarding & transfer inconvenience:
-        // - First transit leg: 180s boarding inconvenience.
-        // - Each transfer: boarding (180s) + transfer (same-system 180s / cross-mode 300s),
-        //   capped at 360s combined so penalties never double-stack.
-        if (i == 0) {
-          score += cfg.boardingInconvenienceSec;
-        } else {
-          final prev = tLegs[i - 1];
-          final sameSystem = prev.mode.toLowerCase() == leg.mode.toLowerCase() &&
-              prev.operatorCode.toUpperCase() == leg.operatorCode.toUpperCase();
-          final xferPenalty = sameSystem
-              ? cfg.sameSystemTransferPenaltySec
-              : cfg.crossModeTransferPenaltySec;
-          score += math.min(
-            cfg.maxBoardingPlusTransferPenaltySec,
-            cfg.boardingInconvenienceSec + xferPenalty,
-          );
-        }
-
-        // PLAN-11 short-ride penalty (along-route hop sum < 650m AND effective walk <= 9 min).
-        // Long 1-stop highway hops incur 0 penalty by construction.
-        final rideDistM = leg.rideDistanceMeters;
-        if (rideDistM != null && rideDistM < cfg.shortRideDistanceMeters) {
-          final bStop = graph.stops[leg.fromStopUid];
-          final aStop = graph.stops[leg.toStopUid];
-          if (bStop != null && aStop != null) {
-            final estWalk = walk.estimate(
-              fromId: bStop.stopUid,
-              fromLat: bStop.lat,
-              fromLon: bStop.lon,
-              toId: aStop.stopUid,
-              toLat: aStop.lat,
-              toLon: aStop.lon,
-              slopeFactor: cfg.slopeFactor,
-            );
-            if (estWalk.durationSec <= (cfg.shortRideMaxWalkMinutes * 60)) {
-              score += cfg.shortRidePenaltySec;
-              if (leg.fareKnown &&
-                  leg.fareCents != null &&
-                  leg.fareCents! >= cfg.shortRideHighFareCents) {
-                score += cfg.shortRideHighFarePenaltySec;
-              }
+    JourneyItinerary attachFallbackWalkResults(JourneyItinerary it) {
+      var modified = false;
+      final newLegs = <JourneyLeg>[];
+      for (final leg in it.legs) {
+        if (leg is WalkLeg &&
+            leg.walkResult == null &&
+            !leg.isMtrInterchange &&
+            leg.fromId != leg.toId) {
+          final fromCoord = resolveEndpointCoord(leg.fromId);
+          final toCoord = resolveEndpointCoord(leg.toId);
+          if (fromCoord != null && toCoord != null) {
+            final fromProf = walkPenalties[leg.fromId];
+            final toProf = walkPenalties[leg.toId];
+            final combined = WalkPenaltyProfile.combine(fromProf, toProf);
+            final tags = <String>{};
+            if (leg.distanceMeters >= 60.0 &&
+                (combined.signalized > 0 || combined.zebra > 0)) {
+              tags.add('traffic');
             }
-          }
-        }
-
-        // Peak-hour road congestion (road modes only; weekday non-holiday peak).
-        score += leg.peakCongestionSec;
-
-        // Non-terminus boarding-full risk (GMB 19-seat & peak mid-route bus).
-        if (leg.cautionBadges.contains('Full risk (GMB)')) {
-          score += isPeak
-              ? cfg.gmbFullRiskPeakPenaltySec
-              : cfg.gmbFullRiskOffPeakPenaltySec;
-        } else if (leg.cautionBadges.contains('Peak mid-route')) {
-          score += cfg.busPeakMidRoutePenaltySec;
-        }
-
-        // Low-frequency transfer miss-risk.
-        if (leg.cautionBadges.contains('Low-freq xfer risk')) {
-          score += cfg.lowFreqTransferRiskPenaltySec;
-        }
-
-        // Near last-service safety margin (< 5m).
-        if (leg.cautionBadges.contains('Near last service')) {
-          score += cfg.nearLastServicePenaltySec;
-        }
-
-        // Pre-evaluated active disruption delay penalty (avoids message-string rematching/double-count).
-        score += leg.disruptionDelaySec;
-      }
-
-      // PLAN-11 fare weight: +15s per HK$1 of total fare.
-      if (it.fareStatus == FareStatus.known && it.totalFareCents != null) {
-        score += ((it.totalFareCents! / 100.0) * cfg.fareWeightSecPerDollar).round();
-      }
-
-      // PLAN-12 Item 5a walk inconvenience weight (default 1.5x total walk; display time unchanged).
-      if (it.totalWalkSec > 0 && cfg.walkScoreWeight != 1.0) {
-        score += ((cfg.walkScoreWeight - 1.0) * it.totalWalkSec).round();
-      }
-
-      final directWalkDur = bestDirectWalk?.durationSec;
-      final shortWalkDemoted = directWalkDominatesShort &&
-          directWalkDur != null &&
-          it.totalTimeSec > (directWalkDur - cfg.shortWalkMinSavingsSec);
-
-      return it.copyWith(
-        generalizedCostSec: score,
-        cautionBadges: badges.toList(growable: false),
-        disruptionWarnings: warnings.toList(growable: false),
-        isDisruptionDemoted: hasSuspended,
-        isShortWalkDominated: shortWalkDemoted,
-      );
-    }
-
-    final scoredCandidates = candidates.map(applyGeneralizedScoring).toList();
-
-    // 4. Deduplicate by signature (keep lowest generalized score / fastest).
-    final bySig = <String, JourneyItinerary>{};
-    for (final it in scoredCandidates) {
-      final prev = bySig[it.signature];
-      if (prev == null || _compareItineraries(it, prev) < 0) {
-        bySig[it.signature] = it;
-      }
-    }
-    var deduped = bySig.values.toList();
-
-    // 5. Same-side / anti-overpriced-premium dominance & fallback isolation (no blanket hard ban).
-    // Dominated AEL/cross-harbour/border itineraries are demoted to `isHigherFareFallback = true`
-    // and kept isolated in `fallbackItineraries`, never mixed into primary Pareto.
-    final fallbackItineraries = <JourneyItinerary>[];
-    if (cfg.enforceDominance && deduped.length > 1) {
-      final nonPremium = deduped
-          .where((it) => !it.hasPremiumRoute && !it.isDisruptionDemoted)
-          .toList();
-      if (nonPremium.isNotEmpty) {
-        final fastestNonPremium = nonPremium.map((i) => i.totalTimeSec).reduce(math.min);
-        final cheapestNonPremium = nonPremium
-            .where((i) => i.fareStatus == FareStatus.known && i.totalFareCents != null)
-            .map((i) => i.totalFareCents!)
-            .fold<int?>(null, (acc, v) => acc == null || v < acc ? v : acc);
-        final kept = <JourneyItinerary>[];
-        for (final it in deduped) {
-          if (!it.hasPremiumRoute || it.isDisruptionDemoted) {
-            kept.add(it);
+            if (leg.distanceMeters >= 60.0 &&
+                (combined.stairs > 0 ||
+                    combined.footbridge > 0 ||
+                    combined.subway > 0)) {
+              tags.add('stairs');
+            }
+            if (leg.hardSlope || leg.slopeFactor >= 1.15) {
+              tags.add('slope');
+            }
+            newLegs.add(
+              leg.copyWith(
+                walkResult: WalkResult(
+                  distanceM: leg.distanceMeters.round(),
+                  durationSec: leg.durationSec,
+                  polyline: List<LatLng>.unmodifiable([fromCoord.$1, toCoord.$1]),
+                  tags: tags,
+                  source: WalkSource.haversine,
+                  slopeFactor: leg.slopeFactor,
+                  badWeatherApplied: leg.badWeatherApplied,
+                ),
+              ),
+            );
+            modified = true;
             continue;
           }
-          final usesCrossHarbour = it.transitLegs.any((l) => l.routeClass == RouteClass.crossHarbour);
-          final strictlySameSideHarbour = sameSide && usesCrossHarbour;
-          final nonPremiumCloseInTime = fastestNonPremium <= (it.totalTimeSec * cfg.dominantTimeRatio);
-          final strictlyOverpriced = cheapestNonPremium != null &&
-              it.totalFareCents != null &&
-              it.totalFareCents! > cheapestNonPremium;
-          if ((strictlySameSideHarbour && (nonPremiumCloseInTime || strictlyOverpriced)) ||
-              (strictlyOverpriced && nonPremiumCloseInTime)) {
-            prunedDominance++;
-            fallbackItineraries.add(it.copyWith(isHigherFareFallback: true));
-            continue;
-          }
-          kept.add(it);
         }
-        deduped = kept;
+        newLegs.add(leg);
       }
+      return modified ? it.copyWith(legs: newLegs) : it;
     }
 
-    // 6. Primary Pareto frontier over (totalTimeSec, fare, transfers), unknown-fare safe,
-    // ordered by generalized rankingScoreSec (display time remains honest).
-    bool isFallback(JourneyItinerary it) =>
-        it.isHigherFareFallback ||
-        it.isWalkRadiusFallback ||
-        it.isDisruptionDemoted ||
-        it.isShortWalkDominated;
+    final selected = selectItineraries(
+      primaryCandidates.isNotEmpty ? primaryCandidates : filtered,
+      minResults: cfg.minResults,
+      maxResults: cfg.maxResults,
+      directWalkFirst: shortWalkActive,
+    ).map(attachFallbackWalkResults).toList(growable: false);
 
-    final primaryPool = deduped.where((it) => !isFallback(it)).toList();
-    fallbackItineraries.addAll(deduped.where(isFallback));
-    final pareto = <JourneyItinerary>[];
-    final dominatedPrimary = <JourneyItinerary>[];
-    primaryPool.sort(_compareItineraries);
-    for (final cand in primaryPool) {
-      final dominated = pareto.any((existing) => _dominates(existing, cand));
-      if (!dominated) {
-        pareto.add(cand);
-      } else {
-        dominatedPrimary.add(cand);
-      }
-    }
-    pareto.sort(_compareItineraries);
-    dominatedPrimary.sort(_compareItineraries);
-    fallbackItineraries.sort(_compareItineraries);
+    final finalFallbacks = fallbackPool
+        .take(cfg.maxResults)
+        .map(attachFallbackWalkResults)
+        .toList(growable: false);
 
-    // PLAN-11 fallback pool cleanup:
-    // 1. Dedupe by route sequence (ignoring alight-stop-only differences, keeping ferry variant).
-    final fbBySeq = <String, JourneyItinerary>{};
-    for (final fb in fallbackItineraries) {
-      final seqSig = _routeSequenceSignature(fb);
-      final prev = fbBySeq[seqSig];
-      if (prev == null || _compareItineraries(fb, prev) < 0) {
-        fbBySeq[seqSig] = fb;
-      }
-    }
-    var cleanedFallbacks = fbBySeq.values.toList()..sort(_compareItineraries);
-
-    // 2. Drop fallback itineraries costing > 2.0x best primary fare AND not faster than best primary.
-    //    If dropping would empty the pool, keep the cheapest one.
-    if (pareto.isNotEmpty && cleanedFallbacks.isNotEmpty) {
-      final bestPrimaryFare = pareto
-          .where((it) => it.fareStatus == FareStatus.known && it.totalFareCents != null)
-          .map((it) => it.totalFareCents!)
-          .fold<int?>(null, (acc, v) => acc == null || v < acc ? v : acc);
-      final bestPrimaryTime = pareto.map((it) => it.totalTimeSec).reduce(math.min);
-      if (bestPrimaryFare != null) {
-        final filtered = cleanedFallbacks.where((it) {
-          final isTooExpensive = it.fareStatus == FareStatus.known &&
-              it.totalFareCents != null &&
-              it.totalFareCents! > bestPrimaryFare * 2;
-          final isNotFaster = it.totalTimeSec >= bestPrimaryTime;
-          return !(isTooExpensive && isNotFaster);
-        }).toList();
-        if (filtered.isNotEmpty) {
-          cleanedFallbacks = filtered;
-        } else {
-          cleanedFallbacks.sort((a, b) {
-            final af = a.totalFareCents ?? (1 << 30);
-            final bf = b.totalFareCents ?? (1 << 30);
-            final fc = af.compareTo(bf);
-            if (fc != 0) return fc;
-            return _compareItineraries(a, b);
-          });
-          cleanedFallbacks = [cleanedFallbacks.first];
-        }
-      }
-    }
-
-    final top = <JourneyItinerary>[];
-    final seenSigs = <String>{};
-    final seenRouteSeqs = <String>{};
-    final firstTransitCounts = <String, int>{};
-
-    void addWithDiversity(
-      List<JourneyItinerary> pool, {
-      required int limit,
-      bool dedupeByRouteSeq = false,
-      bool enforceFirstTransitCap = true,
-    }) {
-      for (final cand in pool) {
-        if (top.length >= limit) break;
-        final sig = _itineraryLegSignature(cand);
-        final seqSig = _routeSequenceSignature(cand);
-        if (dedupeByRouteSeq && seenRouteSeqs.contains(seqSig)) continue;
-        if (!seenSigs.contains(sig)) {
-          final firstKey = _firstTransitKey(cand);
-          final cnt = firstKey == null ? 0 : (firstTransitCounts[firstKey] ?? 0);
-          if (enforceFirstTransitCap && firstKey != null && cnt >= 2) continue;
-          seenSigs.add(sig);
-          seenRouteSeqs.add(seqSig);
-          if (firstKey != null) {
-            firstTransitCounts[firstKey] = cnt + 1;
-          }
-          top.add(cand);
-        }
-      }
-    }
-
-    // 1. Pareto frontier first, up to maxResults (10).
-    addWithDiversity(pareto, limit: cfg.maxResults, dedupeByRouteSeq: true);
-    // 2. Backfill from dominated primary candidates ONLY until minResults (5),
-    //    deduped by route sequence so alight-stop variants cannot fill min-5.
-    if (top.length < cfg.minResults) {
-      addWithDiversity(
-        dominatedPrimary,
-        limit: cfg.minResults,
-        dedupeByRouteSeq: true,
-      );
-    }
-    // 3. Backfill from non-excluded fallback pool if still < minResults (5);
-    // keep dominated isHigherFareFallback (T13), isDisruptionDemoted (T14), and
-    // isShortWalkDominated (T14) routes isolated in `fallbackItineraries`
-    // whenever primary recommendations already exist.
-    if (top.length < cfg.minResults) {
-      final eligibleFallback = top.isEmpty
-          ? cleanedFallbacks
-          : cleanedFallbacks
-              .where(
-                (it) =>
-                    !it.isHigherFareFallback &&
-                    !it.isDisruptionDemoted &&
-                    !it.isShortWalkDominated,
-              )
-              .toList(growable: false);
-      addWithDiversity(
-        eligibleFallback,
-        limit: cfg.minResults,
-        dedupeByRouteSeq: true,
-      );
-    }
-    // 4. If still < minResults (5) solely due to the per-first-route diversity cap
-    //    (e.g. only 2 feeder routes reach an interchange corridor), allow additional
-    //    distinct route sequences from primary pools before leaving the list short.
-    if (top.length < cfg.minResults) {
-      addWithDiversity(
-        pareto,
-        limit: cfg.minResults,
-        dedupeByRouteSeq: true,
-        enforceFirstTransitCap: false,
-      );
-      if (top.length < cfg.minResults) {
-        addWithDiversity(
-          dominatedPrimary,
-          limit: cfg.minResults,
-          dedupeByRouteSeq: true,
-          enforceFirstTransitCap: false,
-        );
-      }
-    }
-
-    // PLAN-12-FIX1 Item 2: Ensure final display order matches rankingScoreSec monotonically
-    // (backfill from dominatedPrimary / eligibleFallback must not stay out of score order).
-    top.sort(_compareItineraries);
+    final extraHits = estimator is PedGraphWalkEstimator
+        ? estimator.cacheHits + estimator.fallback.cacheHits
+        : (estimator is HaversineWalkEstimator ? estimator.cacheHits : 0);
+    final extraMisses = estimator is PedGraphWalkEstimator
+        ? estimator.cacheMisses + estimator.fallback.cacheMisses
+        : (estimator is HaversineWalkEstimator ? estimator.cacheMisses : 0);
 
     sw.stop();
     return RoutingResult(
-      itineraries: top,
-      fallbackItineraries: cleanedFallbacks.take(cfg.maxResults).toList(growable: false),
-      isTruncated: searchTruncated,
+      itineraries: selected,
+      fallbackItineraries: finalFallbacks,
+      isTruncated: truncation != null,
+      truncation: truncation,
       stats: RoutingStats(
         elapsedMicros: sw.elapsedMicroseconds,
         expandedStates: expandedStates,
         prunedSchedule: prunedSchedule,
         prunedBacktrack: prunedBacktrack,
         prunedDominance: prunedDominance,
-        walkCacheHits: walk.cacheHits,
-        walkCacheMisses: walk.cacheMisses,
-        candidatesBeforePareto: deduped.length,
+        walkCacheHits: walk.cacheHits + extraHits,
+        walkCacheMisses: walk.cacheMisses + extraMisses,
+        candidatesBeforePareto: evaluated.length,
       ),
     );
   }
@@ -1670,112 +1714,37 @@ class JourneyRouter {
     return false;
   }
 
-  void _insertBounded(Map<String, List<_SearchState>> buckets, _SearchState ns) {
+  void _insertBounded(
+    Map<String, List<_SearchState>> buckets,
+    _SearchState ns, {
+    bool pruneDominated = true,
+  }) {
     final list = buckets.putIfAbsent(ns.currentStopUid, () => []);
-    // True per-(stop, legCount) Pareto dominance on (elapsedSec, fare), unknown-fare safe.
+    if (!pruneDominated) {
+      list.add(ns);
+      return;
+    }
+    // True per-(stop, transitLegCount) Pareto dominance on (generalizedCostSec, fare, hasUnknownFare).
+    // No arbitrary top-3 cap; unknown-fare states never falsely dominate known-fare states.
     for (final ex in list) {
       if (ex.transitLegCount != ns.transitLegCount) continue;
-      if (ex.elapsedSec <= ns.elapsedSec &&
-          ex.hasUnknownFare == ns.hasUnknownFare &&
-          ex.knownFareCents <= ns.knownFareCents) {
-        return; // Dominated by existing state.
+      final exDominates = ex.generalizedCostSec <= ns.generalizedCostSec &&
+          ((!ex.hasUnknownFare && !ns.hasUnknownFare && ex.knownFareCents <= ns.knownFareCents) ||
+              (!ex.hasUnknownFare && ns.hasUnknownFare) ||
+              (ex.hasUnknownFare && ns.hasUnknownFare));
+      if (exDominates) {
+        return; // Dominated by existing label.
       }
     }
     list.removeWhere(
       (ex) =>
           ex.transitLegCount == ns.transitLegCount &&
-          ns.elapsedSec <= ex.elapsedSec &&
-          ns.hasUnknownFare == ex.hasUnknownFare &&
-          ns.knownFareCents <= ex.knownFareCents,
+          ns.generalizedCostSec <= ex.generalizedCostSec &&
+          ((!ns.hasUnknownFare && !ex.hasUnknownFare && ns.knownFareCents <= ex.knownFareCents) ||
+              (!ns.hasUnknownFare && ex.hasUnknownFare) ||
+              (ns.hasUnknownFare && ex.hasUnknownFare)),
     );
     list.add(ns);
-    if (list.length > _maxStatesPerStopPerRound) {
-      list.sort((a, b) {
-        final c = a.elapsedSec.compareTo(b.elapsedSec);
-        if (c != 0) return c;
-        final fc = a.knownFareCents.compareTo(b.knownFareCents);
-        if (fc != 0) return fc;
-        return a.transitLegCount.compareTo(b.transitLegCount);
-      });
-      list.removeRange(_maxStatesPerStopPerRound, list.length);
-    }
-  }
-
-  /// Strict Pareto dominance with unknown-fare safety:
-  /// - Unknown fare NEVER coerces to 0.
-  /// - An unknown-fare itinerary cannot dominate a known-fare itinerary on fare alone.
-  /// - A known-fare itinerary dominates an unknown-fare itinerary only if time & transfers <=.
-  static bool _dominates(JourneyItinerary a, JourneyItinerary b) {
-    if (a.totalTimeSec > b.totalTimeSec) return false;
-    if (a.transfers > b.transfers) return false;
-
-    final aKnown = a.fareStatus == FareStatus.known && a.totalFareCents != null;
-    final bKnown = b.fareStatus == FareStatus.known && b.totalFareCents != null;
-
-    if (aKnown && bKnown) {
-      if (a.totalFareCents! > b.totalFareCents!) return false;
-      final strictlyBetter = a.totalTimeSec < b.totalTimeSec ||
-          a.totalFareCents! < b.totalFareCents! ||
-          a.transfers < b.transfers;
-      return strictlyBetter;
-    }
-    if (aKnown && !bKnown) {
-      return a.totalTimeSec <= b.totalTimeSec && a.transfers <= b.transfers;
-    }
-    if (!aKnown && bKnown) {
-      return false; // Unknown fare must NEVER falsely dominate a known-fare route.
-    }
-    // Both unknown: compare time & transfers only.
-    return a.totalTimeSec < b.totalTimeSec || a.transfers < b.transfers;
-  }
-
-  static int _compareItineraries(JourneyItinerary a, JourneyItinerary b) {
-    final s = a.rankingScoreSec.compareTo(b.rankingScoreSec);
-    if (s != 0) return s;
-    final t = a.totalTimeSec.compareTo(b.totalTimeSec);
-    if (t != 0) return t;
-    final x = a.transfers.compareTo(b.transfers);
-    if (x != 0) return x;
-    final w = a.totalWalkMeters.compareTo(b.totalWalkMeters);
-    if (w != 0) return w;
-    final aFare = a.totalFareCents ?? (1 << 30);
-    final bFare = b.totalFareCents ?? (1 << 30);
-    final f = aFare.compareTo(bFare);
-    if (f != 0) return f;
-    return a.signature.compareTo(b.signature);
-  }
-
-  static String _itineraryLegSignature(JourneyItinerary it) {
-    final legs = it.transitLegs;
-    if (legs.isEmpty) return it.signature;
-    return legs
-        .map(
-          (l) =>
-              '${l.operatorCode.toUpperCase()}:${l.routeCode.toUpperCase()}:${l.bound.toUpperCase()}:${l.fromStopUid}>${l.toStopUid}'
-              '${l.ferryVariantCode != null && l.ferryVariantCode!.isNotEmpty ? '#${l.ferryVariantCode!.toUpperCase()}' : ''}',
-        )
-        .join('|');
-  }
-
-  /// Route-sequence dedupe key ignoring board/alight stop differences while
-  /// preserving ferry variant codes (PLAN-11 fallback & min-5 backfill).
-  static String _routeSequenceSignature(JourneyItinerary it) {
-    final legs = it.transitLegs;
-    if (legs.isEmpty) return it.signature;
-    return legs
-        .map(
-          (l) =>
-              '${l.operatorCode.toUpperCase()}:${l.routeCode.toUpperCase()}:${l.bound.toUpperCase()}'
-              '${l.ferryVariantCode != null && l.ferryVariantCode!.isNotEmpty ? '#${l.ferryVariantCode!.toUpperCase()}' : ''}',
-        )
-        .join('|');
-  }
-
-  static String? _firstTransitKey(JourneyItinerary it) {
-    final legs = it.transitLegs;
-    if (legs.isEmpty) return null;
-    final first = legs.first;
-    return '${first.operatorCode.toUpperCase()}:${first.routeCode.toUpperCase()}:${first.bound.toUpperCase()}';
   }
 }
 

@@ -507,7 +507,7 @@ void main() {
       expect(find.byKey(const Key('leg_est_arrival_1A')), findsOneWidget);
       // Zero ellipsis truncation on long names & fare!
       _assertNoEllipsisOnTexts(tester, [
-        'JoyYou HK\$2.0',
+        '長者優惠 \$2.0',
       ]);
 
       // T21: BBI & ETA notes dialog accessible from footer link (AppBar (i) removed in S24-Fix-1b).

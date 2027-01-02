@@ -434,13 +434,13 @@ class _BbiQuerySheetState extends State<BbiQuerySheet> {
       children: [
         buildSegment(
           key: const Key('bbi_toggle_outbound'),
-          label: '轉出（乘搭本路線後）',
+          label: '↑ 轉出',
           value: BbiQueryDirection.outbound,
         ),
         const SizedBox(width: 8),
         buildSegment(
           key: const Key('bbi_toggle_inbound'),
-          label: '轉入（轉乘至本路線）',
+          label: '↓ 轉入',
           value: BbiQueryDirection.inbound,
         ),
       ],

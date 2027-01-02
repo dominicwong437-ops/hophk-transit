@@ -12,6 +12,7 @@ import '../../map/offline_vector_map_adapter.dart';
 import '../../map/ped_route_service.dart';
 import '../../map/pedestrian_pathfinder.dart';
 import '../../places/smart_search_utils.dart';
+import '../../routing/walk_estimator.dart';
 import '../theme/hophk_theme.dart';
 import '../timeline_formatters.dart';
 
@@ -66,12 +67,10 @@ bool canShowWalkLegMap({
 
 /// Full-screen walk route map with offline PMTiles basemap (zero online `TileLayer`).
 ///
-/// - Resolves actual pedestrian footpath geometry lazily via optional local
-///   CSDI pedestrian graph ([OfflinePedGraphManager] / [pathfinder]) or
-///   LandsD PedRoute NAServer ([PedRouteService], `outSR=4326`, serialized,
-///   disk LRU + negative cache, anomaly-guarded).
-/// - Displays `地政總署三維行人路網` attribution when PedRoute resolves geometry.
-/// - Falls back honestly to a dashed straight line labelled `示意步行方向`.
+/// - Renders pre-evaluated [walkResult] directly with zero duplicate pathfinding.
+/// - Calls online [PedRouteService] ONLY when [walkResult.source] is `haversine`
+///   and no offline pedestrian graph is available.
+/// - Displays `示意步行方向` ONLY when `source == WalkSource.haversine`.
 class WalkLegMapScreen extends StatefulWidget {
   const WalkLegMapScreen({
     super.key,
@@ -86,6 +85,7 @@ class WalkLegMapScreen extends StatefulWidget {
     this.offlinePedGraphManager,
     this.pathfinder,
     this.pedRouteService,
+    this.walkResult,
   });
 
   final String fromLabel;
@@ -99,6 +99,7 @@ class WalkLegMapScreen extends StatefulWidget {
   final OfflinePedGraphManager? offlinePedGraphManager;
   final PedestrianPathfinder? pathfinder;
   final PedRouteService? pedRouteService;
+  final WalkResult? walkResult;
 
   @override
   State<WalkLegMapScreen> createState() => _WalkLegMapScreenState();
@@ -119,6 +120,7 @@ class WalkLegMapSheet extends StatelessWidget {
     this.offlinePedGraphManager,
     this.pathfinder,
     this.pedRouteService,
+    this.walkResult,
   });
 
   final String fromLabel;
@@ -132,6 +134,7 @@ class WalkLegMapSheet extends StatelessWidget {
   final OfflinePedGraphManager? offlinePedGraphManager;
   final PedestrianPathfinder? pathfinder;
   final PedRouteService? pedRouteService;
+  final WalkResult? walkResult;
 
   @override
   Widget build(BuildContext context) {
@@ -147,6 +150,7 @@ class WalkLegMapSheet extends StatelessWidget {
       offlinePedGraphManager: offlinePedGraphManager,
       pathfinder: pathfinder,
       pedRouteService: pedRouteService,
+      walkResult: walkResult,
     );
   }
 }
@@ -155,8 +159,7 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
   final MapController _mapController = MapController();
   LocalPmTilesVectorTileProvider? _pmTilesProvider;
   String? _loadedPmTilesPath;
-  WalkPathResult? _resolvedPath;
-  bool _fromPedRoute = false;
+  WalkResult? _activeResult;
   int _resolveSeq = 0;
 
   @override
@@ -178,7 +181,8 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
     if (oldWidget.offlineMapManager != widget.offlineMapManager) {
       _syncPmTiles();
     }
-    if (oldWidget.pathfinder != widget.pathfinder ||
+    if (oldWidget.walkResult != widget.walkResult ||
+        oldWidget.pathfinder != widget.pathfinder ||
         oldWidget.offlinePedGraphManager != widget.offlinePedGraphManager ||
         oldWidget.pedRouteService != widget.pedRouteService ||
         oldWidget.start != widget.start ||
@@ -216,18 +220,45 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
     );
   }
 
+  WalkResult _fromPathResult(WalkPathResult res, WalkSource source) {
+    return WalkResult(
+      distanceM: res.distanceMeters.round(),
+      durationSec: widget.durationMinutes * 60,
+      polyline: res.points,
+      source: source,
+    );
+  }
+
   void _resolveFootpath() {
     final seq = ++_resolveSeq;
-    _fromPedRoute = false;
-    final directPf = widget.pathfinder;
-    if (directPf != null) {
-      _resolvedPath = directPf.findPath(widget.start, widget.end);
+    final supplied = widget.walkResult;
+    if (supplied != null) {
+      _activeResult = supplied;
+      // Zero duplicate pathfinding when router attached WalkResult.
+      // Only hit online PedRoute when source is haversine and offline graph is absent.
+      final hasOfflineGraph = widget.pathfinder != null ||
+          widget.offlinePedGraphManager?.state.isReady == true;
+      if (supplied.source == WalkSource.haversine && !hasOfflineGraph) {
+        final pedSvc = widget.pedRouteService ?? PedRouteService.shared;
+        unawaited(_fetchPedRouteFallback(pedSvc, seq));
+      }
       return;
     }
-    _resolvedPath = WalkPathResult(
-      points: [widget.start, widget.end],
-      distanceMeters: widget.distanceMeters.toDouble(),
-      isActualFootpath: false,
+
+    final directPf = widget.pathfinder;
+    if (directPf != null) {
+      final path = directPf.findPath(widget.start, widget.end);
+      _activeResult = _fromPathResult(
+        path,
+        path.isActualFootpath ? WalkSource.pedGraph : WalkSource.haversine,
+      );
+      return;
+    }
+    _activeResult = WalkResult(
+      distanceM: widget.distanceMeters,
+      durationSec: widget.durationMinutes * 60,
+      polyline: [widget.start, widget.end],
+      source: WalkSource.haversine,
     );
     final pedMgr = widget.offlinePedGraphManager;
     final pedSvc = widget.pedRouteService ?? PedRouteService.shared;
@@ -239,8 +270,7 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
             final result = pf.findPath(widget.start, widget.end);
             if (result.isActualFootpath) {
               setState(() {
-                _resolvedPath = result;
-                _fromPedRoute = false;
+                _activeResult = _fromPathResult(result, WalkSource.pedGraph);
               });
               return;
             }
@@ -262,8 +292,7 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
     if (!mounted || seq != _resolveSeq) return;
     if (res.fromPedRoute && res.path.isActualFootpath) {
       setState(() {
-        _resolvedPath = res.path;
-        _fromPedRoute = true;
+        _activeResult = _fromPathResult(res.path, WalkSource.pedRouteOnline);
       });
     }
   }
@@ -288,21 +317,27 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final path = _resolvedPath ??
-        WalkPathResult(
-          points: [widget.start, widget.end],
-          distanceMeters: widget.distanceMeters.toDouble(),
-          isActualFootpath: false,
+    final active = _activeResult ??
+        WalkResult(
+          distanceM: widget.distanceMeters,
+          durationSec: widget.durationMinutes * 60,
+          polyline: [widget.start, widget.end],
+          source: WalkSource.haversine,
         );
-    final isActual = path.isActualFootpath;
-    final routePoints = path.points.length >= 2
-        ? path.points
+    final isSchematic = active.source == WalkSource.haversine;
+    final isActual = !isSchematic;
+    final fromPedRoute = active.source == WalkSource.pedRouteOnline;
+    final pts = active.polyline;
+    final routePoints = (pts != null && pts.length >= 2)
+        ? pts
         : <LatLng>[widget.start, widget.end];
     final bounds = LatLngBounds.fromPoints(routePoints);
     final usePmTiles = _pmTilesProvider != null;
-    final displayDistM = isActual && path.distanceMeters > 0
-        ? path.distanceMeters.round()
-        : widget.distanceMeters;
+    final displayDistM =
+        active.distanceM > 0 ? active.distanceM : widget.distanceMeters;
+    final displayDurMin = active.durationSec > 0
+        ? (active.durationSec / 60).round().clamp(1, 120)
+        : widget.durationMinutes;
     final statusLabel =
         isActual ? kWalkLegActualFootpathLabel : kWalkLegSchematicLabel;
 
@@ -507,7 +542,7 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '約 ${widget.durationMinutes} 分鐘 · 約 $displayDistM 米',
+                      '約 $displayDurMin 分鐘 · 約 $displayDistM 米',
                       key: const Key('walk_leg_map_summary'),
                       style: TextStyle(
                         fontSize: 13,
@@ -561,7 +596,7 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            _fromPedRoute
+                            fromPedRoute
                                 ? kPedRouteAttributionZh
                                 : (isActual
                                     ? AppConfig.offlinePedGraphAttributionLabel

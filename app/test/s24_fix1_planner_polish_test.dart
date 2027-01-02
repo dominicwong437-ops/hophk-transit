@@ -121,10 +121,10 @@ void main() {
       expect(find.text('3 分鐘到河旺街 · 3 分鐘後有車 · 轉乘 1 次'), findsOneWidget);
 
       final bar = find.byKey(const Key('itinerary_proportional_bar'));
-      expect(find.descendant(of: bar, matching: find.text("3'")), findsOneWidget);
-      expect(find.descendant(of: bar, matching: find.text("60X · 25'")), findsOneWidget);
-      expect(find.descendant(of: bar, matching: find.text("港島綫 · 8'")), findsOneWidget);
-      expect(find.descendant(of: bar, matching: find.text("35'")), findsOneWidget);
+      expect(find.descendant(of: bar, matching: find.text('3 分')), findsOneWidget);
+      expect(find.descendant(of: bar, matching: find.text('60X · 25 分')), findsOneWidget);
+      expect(find.descendant(of: bar, matching: find.text('港島綫 · 8 分')), findsOneWidget);
+      expect(find.descendant(of: bar, matching: find.text('35 分')), findsOneWidget);
       expect(find.descendant(of: bar, matching: find.textContaining('→')), findsNothing);
       expect(find.descendant(of: bar, matching: find.textContaining('九巴')), findsNothing);
       expect(find.descendant(of: bar, matching: find.textContaining('港鐵')), findsNothing);
@@ -201,7 +201,8 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('ETA'), findsOneWidget);
+      expect(find.text('ETA'), findsNothing);
+      expect(find.byIcon(Icons.sensors_rounded), findsOneWidget);
       expect(find.text("3'"), findsWidgets);
       expect(find.text("6'"), findsOneWidget);
       expect(find.text("9'"), findsOneWidget);

@@ -29,6 +29,7 @@ class _SpyRepository extends Fake implements TransitRepository {
     int limit = 20,
     String? modeFilter,
     bool includeRoutes = false,
+    bool excludeTerminating = false,
   }) async {
     searchedCenters.add(LatLng(lat, lon));
     return const [];

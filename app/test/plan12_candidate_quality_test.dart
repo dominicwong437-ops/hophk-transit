@@ -122,7 +122,7 @@ void main() {
         ],
         routeStops: const [
           RoutingRouteStop(routeUid: 'KMB:57M:O:1', seq: 1, stopUid: 'KMB:TM', schedOffsetSec: 0),
-          RoutingRouteStop(routeUid: 'KMB:57M:O:1', seq: 2, stopUid: 'KMB:NKC', schedOffsetSec: 3300),
+          RoutingRouteStop(routeUid: 'KMB:57M:O:1', seq: 2, stopUid: 'KMB:NKC', schedOffsetSec: 4500),
           RoutingRouteStop(routeUid: 'KMB:58M:O:1', seq: 1, stopUid: 'KMB:TM', schedOffsetSec: 0),
           RoutingRouteStop(routeUid: 'KMB:58M:O:1', seq: 2, stopUid: 'KMB:TWK', schedOffsetSec: 2100),
           RoutingRouteStop(routeUid: 'KMB:235:O:1', seq: 17, stopUid: 'KMB:TWK', schedOffsetSec: 0),

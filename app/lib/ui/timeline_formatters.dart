@@ -6,6 +6,31 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/traffic_news_filter.dart';
 
+/// Canonical fare format across the entire planner timeline: always `$X.X`
+/// (NEVER `HK$`), or `'--'` when unknown.
+String formatFare(int? cents) {
+  if (cents == null) return '--';
+  return '\$${(cents / 100.0).toStringAsFixed(1)}';
+}
+
+/// Canonical next-departures format: `3 · 6 · 9 分` (NEVER `ETA` or `'`).
+String formatDepartures(List<int> mins) {
+  if (mins.isEmpty) return '';
+  return '${mins.take(3).join(' · ')} 分';
+}
+
+/// Canonical leg duration format: `M 分`.
+String formatLegDuration(int sec) {
+  final mins = (sec / 60).round().clamp(1, 300);
+  return '$mins 分';
+}
+
+/// Canonical walk summary: `X 分 · Y 米` (NEVER prepends `步行` or `約`).
+String formatWalkSummary(int sec, int meters) {
+  final m = (sec / 60).round().clamp(1, 180);
+  return meters > 0 ? '$m 分 · $meters 米' : '$m 分';
+}
+
 /// Formats a rich section-fare callout comparing the section fare against the
 /// route's full fare when known, or gracefully falls back to `'分段收費'`.
 String formatSectionFareNote({
@@ -15,22 +40,20 @@ String formatSectionFareNote({
   if (legFareCents != null &&
       fullRouteFareCents != null &&
       fullRouteFareCents > legFareCents) {
-    final sec = (legFareCents / 100.0).toStringAsFixed(1);
-    final full = (fullRouteFareCents / 100.0).toStringAsFixed(1);
-    return '此站分段收費 \$$sec（本線全程 \$$full）';
+    return '此站分段收費 ${formatFare(legFareCents)}（本線全程 ${formatFare(fullRouteFareCents)}）';
   }
   return '分段收費';
 }
 
 /// Formats the 5-state next-departures fallback ladder for a transit leg:
 /// 1. Catchable live ETAs (non-custom departure, `minutes >= minEta`, up to 3):
-///    `下個班次 X · Y · Z 分鐘`
+///    `X · Y · Z 分` (NEVER `ETA` or `'`)
 /// 2. Custom departure time:
 ///    omitted (`null`) — never show estimated-wait text for custom departure.
 /// 3. Live ETAs exist but none catchable:
-///    `約 X 分鐘（估算）` (or `超出預報範圍（抵站時班次尚未公佈）` if no headway)
+///    `約 X 分` (or `超出預報範圍` if no headway)
 /// 4. ETA checked, empty result:
-///    `暫無即時班次 · 預計候車約 X 分鐘`
+///    `約 X 分` when headway known, else `班次未提供`
 /// 5. Ferry timetable / schedule note (preserved verbatim when present).
 String? formatNextDeparturesLabel({
   required bool isCustomDeparture,
@@ -41,7 +64,7 @@ String? formatNextDeparturesLabel({
   int? headwayEstimateMinutes,
   String? ferryScheduleNote,
 }) {
-  // State 5: Ferry timetable / schedule note takes precedence for ferries.
+  // State 5: Ferry timetable / schedule note takes precedence when provided directly.
   if (ferryScheduleNote != null && ferryScheduleNote.trim().isNotEmpty) {
     return ferryScheduleNote.trim();
   }
@@ -57,42 +80,44 @@ String? formatNextDeparturesLabel({
       .take(3)
       .toList(growable: false);
   if (catchable.isNotEmpty) {
-    return '下個班次 ${catchable.join(' · ')} 分鐘';
+    return formatDepartures(catchable);
   }
 
   // State 3: Live ETAs exist, but none are catchable.
   if (liveEtaMinutes.isNotEmpty) {
     if (headwayEstimateMinutes != null && headwayEstimateMinutes > 0) {
-      return '約 $headwayEstimateMinutes 分鐘（估算）';
+      return '約 $headwayEstimateMinutes 分';
     }
-    return '超出預報範圍（抵站時班次尚未公佈）';
+    return '超出預報範圍';
   }
 
   // State 4: ETA checked, empty result.
   if (etaChecked) {
-    final wait = estimatedWaitMinutes < 0 ? 0 : estimatedWaitMinutes;
-    return '暫無即時班次 · 預計候車約 $wait 分鐘';
+    if (headwayEstimateMinutes != null && headwayEstimateMinutes > 0) {
+      return '約 $headwayEstimateMinutes 分';
+    }
+    return estimatedWaitMinutes > 0 ? '約 $estimatedWaitMinutes 分' : '班次未提供';
   }
 
   // Pre-fetch fallback when headway is known.
   if (headwayEstimateMinutes != null && headwayEstimateMinutes > 0) {
-    return '約 $headwayEstimateMinutes 分鐘（估算）';
+    return '約 $headwayEstimateMinutes 分';
   }
   return null;
 }
 
 /// Formats a transit leg fare label, explicitly returning `'轉乘免費'` when a
-/// BBI rule waives the leg fare to `$0`.
+/// BBI rule waives the leg fare to `$0`, `'--'` when unknown, or `$X.X`.
 String formatTransitLegFareLabel({
   required bool fareKnown,
   required int? fareCents,
   int bbiAppliedCents = 0,
 }) {
-  if (!fareKnown || fareCents == null) return '車費未提供';
+  if (!fareKnown || fareCents == null) return '--';
   if (fareCents == 0 && bbiAppliedCents > 0) {
     return '轉乘免費';
   }
-  return 'HK\$${(fareCents / 100.0).toStringAsFixed(1)}';
+  return formatFare(fareCents);
 }
 
 /// Strips GMB region prefixes (`HKI-`, `HK-`, `NT-`, `KLN-`) for display only.
@@ -131,7 +156,7 @@ String stripConcessionParenthetical(String raw) {
       .trim();
 }
 
-/// Guards transfer wording so `'同站轉乘'` is only shown when the transfer is
+/// Guards transfer wording so `'同站'` is only shown when the transfer is
 /// genuinely at the exact same stop ID or same `stop_group`.
 String formatTransferLabel({
   required bool isMtrInterchange,
@@ -139,10 +164,10 @@ String formatTransferLabel({
   required String fromStopId,
   required String toStopId,
 }) {
-  if (isMtrInterchange) return '站內轉乘';
+  if (isMtrInterchange) return '站內';
   final sameId = fromStopId.trim().isNotEmpty && fromStopId == toStopId;
-  if (sameId || isSameStopGroup) return '同站轉乘';
-  return '步行轉乘';
+  if (sameId || isSameStopGroup) return '同站';
+  return '步行';
 }
 
 /// Returns `true` when the transfer wait margin is tight (`0–119s`).

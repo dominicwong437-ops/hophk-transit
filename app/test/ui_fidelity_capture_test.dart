@@ -17,7 +17,6 @@ import 'package:hophk_transit/places/place_search_service.dart';
 import 'package:hophk_transit/ui/favourites_placeholder_screen.dart';
 import 'package:hophk_transit/ui/home_map_first_screen.dart';
 import 'package:hophk_transit/ui/journey_planner_screen.dart';
-import 'package:hophk_transit/ui/nearby_map_screen.dart';
 import 'package:hophk_transit/ui/route_detail_screen.dart';
 import 'package:hophk_transit/ui/route_search_screen.dart';
 import 'package:hophk_transit/ui/route_service_status.dart';
@@ -335,13 +334,6 @@ void main() {
               placeSearchService: placeService,
             ),
           ),
-        ),
-        'nearby_map': NearbyMapScreen(
-          repository: repo,
-          etaCoordinator: etaCoord,
-          onSetPlannerOrigin: (_) {},
-          onSetPlannerDestination: (_) {},
-          enableTiles: false,
         ),
         'walk_map': const WalkLegMapScreen(
           fromLabel: '沙田站',

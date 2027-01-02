@@ -168,7 +168,7 @@ void main() {
         minEtaMinutes: 2,
         estimatedWaitMinutes: 3,
       );
-      expect(live, '下個班次 3 · 8 · 15 分鐘');
+      expect(live, '3 · 8 · 15 分');
 
       final unavailable = formatNextDeparturesLabel(
         isCustomDeparture: false,
@@ -177,7 +177,7 @@ void main() {
         minEtaMinutes: 2,
         estimatedWaitMinutes: 5,
       );
-      expect(unavailable, '暫無即時班次 · 預計候車約 5 分鐘');
+      expect(unavailable, '約 5 分');
     });
   });
 

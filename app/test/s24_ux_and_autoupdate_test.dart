@@ -227,32 +227,72 @@ void main() {
       },
     );
 
-    testWidgets('does NOT auto-update on live DB', (tester) async {
-      final db = _FakeDbManager(versionInfo: liveInfo, isFixture: false);
-      final updater = _FakeUpdateManager(
-        databaseManager: db,
-        results: const [
-          UpdateResult(status: UpdateStatus.upToDate, message: 'up to date'),
-        ],
-      );
-      final prefs = AppPreferencesController(
-        supportDirProvider: () async => tempDir,
-      );
-
-      await tester.pumpWidget(
-        HopHkApp(
+    testWidgets(
+      'silently checks for updates on live DB when autoUpdateData is enabled without showing seed banners',
+      (tester) async {
+        final db = _FakeDbManager(versionInfo: liveInfo, isFixture: false);
+        final updater = _FakeUpdateManager(
           databaseManager: db,
-          updateManager: updater,
-          preferencesController: prefs,
-          permissionSource: _FakePermissionSource(),
-        ),
-      );
-      await tester.pumpAndSettle();
+          results: const [
+            UpdateResult(status: UpdateStatus.upToDate, message: 'up to date'),
+          ],
+        );
+        final prefs = AppPreferencesController(
+          supportDirProvider: () async => tempDir,
+        );
 
-      expect(updater.calls, 0);
-      expect(find.byKey(const Key('seed_auto_update_banner')), findsNothing);
-      expect(find.byKey(const Key('seed_auto_update_error_banner')), findsNothing);
-    });
+        await tester.pumpWidget(
+          HopHkApp(
+            databaseManager: db,
+            updateManager: updater,
+            preferencesController: prefs,
+            permissionSource: _FakePermissionSource(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(updater.calls, 1);
+        expect(find.byKey(const Key('seed_auto_update_banner')), findsNothing);
+        expect(
+          find.byKey(const Key('seed_auto_update_error_banner')),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'does NOT auto-update on live DB when autoUpdateData is disabled',
+      (tester) async {
+        final db = _FakeDbManager(versionInfo: liveInfo, isFixture: false);
+        final updater = _FakeUpdateManager(
+          databaseManager: db,
+          results: const [
+            UpdateResult(status: UpdateStatus.upToDate, message: 'up to date'),
+          ],
+        );
+        final prefs = AppPreferencesController(
+          supportDirProvider: () async => tempDir,
+        );
+        await tester.runAsync(() => prefs.setAutoUpdateData(false));
+
+        await tester.pumpWidget(
+          HopHkApp(
+            databaseManager: db,
+            updateManager: updater,
+            preferencesController: prefs,
+            permissionSource: _FakePermissionSource(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(updater.calls, 0);
+        expect(find.byKey(const Key('seed_auto_update_banner')), findsNothing);
+        expect(
+          find.byKey(const Key('seed_auto_update_error_banner')),
+          findsNothing,
+        );
+      },
+    );
   });
 
   group('S24 notification & exact-alarm settings widget', () {

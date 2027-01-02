@@ -1518,6 +1518,156 @@ class TransitRepository {
     }
     return counts;
   }
+
+  /// Batch-loads `first_last` and `frequency` rows for [routeUids] using at most
+  /// two chunked SQL queries (500 UIDs per chunk) so list screens can compute
+  /// real service status without N+1 round trips.
+  Future<
+      Map<String,
+          ({List<FirstLastInfo> firstLast, List<FrequencyInfo> frequencies})>>
+      getScheduleSummariesForRoutes(Iterable<String> routeUids) async {
+    final unique = <String>{
+      for (final raw in routeUids)
+        if (raw.trim().isNotEmpty) raw.trim(),
+    }.toList(growable: false);
+    if (unique.isEmpty) return const {};
+
+    final flByUid = <String, List<FirstLastInfo>>{};
+    final freqByUid = <String, List<FrequencyInfo>>{};
+    final seenFreqByUid = <String, Set<String>>{};
+
+    for (var offset = 0; offset < unique.length; offset += 500) {
+      final end = (offset + 500 < unique.length) ? offset + 500 : unique.length;
+      final chunk = unique.sublist(offset, end);
+      final placeholders = List.filled(chunk.length, '?').join(',');
+
+      final flRows = await _db.rawQuery(
+        '''
+        SELECT route_uid, day_type, first_time, last_time
+        FROM first_last
+        WHERE route_uid IN ($placeholders)
+        ORDER BY route_uid, day_type;
+        ''',
+        chunk,
+      );
+      for (final r in flRows) {
+        final uid = (r['route_uid'] as String?) ?? '';
+        if (uid.isEmpty) continue;
+        flByUid.putIfAbsent(uid, () => []).add(
+              FirstLastInfo(
+                dayType: (r['day_type'] as String?) ?? '',
+                firstTime: (r['first_time'] as String?) ?? '',
+                lastTime: (r['last_time'] as String?) ?? '',
+              ),
+            );
+      }
+
+      List<Map<String, Object?>> freqRows;
+      try {
+        freqRows = await _db.rawQuery(
+          '''
+          SELECT f.route_uid, f.service_id, f.start_time, f.end_time, f.headway_sec,
+                 sc.mon, sc.tue, sc.wed, sc.thu, sc.fri, sc.sat, sc.sun, sc.ph
+          FROM frequency f
+          LEFT JOIN service_calendar sc
+            ON sc.route_uid = f.route_uid AND sc.service_id = f.service_id
+          WHERE f.route_uid IN ($placeholders)
+            AND f.headway_sec IS NOT NULL AND f.headway_sec > 0
+          ORDER BY f.route_uid, f.start_time ASC;
+          ''',
+          chunk,
+        );
+      } catch (_) {
+        freqRows = await _db.rawQuery(
+          '''
+          SELECT route_uid, service_id, start_time, end_time, headway_sec
+          FROM frequency
+          WHERE route_uid IN ($placeholders)
+            AND headway_sec IS NOT NULL AND headway_sec > 0
+          ORDER BY route_uid, start_time ASC;
+          ''',
+          chunk,
+        );
+      }
+
+      for (final r in freqRows) {
+        final uid = (r['route_uid'] as String?) ?? '';
+        final serviceId = (r['service_id'] as String?) ?? '';
+        final startTime = (r['start_time'] as String?) ?? '';
+        final endTime = (r['end_time'] as String?) ?? '';
+        final headwaySec = (r['headway_sec'] as num?)?.toInt() ?? 0;
+        if (uid.isEmpty ||
+            headwaySec <= 0 ||
+            startTime.isEmpty ||
+            endTime.isEmpty) {
+          continue;
+        }
+        final mon = (r['mon'] as num?)?.toInt();
+        final tue = (r['tue'] as num?)?.toInt();
+        final wed = (r['wed'] as num?)?.toInt();
+        final thu = (r['thu'] as num?)?.toInt();
+        final fri = (r['fri'] as num?)?.toInt();
+        final sat = (r['sat'] as num?)?.toInt();
+        final sun = (r['sun'] as num?)?.toInt();
+        final ph = (r['ph'] as num?)?.toInt();
+
+        final dayTypes = <String>[];
+        if (mon != null ||
+            tue != null ||
+            wed != null ||
+            thu != null ||
+            fri != null ||
+            sat != null ||
+            sun != null ||
+            ph != null) {
+          if ((mon ?? 0) == 1 ||
+              (tue ?? 0) == 1 ||
+              (wed ?? 0) == 1 ||
+              (thu ?? 0) == 1 ||
+              (fri ?? 0) == 1) {
+            dayTypes.add('WEEKDAY');
+          }
+          if ((sat ?? 0) == 1) dayTypes.add('SAT');
+          if ((sun ?? 0) == 1 || (ph ?? 0) == 1) dayTypes.add('SUN_PH');
+        }
+        if (dayTypes.isEmpty) {
+          final sid = serviceId.toUpperCase();
+          if (sid.contains('SUN') || sid.contains('HOL') || sid == '448') {
+            dayTypes.add('SUN_PH');
+          } else if (sid.contains('SAT') || sid == '288') {
+            dayTypes.add('SAT');
+          } else if (sid.contains('WK') || sid.contains('MF') || sid == '31') {
+            dayTypes.add('WEEKDAY');
+          } else {
+            dayTypes.add('');
+          }
+        }
+        final seen = seenFreqByUid.putIfAbsent(uid, () => <String>{});
+        final list = freqByUid.putIfAbsent(uid, () => []);
+        for (final dt in dayTypes) {
+          final key = '$dt|$startTime|$endTime|$headwaySec';
+          if (!seen.add(key)) continue;
+          list.add(
+            FrequencyInfo(
+              serviceId: serviceId,
+              startTime: startTime,
+              endTime: endTime,
+              headwaySec: headwaySec,
+              dayType: dt,
+            ),
+          );
+        }
+      }
+    }
+
+    return {
+      for (final uid in unique)
+        uid: (
+          firstLast: flByUid[uid] ?? const <FirstLastInfo>[],
+          frequencies: freqByUid[uid] ?? const <FrequencyInfo>[],
+        ),
+    };
+  }
 }
 
 class _ScoredRoute {

@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import sqlite3
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,15 @@ def _is_nonneg_int(val: Any) -> bool:
     return isinstance(val, int) and not isinstance(val, bool) and val >= 0
 
 
+def _parse_iso_date(val: Any) -> date | None:
+    if val is None:
+        return None
+    s = str(val).strip()
+    if not s:
+        return None
+    return date.fromisoformat(s)
+
+
 def _is_valid_time_str(val: Any) -> bool:
     if val is None:
         return True
@@ -64,8 +74,10 @@ def load_ferry_variants_to_sqlite(
     conn: sqlite3.Connection,
     seed_path: Path = DEFAULT_SEED_PATH,
     ddl_path: Path = DEFAULT_DDL_PATH,
+    as_of: date | None = None,
 ) -> dict[str, Any]:
     """Load curated ferry variant supplement into isolated tables only."""
+    effective_as_of = as_of if as_of is not None else date.today()
     _ensure_tables(conn, ddl_path)
     payload = json.loads(seed_path.read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
@@ -79,8 +91,9 @@ def load_ferry_variants_to_sqlite(
     if not isinstance(sources_raw, list) or not isinstance(variants_raw, list):
         raise ValueError("ferry_variant_seed.json requires list fields 'sources' and 'variants'")
 
-    # Validate & register sources (key -> meta)
+    # Validate & register sources (key -> meta); defer sources whose effective_from > as_of.
     valid_sources: dict[str, dict[str, Any]] = {}
+    deferred_sources: set[str] = set()
     for s in sources_raw:
         if not isinstance(s, dict):
             quarantine.append({"entity": "ferry_variant_source", "id": "", "reason": "not_a_dict"})
@@ -122,10 +135,24 @@ def load_ferry_variants_to_sqlite(
                 {"entity": "ferry_variant_source", "id": key, "reason": "wiki_missing_rev_id"}
             )
             continue
-        if key in valid_sources:
+        if key in valid_sources or key in deferred_sources:
             quarantine.append(
                 {"entity": "ferry_variant_source", "id": key, "reason": "duplicate_source_key"}
             )
+            continue
+        try:
+            eff_date = _parse_iso_date(effective_from)
+        except ValueError:
+            quarantine.append(
+                {
+                    "entity": "ferry_variant_source",
+                    "id": key,
+                    "reason": f"invalid_effective_from:{effective_from}",
+                }
+            )
+            continue
+        if eff_date is not None and eff_date > effective_as_of:
+            deferred_sources.add(key)
             continue
 
         valid_sources[key] = {
@@ -136,24 +163,49 @@ def load_ferry_variants_to_sqlite(
             "confidence": confidence,
             "rev_id": rev_id,
             "effective_from": effective_from,
+            "effective_date": eff_date,
         }
 
     # Resolve variants with precedence: operator_web > community_wiki.
-    # Same-tier conflict with differing fare/duration -> quarantine BOTH conflicting rows (unresolved).
-    accepted: dict[tuple[str, str, str, str, str], tuple[int, dict[str, Any], str]] = {}
-    conflicted_keys: set[tuple[str, str, str, str, str]] = set()
+    # Same-tier entries with strictly newer active effective_from supersede older rows.
+    # Same-tier, same-effective-date conflict with differing fare/duration -> quarantine BOTH rows.
+    accepted: dict[tuple[str, str, str, str, str, str, str], tuple[int, dict[str, Any], str, date | None]] = {}
+    conflicted_keys: set[tuple[str, str, str, str, str, str, str]] = set()
     overridden_wiki_count = 0
+    deferred_future_variant_count = 0
+    superseded_older_effective_count = 0
 
     for idx, v in enumerate(variants_raw):
         if not isinstance(v, dict):
             quarantine.append({"entity": "ferry_variant", "id": str(idx), "reason": "not_a_dict"})
             continue
         src_key = str(v.get("source_key") or "").strip()
+        if src_key in deferred_sources:
+            deferred_future_variant_count += 1
+            continue
         if src_key not in valid_sources:
             quarantine.append(
                 {"entity": "ferry_variant", "id": f"{idx}:{src_key}", "reason": "unknown_source_key"}
             )
             continue
+        row_eff_raw = v.get("effective_from")
+        row_eff_date: date | None = None
+        if row_eff_raw is not None:
+            try:
+                row_eff_date = _parse_iso_date(row_eff_raw)
+            except ValueError:
+                quarantine.append(
+                    {
+                        "entity": "ferry_variant",
+                        "id": f"{idx}:{src_key}",
+                        "reason": f"invalid_effective_from:{row_eff_raw}",
+                    }
+                )
+                continue
+            if row_eff_date is not None and row_eff_date > effective_as_of:
+                deferred_future_variant_count += 1
+                continue
+        eff_date = row_eff_date if row_eff_date is not None else valid_sources[src_key]["effective_date"]
         route_code = str(v.get("route_code") or "").strip().upper()
         bound = str(v.get("bound") or "").strip().upper()
         from_stop_code = str(v.get("from_stop_code") or "").strip()
@@ -259,17 +311,22 @@ def load_ferry_variants_to_sqlite(
             )
             continue
         if key not in accepted:
-            accepted[key] = (rank, row_dict, src_key)
+            accepted[key] = (rank, row_dict, src_key, eff_date)
             continue
 
-        prev_rank, prev_row, _ = accepted[key]
+        prev_rank, prev_row, _, prev_eff_date = accepted[key]
         if rank > prev_rank:
             overridden_wiki_count += 1
-            accepted[key] = (rank, row_dict, src_key)
+            accepted[key] = (rank, row_dict, src_key, eff_date)
         elif rank < prev_rank:
             overridden_wiki_count += 1
+        elif eff_date is not None and prev_eff_date is not None and eff_date != prev_eff_date:
+            # Same confidence tier, strictly different active effective_from: newer schedule wins.
+            if eff_date > prev_eff_date:
+                accepted[key] = (rank, row_dict, src_key, eff_date)
+            superseded_older_effective_count += 1
         else:
-            # Same confidence tier: identical values dedupe, differing values quarantine as conflict
+            # Same confidence tier and effective date: identical values dedupe, differing values quarantine.
             cmp_fields = ("fare_full_cents", "fare_half_cents", "duration_min_sec", "duration_max_sec")
             if any(prev_row[f] != row_dict[f] for f in cmp_fields):
                 del accepted[key]
@@ -283,7 +340,7 @@ def load_ferry_variants_to_sqlite(
     conn.execute("DELETE FROM ferry_variant_source")
 
     used_source_keys = sorted(
-        {src_key for _, _, src_key in accepted.values()}
+        {src_key for _, _, src_key, _ in accepted.values()}
         | ({"td_service_details"} if "td_service_details" in valid_sources else set())
     )
     source_id_by_key: dict[str, int] = {}
@@ -312,7 +369,7 @@ def load_ferry_variants_to_sqlite(
     by_route: dict[str, int] = {}
     by_confidence: dict[str, int] = {}
     for key in sorted(accepted.keys()):
-        _, r, src_key = accepted[key]
+        _, r, src_key, _ = accepted[key]
         sid = source_id_by_key[src_key]
         conf = valid_sources[src_key]["confidence"]
         by_route[r["route_code"]] = by_route.get(r["route_code"], 0) + 1
@@ -355,11 +412,15 @@ def load_ferry_variants_to_sqlite(
 
     conn.commit()
     return {
+        "as_of": effective_as_of.isoformat(),
         "source_count": len(used_source_keys),
         "variant_count": len(rows_to_insert),
         "by_route": dict(sorted(by_route.items())),
         "by_confidence": dict(sorted(by_confidence.items())),
         "overridden_lower_tier": overridden_wiki_count,
+        "deferred_future_sources": sorted(deferred_sources),
+        "deferred_future_variant_count": deferred_future_variant_count,
+        "superseded_older_effective_count": superseded_older_effective_count,
         "gap_count": len(gaps) if isinstance(gaps, list) else 0,
         "quarantine": quarantine,
     }
@@ -368,11 +429,13 @@ def load_ferry_variants_to_sqlite(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Load isolated ferry variant supplement seed into SQLite.")
     parser.add_argument("--seed", type=Path, default=DEFAULT_SEED_PATH)
+    parser.add_argument("--as-of", type=str, default=None, help="ISO date YYYY-MM-DD (default today).")
     parser.add_argument("--summary", action="store_true")
     args = parser.parse_args()
     if args.summary:
         conn = sqlite3.connect(":memory:")
-        report = load_ferry_variants_to_sqlite(conn, seed_path=args.seed)
+        as_of_date = date.fromisoformat(args.as_of.strip()) if args.as_of else None
+        report = load_ferry_variants_to_sqlite(conn, seed_path=args.seed, as_of=as_of_date)
         print(json.dumps(report, ensure_ascii=False, indent=2))
         conn.close()
 

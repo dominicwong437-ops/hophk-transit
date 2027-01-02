@@ -74,7 +74,7 @@ class PedestrianPathfinder {
   static const int supportedVersion = 1;
   static const int supportedVersionV2 = 2;
   static const int unknownElevDm = -32768;
-  static const double maxSnapDistanceMeters = 150.0;
+  static const double maxSnapDistanceMeters = 350.0;
   static const double _gridCellDeg = 0.002; // ~220m lat cell
 
   final int version;

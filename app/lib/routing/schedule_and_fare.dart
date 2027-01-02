@@ -191,8 +191,11 @@ int? modeTypicalHeadwaySec({
   final op = operatorCode.trim().toUpperCase();
   final m = mode.trim().toLowerCase();
   if (op == 'AEL' || m == 'ael') return 600; // 10 min
-  if (op == 'MTR' || op == 'LRT' || m == 'mtr' || m == 'lrt') {
+  if (op == 'MTR' || m == 'mtr') {
     return isPeak ? 240 : 360; // 4–6 min
+  }
+  if (op == 'LRT' || m == 'lrt') {
+    return isPeak ? 420 : 540; // 7–9 min per individual LRT route
   }
   if (op == 'TRAM' || m == 'tram') return 360; // 6 min
   if (op == 'FERRY' || m == 'ferry') return 1800; // 30 min
@@ -211,6 +214,35 @@ int? modeTypicalHeadwaySec({
     return isPeak ? 720 : 900; // 12–15 min
   }
   return null;
+}
+
+/// Conservative median adult fare (in HK cents) by mode and ride distance used ONLY
+/// inside generalized-cost calculations when a route's fare is missing from the DB
+/// (NEVER treat unknown fare as `$0`).
+int estimateUnknownFareCents({
+  required String mode,
+  String operatorCode = '',
+  double? rideDistanceMeters,
+}) {
+  final m = mode.trim().toLowerCase();
+  final op = operatorCode.trim().toUpperCase();
+  final distM = rideDistanceMeters ?? 4000.0;
+  if (op == 'TRAM' || m == 'tram') return 330;
+  if (op == 'LRT' || m == 'lrt') return distM > 4000 ? 660 : 550;
+  if (op == 'AEL' || m == 'ael') return 11000;
+  if (op == 'MTR' || m == 'mtr') {
+    if (distM < 3000) return 550;
+    if (distM < 10000) return 980;
+    return 1550;
+  }
+  if (op == 'FERRY' || m == 'ferry') return distM > 5000 ? 1600 : 600;
+  if (op == 'GMB' || m == 'gmb' || m == 'minibus') {
+    return distM < 3000 ? 620 : 880;
+  }
+  // Franchised bus default by distance bucket
+  if (distM < 3500) return 580;
+  if (distM < 10000) return 820;
+  return 1180;
 }
 
 /// Layered wait/headway resolver (replaces blind `defaultWaitSec = 600`):
@@ -536,6 +568,7 @@ class ResolvedFare {
     required this.source,
     this.bbiGroup,
     this.concessionEligible,
+    this.routeFullFareCents,
   });
 
   /// Adult fare in HK cents; null when unknown (NEVER 0).
@@ -545,6 +578,9 @@ class ResolvedFare {
 
   /// Optional DB flag from `fare_stage.concession_eligible` (`null` when unpopulated).
   final bool? concessionEligible;
+
+  /// Full-route adult fare from origin (seq=1 to terminus) in HK cents, when known.
+  final int? routeFullFareCents;
 
   bool get known => cents != null;
 }
@@ -588,6 +624,7 @@ ResolvedFare resolveLegFare({
             cents: e.cents,
             source: 'fare_matrix:$preferred',
             bbiGroup: route.bbiSchemeId,
+            routeFullFareCents: e.cents,
           );
         }
       }
@@ -599,8 +636,36 @@ ResolvedFare resolveLegFare({
     if (stages.isEmpty) return null;
     final dayPriority = _dayTypePriority(date, isPublicHoliday);
     final isWrapped = toSeq < fromSeq;
+
+    // Determine true full-route fare (from_seq == 1 covering terminus) for section-fare comparison.
+    int? fullFareCents;
+    int fullRank = 999;
+    for (final st in stages) {
+      if (st.fareFullCents == null || st.fareFullCents! <= 0) continue;
+      if (st.fromSeq != 1) continue;
+      if (routeMaxSeq != null && st.toSeq < routeMaxSeq) continue;
+      final dt = st.dayType.trim().toUpperCase();
+      int rank = dayPriority.indexOf(dt);
+      if (rank < 0) rank = (dt.isEmpty || dt == 'ALL') ? dayPriority.length : 100;
+      if (fullFareCents == null ||
+          rank < fullRank ||
+          (rank == fullRank && st.fareFullCents! > fullFareCents)) {
+        fullFareCents = st.fareFullCents;
+        fullRank = rank;
+      }
+    }
+    if (fullFareCents == null) {
+      for (final st in stages) {
+        if (st.fareFullCents == null || st.fareFullCents! <= 0) continue;
+        if (fullFareCents == null || st.fareFullCents! > fullFareCents) {
+          fullFareCents = st.fareFullCents;
+        }
+      }
+    }
+
     RoutingFareStage? best;
     int bestRank = 999;
+    int bestFare = 1 << 30;
     int bestFrom = -1;
     int bestSpan = 1 << 30;
     for (final st in stages) {
@@ -622,14 +687,18 @@ ResolvedFare resolveLegFare({
       int rank = dayPriority.indexOf(dt);
       if (rank < 0) rank = (dt.isEmpty || dt == 'ALL') ? dayPriority.length : 100;
       final span = st.toSeq - st.fromSeq;
+      final fare = st.fareFullCents!;
 
-      // Prefer exact dayType -> highest applicable boarding stage (mid-route section) -> tightest span (two-way).
+      // Prefer exact dayType -> lowest eligible fare (e.g. valid two-way section fare beats full fare)
+      // -> highest applicable boarding stage -> tightest span.
       final better = rank < bestRank ||
-          (rank == bestRank && st.fromSeq > bestFrom) ||
-          (rank == bestRank && st.fromSeq == bestFrom && span < bestSpan);
+          (rank == bestRank && fare < bestFare) ||
+          (rank == bestRank && fare == bestFare && st.fromSeq > bestFrom) ||
+          (rank == bestRank && fare == bestFare && st.fromSeq == bestFrom && span < bestSpan);
       if (better) {
         best = st;
         bestRank = rank;
+        bestFare = fare;
         bestFrom = st.fromSeq;
         bestSpan = span;
       }
@@ -641,6 +710,7 @@ ResolvedFare resolveLegFare({
       source: '$prefix:$kind:${best.dayType}',
       bbiGroup: best.bbiGroup ?? route.bbiSchemeId,
       concessionEligible: best.concessionEligible,
+      routeFullFareCents: fullFareCents,
     );
   }
 

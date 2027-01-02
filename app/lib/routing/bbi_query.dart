@@ -80,13 +80,31 @@ String _formatSourceAttribution(BbiRule rule) {
   return '$label · ${rule.sourceId}';
 }
 
+/// Expands joint-operator codes (e.g. `KMB+CTB` -> `['KMB+CTB', 'KMB', 'CTB']`)
+/// so BBI rules published under either partner operator surface cleanly (#11).
+List<String> _expandOperatorsForBbi(String op) {
+  final up = op.trim().toUpperCase();
+  if (up == 'KMB+CTB') return const ['KMB+CTB', 'KMB', 'CTB'];
+  if (up == 'LWB+CTB') return const ['LWB+CTB', 'LWB', 'CTB'];
+  return [up];
+}
+
+bool _matchesBound(String? ruleBound, String? queryBound) {
+  if (queryBound == null || queryBound.isEmpty) return true;
+  final rb = (ruleBound ?? '').trim().toUpperCase();
+  if (rb.isEmpty || rb == 'ANY' || rb == 'ALL') return true;
+  return rb == queryBound;
+}
+
 /// Queries live `bbi_rule` joined with `bbi_source_meta` and `bbi_text` for
 /// `(operatorCode, routeCode)` in both outbound (`轉出`) and inbound (`轉入`)
-/// directions.
+/// directions, optionally scoped to [bound] (`O`/`I`) and expanding joint-op
+/// + intermodal wildcard (`*`) rules (#11, New #5).
 Future<BbiQueryResult> loadBbiQueryForRoute(
   Database db, {
   required String operatorCode,
   required String routeCode,
+  String? bound,
 }) async {
   final tableCheck = await db.rawQuery(
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bbi_rule'",
@@ -97,9 +115,17 @@ Future<BbiQueryResult> loadBbiQueryForRoute(
 
   final op = operatorCode.trim().toUpperCase();
   final rc = routeCode.trim().toUpperCase();
+  final normBound = bound?.trim().toUpperCase();
+  final effectiveBound =
+      (normBound == 'O' || normBound == 'I') ? normBound : null;
   if (op.isEmpty || rc.isEmpty) {
     return const BbiQueryResult(entries: [], tableAvailable: true);
   }
+
+  final ops = _expandOperatorsForBbi(op);
+  final opSet = ops.toSet();
+  final opPh = List.filled(ops.length, '?').join(',');
+  final allowWildcardRoute = op == 'MTR' || op == 'LRT' || op == 'TRAM';
 
   final rows = await db.rawQuery(
     '''
@@ -117,14 +143,20 @@ Future<BbiQueryResult> loadBbiQueryForRoute(
     JOIN bbi_source_meta m ON m.meta_id = r.meta_id
     JOIN bbi_text rt ON rt.text_id = r.raw_text_id
     LEFT JOIN bbi_text st ON st.text_id = r.scheme_text_id
-    WHERE (UPPER(r.from_op) = ? AND UPPER(r.from_route) = ?)
-       OR (UPPER(r.to_op) = ? AND UPPER(r.to_route) = ?)
+    WHERE (UPPER(r.from_op) IN ($opPh) AND (UPPER(r.from_route) = ? ${allowWildcardRoute ? "OR r.from_route = '*'" : ''}))
+       OR (UPPER(r.to_op) IN ($opPh) AND (UPPER(r.to_route) = ? ${allowWildcardRoute ? "OR r.to_route = '*'" : ''}))
     ''',
-    [op, rc, op, rc],
+    [...ops, rc, ...ops, rc],
   );
 
   if (rows.isEmpty) {
     return const BbiQueryResult(entries: [], tableAvailable: true);
+  }
+
+  bool matchesThisRoute(String rOp, String rRoute) {
+    if (!opSet.contains(rOp.toUpperCase())) return false;
+    final rr = rRoute.toUpperCase();
+    return rr == rc || (allowWildcardRoute && rr == '*');
   }
 
   final parsedRules = <BbiRule>[];
@@ -140,6 +172,12 @@ Future<BbiQueryResult> loadBbiQueryForRoute(
       excludedUnresolved++;
       continue;
     }
+    final isFrom = matchesThisRoute(rule.fromOp, rule.fromRoute) &&
+        _matchesBound(rule.fromBound, effectiveBound);
+    final isTo = matchesThisRoute(rule.toOp, rule.toRoute) &&
+        _matchesBound(rule.toBound, effectiveBound);
+    if (!isFrom && !isTo) continue;
+
     parsedRules.add(rule);
     if (rule.interchangeStopUid != null && rule.interchangeStopUid!.isNotEmpty) {
       stopUids.add(rule.interchangeStopUid!);
@@ -147,10 +185,10 @@ Future<BbiQueryResult> loadBbiQueryForRoute(
     if (rule.interchangeGroupId != null && rule.interchangeGroupId!.isNotEmpty) {
       groupIds.add(rule.interchangeGroupId!);
     }
-    if (rule.fromOp.toUpperCase() == op && rule.fromRoute.toUpperCase() == rc) {
+    if (isFrom) {
       counterpartPairs.add((rule.toOp.toUpperCase(), rule.toRoute.toUpperCase()));
     }
-    if (rule.toOp.toUpperCase() == op && rule.toRoute.toUpperCase() == rc) {
+    if (isTo) {
       counterpartPairs.add((rule.fromOp.toUpperCase(), rule.fromRoute.toUpperCase()));
     }
   }
@@ -207,10 +245,10 @@ Future<BbiQueryResult> loadBbiQueryForRoute(
   }
 
   for (final rule in parsedRules) {
-    final isFrom =
-        rule.fromOp.toUpperCase() == op && rule.fromRoute.toUpperCase() == rc;
-    final isTo =
-        rule.toOp.toUpperCase() == op && rule.toRoute.toUpperCase() == rc;
+    final isFrom = matchesThisRoute(rule.fromOp, rule.fromRoute) &&
+        _matchesBound(rule.fromBound, effectiveBound);
+    final isTo = matchesThisRoute(rule.toOp, rule.toRoute) &&
+        _matchesBound(rule.toBound, effectiveBound);
     if (isFrom) {
       addCandidate(
         rule: rule,

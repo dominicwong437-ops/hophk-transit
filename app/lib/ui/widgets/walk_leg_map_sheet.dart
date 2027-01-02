@@ -52,12 +52,13 @@ bool canShowWalkLegMap({
   required String fromStopId,
   required String toStopId,
   required double distanceMeters,
+  bool isSameStopTransfer = false,
   double? startLat,
   double? startLon,
   double? endLat,
   double? endLon,
 }) {
-  if (isMtrInterchange) return false;
+  if (isMtrInterchange || isSameStopTransfer) return false;
   if (distanceMeters <= 0) return false;
   if (fromStopId.trim().isNotEmpty && fromStopId == toStopId) return false;
   if (!_isValidCoord(startLat, startLon) || !_isValidCoord(endLat, endLon)) {
@@ -87,6 +88,8 @@ class WalkLegMapScreen extends StatefulWidget {
     this.pathfinder,
     this.pedRouteService,
     this.walkResult,
+    this.walkContext,
+    this.onWalkResultResolved,
   });
 
   final String fromLabel;
@@ -101,6 +104,8 @@ class WalkLegMapScreen extends StatefulWidget {
   final PedestrianPathfinder? pathfinder;
   final PedRouteService? pedRouteService;
   final WalkResult? walkResult;
+  final WalkContext? walkContext;
+  final ValueChanged<WalkResult>? onWalkResultResolved;
 
   @override
   State<WalkLegMapScreen> createState() => _WalkLegMapScreenState();
@@ -122,6 +127,8 @@ class WalkLegMapSheet extends StatelessWidget {
     this.pathfinder,
     this.pedRouteService,
     this.walkResult,
+    this.walkContext,
+    this.onWalkResultResolved,
   });
 
   final String fromLabel;
@@ -136,6 +143,8 @@ class WalkLegMapSheet extends StatelessWidget {
   final PedestrianPathfinder? pathfinder;
   final PedRouteService? pedRouteService;
   final WalkResult? walkResult;
+  final WalkContext? walkContext;
+  final ValueChanged<WalkResult>? onWalkResultResolved;
 
   @override
   Widget build(BuildContext context) {
@@ -152,6 +161,8 @@ class WalkLegMapSheet extends StatelessWidget {
       pathfinder: pathfinder,
       pedRouteService: pedRouteService,
       walkResult: walkResult,
+      walkContext: walkContext,
+      onWalkResultResolved: onWalkResultResolved,
     );
   }
 }
@@ -223,13 +234,32 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
 
   WalkResult _fromPathResult(WalkPathResult res, WalkSource source) {
     final distM = math.max(1.0, res.distanceMeters);
+    final baseCtx = widget.walkContext;
+    final mergedCtx = baseCtx != null
+        ? WalkContext(
+            config: baseCtx.config,
+            fromId: baseCtx.fromId,
+            toId: baseCtx.toId,
+            slopeFactor: baseCtx.slopeFactor,
+            fromElevationM: baseCtx.fromElevationM,
+            toElevationM: baseCtx.toElevationM,
+            cumulativeClimbM:
+                res.hasElevationProfile ? res.cumulativeClimbMeters : baseCtx.cumulativeClimbM,
+            cumulativeDescentM:
+                res.hasElevationProfile ? res.cumulativeDescentMeters : baseCtx.cumulativeDescentM,
+            isElderly: baseCtx.isElderly,
+            hardSlope: baseCtx.hardSlope,
+            walkPenalties: baseCtx.walkPenalties,
+            stopElevations: baseCtx.stopElevations,
+          )
+        : WalkContext(
+            cumulativeClimbM: res.hasElevationProfile ? res.cumulativeClimbMeters : null,
+            cumulativeDescentM: res.hasElevationProfile ? res.cumulativeDescentMeters : null,
+          );
     final computed = computeWalkResultForDistance(
       effectiveMeters: distM,
       runMeters: distM,
-      ctx: WalkContext(
-        cumulativeClimbM: res.hasElevationProfile ? res.cumulativeClimbMeters : null,
-        cumulativeDescentM: res.hasElevationProfile ? res.cumulativeDescentMeters : null,
-      ),
+      ctx: mergedCtx,
       polyline: res.points,
       source: source,
     );
@@ -272,7 +302,9 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
     if (directPf != null) {
       final path = directPf.findPath(widget.start, widget.end);
       if (path.isActualFootpath) {
-        _activeResult = _fromPathResult(path, WalkSource.pedGraph);
+        final resolved = _fromPathResult(path, WalkSource.pedGraph);
+        _activeResult = resolved;
+        widget.onWalkResultResolved?.call(resolved);
         return;
       }
       unawaited(_fetchPedRouteFallback(pedSvc, seq));
@@ -287,9 +319,11 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
           if (pf != null) {
             final result = pf.findPath(widget.start, widget.end);
             if (result.isActualFootpath) {
+              final resolved = _fromPathResult(result, WalkSource.pedGraph);
               setState(() {
-                _activeResult = _fromPathResult(result, WalkSource.pedGraph);
+                _activeResult = resolved;
               });
+              widget.onWalkResultResolved?.call(resolved);
               _fitRouteBounds(result.points);
               return;
             }
@@ -310,9 +344,11 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
     );
     if (!mounted || seq != _resolveSeq) return;
     if (res.fromPedRoute && res.path.isActualFootpath) {
+      final resolved = _fromPathResult(res.path, WalkSource.pedRouteOnline);
       setState(() {
-        _activeResult = _fromPathResult(res.path, WalkSource.pedRouteOnline);
+        _activeResult = resolved;
       });
+      widget.onWalkResultResolved?.call(resolved);
       _fitRouteBounds(res.path.points);
     }
   }

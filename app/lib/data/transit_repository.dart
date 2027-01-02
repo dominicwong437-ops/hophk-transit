@@ -43,11 +43,13 @@ class TransitRepository {
   Future<BbiQueryResult> queryBbiForRoute({
     required String operatorCode,
     required String routeCode,
+    String? bound,
   }) =>
       loadBbiQueryForRoute(
         _db,
         operatorCode: operatorCode,
         routeCode: routeCode,
+        bound: bound,
       );
 
   static const Map<String, String> _enAbbrevMap = {
@@ -1043,21 +1045,41 @@ class TransitRepository {
       }
     }
 
-    // Build sectionFares strictly from active-day same-bound fare_stage rows (Issue #7).
-    final seenFrom = <int>{};
+    // Build sectionFares strictly from active-day same-bound fare_stage rows (#2).
+    // One-way stages (`to_seq >= maxSeq`) populate `sectionFares`; explicit short-span
+    // two-way stages (`to_seq < maxSeq`) populate `twoWaySectionFares` so two-way
+    // Octopus rebates never corrupt per-stop one-way boarding fares or dividers.
+    final routeMaxSeq = stops.isEmpty ? 0 : stops.map((s) => s.seq).reduce(math.max);
+    final seenFromOneWay = <int>{};
     final sectionFares = <SectionFareInfo>[];
+    final twoWaySectionFares = <SectionFareInfo>[];
     if (!fareFromOppositeBound) {
       for (final r in activeFareRows) {
         final fromSeq = (r['from_seq'] as num?)?.toInt() ?? 0;
-        if (fromSeq <= 0 || !seenFrom.add(fromSeq)) continue;
-        sectionFares.add(
-          SectionFareInfo(
-            fromSeq: fromSeq,
-            toSeq: (r['to_seq'] as num?)?.toInt() ?? fromSeq,
-            dayType: (r['day_type'] as String?) ?? activeDayType,
-            fareFullCents: (r['fare_full_cents'] as num?)?.toInt() ?? 0,
-          ),
+        if (fromSeq <= 0) continue;
+        final toSeq = (r['to_seq'] as num?)?.toInt() ?? fromSeq;
+        final info = SectionFareInfo(
+          fromSeq: fromSeq,
+          toSeq: toSeq,
+          dayType: (r['day_type'] as String?) ?? activeDayType,
+          fareFullCents: (r['fare_full_cents'] as num?)?.toInt() ?? 0,
         );
+        final isOneWay = routeMaxSeq <= 0 || toSeq >= routeMaxSeq;
+        if (isOneWay) {
+          if (seenFromOneWay.add(fromSeq)) {
+            sectionFares.add(info);
+          }
+        } else {
+          twoWaySectionFares.add(info);
+        }
+      }
+      // Fallback: if a route has ONLY non-terminus stages (e.g. partial fixture), keep them.
+      if (sectionFares.isEmpty && twoWaySectionFares.isNotEmpty) {
+        for (final info in twoWaySectionFares) {
+          if (seenFromOneWay.add(info.fromSeq)) {
+            sectionFares.add(info);
+          }
+        }
       }
     }
 
@@ -1146,6 +1168,7 @@ class TransitRepository {
       firstLast: firstLast,
       frequencies: frequencies,
       sectionFares: sectionFares,
+      twoWaySectionFares: twoWaySectionFares,
       ferryVariants: ferryVariants,
       departures: departures,
     );
@@ -1612,7 +1635,7 @@ class TransitRepository {
           )
         : const <String, List<TransitRoute>>{};
 
-    return selectedGroups.map((g) {
+    final results = selectedGroups.map((g) {
       final aggregatedRoutes = <TransitRoute>[];
       final servingStopByRouteUid = <String, TransitStop>{};
       final seenRouteUids = <String>{};
@@ -1633,7 +1656,143 @@ class TransitRepository {
         groupStopUids: g.map((e) => e.$1.stopUid).toList(growable: false),
         servingStopByRouteUid: servingStopByRouteUid,
       );
-    }).toList(growable: false);
+    });
+    final resultsList = results.toList(growable: false);
+    if (includeRoutes && resultsList.any((info) => info.servingRoutes.isNotEmpty)) {
+      return resultsList
+          .where((info) {
+            if (info.servingRoutes.isNotEmpty) return true;
+            final m = info.stop.mode.trim().toUpperCase();
+            return m == 'MTR' || m == 'AEL' || m == 'LRT';
+          })
+          .toList(growable: false);
+    }
+    return resultsList;
+  }
+
+  /// Resolves the nearest physical stop along each route in [routeUids] to
+  /// `([refLat], [refLon])` (falling back to `seq == 1` when reference coords are null).
+  /// Used by Route Search to fetch real live ETAs instead of hardcoded `'即時'` (#10).
+  Future<Map<String, TransitStop>> findNearestStopForRoutes(
+    List<String> routeUids, {
+    double? refLat,
+    double? refLon,
+  }) async {
+    final result = <String, TransitStop>{};
+    if (routeUids.isEmpty) return result;
+    final hasRef = refLat != null &&
+        refLon != null &&
+        _isValidLatLon(refLat, refLon);
+    final unique = routeUids.toSet().toList(growable: false);
+    const chunkSize = 80;
+    for (var i = 0; i < unique.length; i += chunkSize) {
+      final chunk = unique.sublist(i, math.min(i + chunkSize, unique.length));
+      final ph = List.filled(chunk.length, '?').join(',');
+      final rows = await _db.rawQuery(
+        '''
+        SELECT rs.route_uid, rs.seq,
+               s.stop_uid, s.operator, s.mode, s.stop_code,
+               s.name_zh, s.name_en, s.lat, s.lon, s.coord_source
+        FROM route_stop rs
+        JOIN stop s ON s.stop_uid = rs.stop_uid
+        WHERE rs.route_uid IN ($ph)
+          AND s.active = 1
+        ORDER BY rs.route_uid, rs.seq ASC;
+        ''',
+        chunk,
+      );
+      final bestDist = <String, double>{};
+      for (final r in rows) {
+        final ruid = r['route_uid'] as String?;
+        if (ruid == null) continue;
+        final stop = TransitStop.fromRow(r);
+        if (!hasRef) {
+          result.putIfAbsent(ruid, () => stop);
+          continue;
+        }
+        if (!_isValidLatLon(stop.lat, stop.lon)) {
+          result.putIfAbsent(ruid, () => stop);
+          continue;
+        }
+        final d = haversineMeters(refLat, refLon, stop.lat, stop.lon);
+        final prev = bestDist[ruid];
+        if (prev == null || d < prev) {
+          bestDist[ruid] = d;
+          result[ruid] = stop;
+        }
+      }
+    }
+    return result;
+  }
+
+  /// Queries offline Tier-A HK building/estate/landmark labels within viewport bounds
+  /// (`building_label` + `building_label_rtree`, DDL v4) for high-zoom map overlays (#13 Option B).
+  /// Returns `const []` safely on older DBs where the table is absent.
+  Future<List<BuildingLabelInfo>> findBuildingLabelsInBounds({
+    required double minLat,
+    required double maxLat,
+    required double minLon,
+    required double maxLon,
+    int minPriority = 1,
+    int limit = 80,
+  }) async {
+    if (limit <= 0) return const [];
+    if (!minLat.isFinite ||
+        !maxLat.isFinite ||
+        !minLon.isFinite ||
+        !maxLon.isFinite) {
+      return const [];
+    }
+    try {
+      final tbl = await _db.rawQuery(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'building_label' LIMIT 1",
+      );
+      if (tbl.isEmpty) return const [];
+      List<Map<String, Object?>> rows;
+      try {
+        rows = await _db.rawQuery(
+          '''
+          SELECT b.id, b.name_zh, b.name_en, b.category, b.lat, b.lon, b.priority
+          FROM building_label_rtree r
+          JOIN building_label b ON b.id = r.id
+          WHERE r.max_lat >= ? AND r.min_lat <= ?
+            AND r.max_lon >= ? AND r.min_lon <= ?
+            AND b.priority >= ?
+          ORDER BY b.priority DESC, b.id ASC
+          LIMIT ?;
+          ''',
+          [minLat, maxLat, minLon, maxLon, minPriority, limit],
+        );
+      } catch (e) {
+        if (!isMissingRtreeModuleError(e)) rethrow;
+        rows = await _db.rawQuery(
+          '''
+          SELECT id, name_zh, name_en, category, lat, lon, priority
+          FROM building_label
+          WHERE lat BETWEEN ? AND ?
+            AND lon BETWEEN ? AND ?
+            AND priority >= ?
+          ORDER BY priority DESC, id ASC
+          LIMIT ?;
+          ''',
+          [minLat, maxLat, minLon, maxLon, minPriority, limit],
+        );
+      }
+      return [
+        for (final r in rows)
+          BuildingLabelInfo(
+            id: (r['id'] as num?)?.toInt() ?? 0,
+            nameZh: (r['name_zh'] as String?) ?? '',
+            nameEn: (r['name_en'] as String?) ?? '',
+            category: (r['category'] as String?) ?? 'building',
+            lat: (r['lat'] as num?)?.toDouble() ?? 0.0,
+            lon: (r['lon'] as num?)?.toDouble() ?? 0.0,
+            priority: (r['priority'] as num?)?.toInt() ?? 1,
+          ),
+      ];
+    } catch (_) {
+      return const [];
+    }
   }
 
   /// Looks up `stop_group` metadata for each `stop_uid` via `physical_stop_group`.

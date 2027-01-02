@@ -221,7 +221,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   double _walkSpeedMps = AppPreferencesController.defaultWalkSpeedMps;
   bool? _badWeatherOverride;
   bool _restoredPlannerState = false;
-  PlannerRankMode _rankMode = PlannerRankMode.fastest;
+  PlannerRankMode _rankMode = PlannerRankMode.recommended;
+  Set<String> _allowedModes = Set<String>.from(kAllPlannerModes);
+  final Map<String, WalkResult> _refinedWalkOverrides = <String, WalkResult>{};
   final Set<String> _expandedSignatures = <String>{};
   final Map<String, String> _selectedFerryVariantBySig = <String, String>{};
   String? _autoExpandedFirstSig;
@@ -395,11 +397,17 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         }
       }
       _rankMode = switch (store.settings.rankingMode) {
+        'fastest' => PlannerRankMode.fastest,
         'cheapest' => PlannerRankMode.cheapest,
         'fewestTransfers' => PlannerRankMode.fewestTransfers,
         'leastWalking' => PlannerRankMode.leastWalking,
-        _ => PlannerRankMode.fastest,
+        _ => PlannerRankMode.recommended,
       };
+      final savedModes = store.settings.allowedModes;
+      if (savedModes != null && savedModes.isNotEmpty) {
+        final valid = savedModes.where((m) => kAllPlannerModes.contains(m)).toSet();
+        if (valid.isNotEmpty) _allowedModes = valid;
+      }
     }
     final largeOn = prefs?.largeTextMode ?? false;
     if (largeOn && !_lastLargeTextMode && !_userOverrodeFareProfile) {
@@ -700,17 +708,22 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     final prefs = AppPreferencesScope.maybeOf(context);
     if (prefs == null) return;
     final rankingName = switch (_rankMode) {
+      PlannerRankMode.recommended => 'recommended',
       PlannerRankMode.fastest => 'fastest',
       PlannerRankMode.cheapest => 'cheapest',
       PlannerRankMode.fewestTransfers => 'fewestTransfers',
       PlannerRankMode.leastWalking => 'leastWalking',
     };
+    final persistedModes = _allowedModes.length == kAllPlannerModes.length
+        ? null
+        : _allowedModes.toList(growable: false);
     unawaited(
       prefs.savePlannerSettings(
         PlannerSettings(
           fareProfile: _fareProfile == FareProfile.joyYou ? 'joyYou' : 'adult',
           departMode: _useCustomDeparture ? 'custom' : 'now',
           rankingMode: rankingName,
+          allowedModes: persistedModes,
         ),
       ),
     );
@@ -751,6 +764,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   void _clearPlannedResults() {
     _result = null;
     _legEtas.clear();
+    _refinedWalkOverrides.clear();
     _expandedSignatures.clear();
     _autoExpandedFirstSig = null;
     _plannedOriginAnchor = null;
@@ -865,6 +879,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       _error = null;
       _result = null;
       _legEtas.clear();
+      _refinedWalkOverrides.clear();
       _expandedSignatures.clear();
       _autoExpandedFirstSig = null;
       _enrichingEta = false;
@@ -908,6 +923,9 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         isPublicHoliday: _effectiveIsPublicHoliday,
         fareProfile: _fareProfile,
         disruptionOverlay: _effectiveOverlay(snap),
+        allowedModes: _allowedModes.length == kAllPlannerModes.length
+            ? null
+            : Set<String>.from(_allowedModes),
         config: RoutingConfig(
           walkSpeedMps: _walkSpeedMps,
           badWeather: _effectiveBadWeather,
@@ -1480,103 +1498,251 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                       ),
                     ),
                 ];
-                entries.sort((a, b) {
+                List<FerryVariantOption> loadFerryVariantsFor(
+                  JourneyItinerary itin,
+                  int ferryIdx,
+                ) {
+                  final preloaded = widget.initialFerryVariants?[itin.signature];
+                  if (preloaded != null && preloaded.isNotEmpty) return preloaded;
+                  if (ferryIdx < 0 || activeGraph == null) return const [];
+                  final fLeg = itin.legs[ferryIdx];
+                  if (fLeg is! TransitLeg) return const [];
+                  final fromS = activeGraph.stops[fLeg.fromStopUid];
+                  final toS = activeGraph.stops[fLeg.toStopUid];
+                  if (fromS == null || toS == null) return const [];
+                  final segKey =
+                      '${fLeg.routeCode}|${fLeg.bound}|${fromS.stopCode}|${toS.stopCode}';
+                  final segRows = activeGraph.ferryVariantsBySegment[segKey];
+                  if (segRows == null || segRows.isEmpty) return const [];
+                  final fDay = _effectiveIsPublicHoliday ||
+                          _departureTime.weekday == DateTime.sunday
+                      ? 'SUN_PH'
+                      : (_departureTime.weekday == DateTime.saturday
+                          ? 'SAT'
+                          : 'WEEKDAY');
+                  final dayRows = segRows.where((v) => v.dayType == fDay).toList();
+                  final rowsToUse = dayRows.isNotEmpty ? dayRows : segRows;
+                  var downstreamSec = 0;
+                  for (var j = ferryIdx + 1; j < itin.legs.length; j++) {
+                    downstreamSec += itin.legs[j].durationSec;
+                  }
+                  final isStar = fLeg.routeCode == '7030' || fLeg.routeCode == '7031';
+                  final out = <FerryVariantOption>[];
+                  final seenIds = <String>{};
+                  for (final v in rowsToUse) {
+                    final id =
+                        '${v.variantCode.toUpperCase()}_${v.fareClass.toUpperCase()}';
+                    if (!seenIds.add(id)) continue;
+                    final sailingSec = (v.durationMinSec != null && v.durationMaxSec != null)
+                        ? ((v.durationMinSec! + v.durationMaxSec!) ~/ 2)
+                        : (v.durationMinSec ?? fLeg.inVehicleSec);
+                    final waitSec = (v.headwayMinSec != null && v.headwayMinSec! > 0)
+                        ? (v.headwayMinSec! ~/ 2)
+                        : fLeg.waitSec;
+                    final sched = (v.firstTime != null &&
+                            v.firstTime!.isNotEmpty &&
+                            v.lastTime != null &&
+                            v.lastTime!.isNotEmpty)
+                        ? '${formatShortHhMm(v.firstTime!)}–${formatShortHhMm(v.lastTime!)}'
+                        : (v.headwayMinSec != null && v.headwayMinSec! > 0
+                            ? '約 ${(v.headwayMinSec! / 60).round()} 分鐘一班'
+                            : null);
+                    out.add(
+                      FerryVariantOption(
+                        variantCode: v.variantCode,
+                        fareClass: v.fareClass,
+                        label: officialFerryVariantLabel(
+                          variantCode: v.variantCode,
+                          fareClass: v.fareClass,
+                          isStarFerry: isStar,
+                        ),
+                        fareCents: v.fareFullCents,
+                        waitSec: waitSec,
+                        sailingSec: sailingSec,
+                        downstreamSec: downstreamSec,
+                        headwaySec: v.headwayMinSec,
+                        nextSailingLabel: sched,
+                        concessionEligible: v.concessionEligible,
+                      ),
+                    );
+                  }
+                  return out;
+                }
+
+                JourneyItinerary applyRefinedWalks(JourneyItinerary itin) {
+                  if (_refinedWalkOverrides.isEmpty) return itin;
+                  var changed = false;
+                  final newLegs = <JourneyLeg>[];
+                  var deltaSec = 0;
+                  var totalWalkM = 0.0;
+                  var totalWalkS = 0;
+                  for (var li = 0; li < itin.legs.length; li++) {
+                    final l = itin.legs[li];
+                    if (l is WalkLeg) {
+                      final ov = _refinedWalkOverrides['${itin.signature}|$li'];
+                      if (ov != null) {
+                        deltaSec += ov.durationSec - l.durationSec;
+                        final updated = l.copyWith(
+                          distanceMeters: ov.distanceM.toDouble(),
+                          durationSec: ov.durationSec,
+                          distanceSource: ov.source == WalkSource.pedGraph
+                              ? WalkDistanceSource.verified
+                              : l.distanceSource,
+                          slopeFactor: ov.slopeFactor,
+                          walkResult: ov,
+                        );
+                        newLegs.add(updated);
+                        totalWalkM += updated.distanceMeters;
+                        totalWalkS += updated.durationSec;
+                        changed = true;
+                        continue;
+                      }
+                      totalWalkM += l.distanceMeters;
+                      totalWalkS += l.durationSec;
+                    }
+                    newLegs.add(l);
+                  }
+                  if (!changed) return itin;
+                  return JourneyItinerary(
+                    legs: newLegs,
+                    totalTimeSec: math.max(60, itin.totalTimeSec + deltaSec),
+                    totalWalkMeters: totalWalkM,
+                    totalWalkSec: totalWalkS,
+                    transfers: itin.transfers,
+                    fareStatus: itin.fareStatus,
+                    fareProfile: itin.fareProfile,
+                    generalizedCostSec: itin.generalizedCostSec == null
+                        ? null
+                        : itin.generalizedCostSec! + deltaSec,
+                    totalFareCents: itin.totalFareCents,
+                    knownFareSubtotalCents: itin.knownFareSubtotalCents,
+                    hasPremiumRoute: itin.hasPremiumRoute,
+                    backtrackPenaltySec: itin.backtrackPenaltySec,
+                    cautionBadges: itin.cautionBadges,
+                    disruptionWarnings: itin.disruptionWarnings,
+                    timeLabel: itin.timeLabel,
+                    signature: itin.signature,
+                    tags: itin.tags,
+                  );
+                }
+
+                // Apply ferry variant selections & refined walk overrides FIRST so switching
+                // vessel/class dynamically updates duration, fare, arrival clocks AND ranking (New #1).
+                final resolved = entries.map((e) {
+                  final baseWithWalk = applyRefinedWalks(e.itin);
+                  final ferryIdx = baseWithWalk.legs.indexWhere(
+                    (l) =>
+                        l is TransitLeg &&
+                        (l.mode.toLowerCase() == 'ferry' ||
+                            l.operatorCode.toUpperCase() == 'FERRY'),
+                  );
+                  final rawVariants = loadFerryVariantsFor(baseWithWalk, ferryIdx);
+                  final allowed = filterFerryVariantsForRankMode(
+                    options: rawVariants,
+                    rankMode: _rankMode,
+                  );
+                  FerryVariantOption? activeVar;
+                  if (allowed.isNotEmpty) {
+                    final chosenId = _selectedFerryVariantBySig[e.itin.signature];
+                    final legVariantId = ferryIdx >= 0
+                        ? () {
+                            final fl = baseWithWalk.legs[ferryIdx] as TransitLeg;
+                            final vc = fl.ferryVariantCode?.toUpperCase();
+                            final fc = (fl.ferryFareClass ?? 'STD').toUpperCase();
+                            return vc != null ? '${vc}_$fc' : null;
+                          }()
+                        : null;
+                    activeVar = allowed.firstWhere(
+                      (v) => v.id == chosenId,
+                      orElse: () => allowed.firstWhere(
+                        (v) => legVariantId != null && v.id == legVariantId,
+                        orElse: () => allowed.first,
+                      ),
+                    );
+                  }
+                  final effectiveItin = (activeVar != null && ferryIdx >= 0)
+                      ? applyFerryVariantToItinerary(
+                          base: baseWithWalk,
+                          ferryLegIndex: ferryIdx,
+                          selected: activeVar,
+                        )
+                      : baseWithWalk;
+                  return (
+                    entry: e,
+                    allowed: allowed,
+                    activeVar: activeVar,
+                    effective: effectiveItin,
+                  );
+                }).toList();
+
+                resolved.sort((a, b) {
                   if (_typhoonWarning.isT8OrAbove &&
-                      a.adv.isDemoted != b.adv.isDemoted) {
-                    return a.adv.isDemoted ? 1 : -1;
+                      a.entry.adv.isDemoted != b.entry.adv.isDemoted) {
+                    return a.entry.adv.isDemoted ? 1 : -1;
                   }
                   int walkSec(JourneyItinerary it) => it.legs
                       .whereType<WalkLeg>()
                       .fold<int>(0, (s, l) => s + l.durationSec);
                   switch (_rankMode) {
+                    case PlannerRankMode.recommended:
+                      final c = a.effective.rankingScoreSec
+                          .compareTo(b.effective.rankingScoreSec);
+                      if (c != 0) return c;
+                      return a.effective.totalTimeSec
+                          .compareTo(b.effective.totalTimeSec);
                     case PlannerRankMode.fastest:
-                      final c = a.itin.totalTimeSec
-                          .compareTo(b.itin.totalTimeSec);
-                      return c != 0 ? c : a.idx.compareTo(b.idx);
+                      final c = a.effective.totalTimeSec
+                          .compareTo(b.effective.totalTimeSec);
+                      return c != 0 ? c : a.entry.idx.compareTo(b.entry.idx);
                     case PlannerRankMode.cheapest:
-                      final af = a.itin.totalFareCents ?? 999999;
-                      final bf = b.itin.totalFareCents ?? 999999;
+                      final af = a.effective.totalFareCents ?? 999999;
+                      final bf = b.effective.totalFareCents ?? 999999;
                       final c = af.compareTo(bf);
                       return c != 0
                           ? c
-                          : a.itin.totalTimeSec.compareTo(b.itin.totalTimeSec);
+                          : a.effective.totalTimeSec
+                              .compareTo(b.effective.totalTimeSec);
                     case PlannerRankMode.fewestTransfers:
-                      final c = a.itin.transfers.compareTo(b.itin.transfers);
+                      final c = a.effective.transfers
+                          .compareTo(b.effective.transfers);
                       return c != 0
                           ? c
-                          : a.itin.totalTimeSec.compareTo(b.itin.totalTimeSec);
+                          : a.effective.totalTimeSec
+                              .compareTo(b.effective.totalTimeSec);
                     case PlannerRankMode.leastWalking:
-                      final c = walkSec(a.itin).compareTo(walkSec(b.itin));
+                      final c = walkSec(a.effective)
+                          .compareTo(walkSec(b.effective));
                       return c != 0
                           ? c
-                          : a.itin.totalTimeSec.compareTo(b.itin.totalTimeSec);
+                          : a.effective.totalTimeSec
+                              .compareTo(b.effective.totalTimeSec);
                   }
                 });
+
+                final bounds = computeActiveFastestCheapest(
+                  resolved.map((r) => r.effective).toList(growable: false),
+                );
+
                 return [
-                  ...() {
-                    final resolved = entries.map((e) {
-                      final rawVariants =
-                          widget.initialFerryVariants?[e.itin.signature] ??
-                              const <FerryVariantOption>[];
-                      final allowed = filterFerryVariantsForRankMode(
-                        options: rawVariants,
-                        rankMode: _rankMode,
-                      );
-                      final ferryIdx = e.itin.legs.indexWhere(
-                        (l) =>
-                            l is TransitLeg &&
-                            (l.mode.toLowerCase() == 'ferry' ||
-                                l.operatorCode.toUpperCase() == 'FERRY'),
-                      );
-                      FerryVariantOption? activeVar;
-                      if (allowed.isNotEmpty) {
-                        final chosenId =
-                            _selectedFerryVariantBySig[e.itin.signature];
-                        activeVar = allowed.firstWhere(
-                          (v) => v.id == chosenId,
-                          orElse: () => allowed.first,
-                        );
-                      }
-                      final effectiveItin =
-                          (activeVar != null && ferryIdx >= 0)
-                              ? applyFerryVariantToItinerary(
-                                  base: e.itin,
-                                  ferryLegIndex: ferryIdx,
-                                  selected: activeVar,
-                                )
-                              : e.itin;
-                      return (
-                        entry: e,
-                        allowed: allowed,
-                        activeVar: activeVar,
-                        effective: effectiveItin,
-                      );
-                    }).toList(growable: false);
-
-                    final bounds = computeActiveFastestCheapest(
-                      resolved.map((r) => r.effective).toList(growable: false),
-                    );
-
-                    return [
-                      for (var i = 0; i < resolved.length; i++)
-                        _buildLiveItineraryCard(
-                          itinerary: resolved[i].effective,
-                          activeGraph: activeGraph,
-                          departNow: departNow,
-                          isFastest: bounds.minTimeSec != null &&
-                              resolved[i].effective.totalTimeSec ==
-                                  bounds.minTimeSec,
-                          isCheapest: bounds.minFareCents != null &&
-                              resolved[i].effective.totalFareCents ==
-                                  bounds.minFareCents,
-                          initiallyExpanded: i == 0,
-                          typhoonAdvisory: resolved[i].entry.adv,
-                          ferryVariants: resolved[i].allowed,
-                          selectedFerryVariant: resolved[i].activeVar,
-                          onSelectFerryVariant: (v) => setState(() {
-                            _selectedFerryVariantBySig[
-                                resolved[i].entry.itin.signature] = v.id;
-                          }),
+                  for (var i = 0; i < resolved.length; i++)
+                    _buildLiveItineraryCard(
+                      itinerary: resolved[i].effective,
+                      activeGraph: activeGraph,
+                      departNow: departNow,
+                      isFastest: bounds.minTimeSec != null &&
+                          resolved[i].effective.totalTimeSec ==
+                              bounds.minTimeSec,
+                      isCheapest: bounds.minFareCents != null &&
+                          resolved[i].effective.totalFareCents ==
+                              bounds.minFareCents,
+                      initiallyExpanded: i == 0,
+                      typhoonAdvisory: resolved[i].entry.adv,
+                      ferryVariants: resolved[i].allowed,
+                      selectedFerryVariant: resolved[i].activeVar,
+                      onSelectFerryVariant: (v) => setState(() {
+                        _selectedFerryVariantBySig[
+                            resolved[i].entry.itin.signature] = v.id;
+                      }),
                           onRefreshEta: () => unawaited(_planJourney()),
                           onRemindMe: (it) {
                         final tLegs = it.transitLegs;
@@ -1638,8 +1804,6 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                         );
                       },
                     ),
-                    ];
-                  }(),
                 ];
               })(),
             ],
@@ -1964,6 +2128,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       final endCoord = _resolveWalkEndpoint(raw.toId, activeGraph);
       final showWalkMap = canShowWalkLegMap(
         isMtrInterchange: raw.isMtrInterchange,
+        isSameStopTransfer: l.transferLabel == '同站',
         fromStopId: raw.fromId,
         toStopId: raw.toId,
         distanceMeters: raw.distanceMeters,
@@ -1980,6 +2145,18 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         distanceMeters: raw.distanceMeters,
         hardSlope: raw.hardSlope,
       );
+      final overrideKey = '${itinerary.signature}|${l.sourceLegIndex}';
+      final ctx = WalkContext(
+        config: RoutingConfig(
+          walkSpeedMps: _walkSpeedMps,
+          badWeather: _effectiveBadWeather,
+        ),
+        fromId: raw.fromId,
+        toId: raw.toId,
+        isElderly: _fareProfile == FareProfile.joyYou,
+        walkPenalties: _walkPenalties,
+        stopElevations: _stopElevations,
+      );
       return () => Navigator.of(context).push(
             MaterialPageRoute<void>(
               builder: (_) => WalkLegMapScreen(
@@ -1993,6 +2170,13 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 offlineMapManager: widget.offlineMapManager,
                 offlinePedGraphManager: widget.offlinePedGraphManager,
                 walkResult: raw.walkResult,
+                walkContext: ctx,
+                onWalkResultResolved: (resolvedWalk) {
+                  if (!mounted) return;
+                  setState(() {
+                    _refinedWalkOverrides[overrideKey] = resolvedWalk;
+                  });
+                },
               ),
             ),
           );
@@ -2654,6 +2838,86 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
             ),
           ],
         ),
+        const SizedBox(height: 8),
+        // Persistent multi-select transport mode filter pills (#12, Filled = Selected Only).
+        Wrap(
+          key: const Key('planner_mode_filter_bar'),
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final spec in const [
+              ('BUS', '巴士'),
+              ('MTR', '港鐵'),
+              ('GMB', '小巴'),
+              ('LRT', '輕鐵'),
+              ('TRAM', '電車'),
+              ('FERRY', '渡輪'),
+            ])
+              () {
+                final modeCode = spec.$1;
+                final label = spec.$2;
+                final selected = _allowedModes.contains(modeCode);
+                final activeBg = isDark
+                    ? HopHkDarkTokens.accentTeal
+                    : HopHkTheme.accentTeal;
+                final activeFg =
+                    isDark ? const Color(0xFF042F2E) : Colors.white;
+                final inactiveFg = isDark
+                    ? HopHkDarkTokens.textSecondary
+                    : HopHkTheme.textSecondary;
+                return InkWell(
+                  key: Key('planner_mode_$modeCode'),
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () {
+                    final next = Set<String>.from(_allowedModes);
+                    if (selected) {
+                      if (next.length <= 1) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('請至少保留一種交通工具'),
+                            duration: Duration(seconds: 2),
+                          ),
+                        );
+                        return;
+                      }
+                      next.remove(modeCode);
+                    } else {
+                      next.add(modeCode);
+                    }
+                    setState(() => _allowedModes = next);
+                    _persistPlannerSettings();
+                    if (_result != null &&
+                        (_origin != null || _originPlace != null) &&
+                        (_destination != null || _destinationPlace != null)) {
+                      unawaited(_planJourney());
+                    }
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selected ? activeBg : Colors.transparent,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: selected ? activeBg : borderColor,
+                      ),
+                    ),
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w500,
+                        color: selected ? activeFg : inactiveFg,
+                      ),
+                    ),
+                  ),
+                );
+              }(),
+          ],
+        ),
         const SizedBox(height: 10),
         // Full-width sleek teal button
         FilledButton(
@@ -2675,7 +2939,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
           child: const Text('規劃路線'),
         ),
         const SizedBox(height: 10),
-        // Unified horizontal rounded segmented ranking bar (4 equal-width options)
+        // Unified horizontal rounded segmented ranking bar (5 equal-width options: 推薦 + 4 modes)
         Container(
           key: const Key('planner_rank_bar'),
           padding: const EdgeInsets.all(3),
@@ -2686,6 +2950,16 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
           ),
           child: Row(
             children: [
+              _buildRankSegment(
+                key: const Key('planner_rank_recommended'),
+                isDark: isDark,
+                label: '推薦',
+                selected: _rankMode == PlannerRankMode.recommended,
+                onTap: () {
+                  setState(() => _rankMode = PlannerRankMode.recommended);
+                  _persistPlannerSettings();
+                },
+              ),
               _buildRankSegment(
                 key: const Key('planner_rank_fastest'),
                 isDark: isDark,

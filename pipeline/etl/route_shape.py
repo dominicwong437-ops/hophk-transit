@@ -427,6 +427,7 @@ def build_route_shapes(
     """
     csdi_index: dict[tuple[str, str], list[tuple[float, float]]] = {}
     csdi_by_id: dict[str, set[str]] = defaultdict(set)
+    csdi_by_code: dict[str, list[list[tuple[float, float]]]] = defaultdict(list)
 
     for feat in (*fb_features, *gmb_features):
         props = feat.get("properties") or {}
@@ -440,6 +441,18 @@ def build_route_shapes(
             rid_s, seq_s = str(rid), str(seq)
             csdi_index[(rid_s, seq_s)] = coords
             csdi_by_id[rid_s].add(seq_s)
+            rname = str(props.get("ROUTE_NAMEE") or props.get("ROUTE_NAMEC") or "").strip().upper()
+            if rname:
+                csdi_by_code[rname].append(coords)
+
+    # Also index CSDI polylines by sibling route_code using routes' gtfs_id mappings
+    # (covers builds where CSDI export omits ROUTE_NAMEE).
+    for r in routes:
+        rc_u = str(r.get("route_code") or "").strip().upper()
+        rgid = str(r.get("gtfs_id") or "").strip()
+        if rc_u and rgid and rgid in csdi_by_id:
+            for s in sorted(csdi_by_id[rgid]):
+                csdi_by_code[rc_u].append(csdi_index[(rgid, s)])
 
     rows: list[dict[str, Any]] = []
     stats_by_op: dict[str, Counter[str]] = defaultdict(Counter)
@@ -527,6 +540,23 @@ def build_route_shapes(
                         matched_coords = oriented
                         was_reversed = rev_flag
                         match_kind = "csdi_alt_seq_rev" if rev_flag else "csdi_alt_seq_fwd"
+
+            # Route-code CSDI fallback: rescue unmatched/variant routes using any CSDI
+            # polyline for the same route_code that strictly fits the route's stops.
+            if matched_coords is None and len(stops) >= 2:
+                rc_u = str(r.get("route_code") or "").strip().upper()
+                best_cand: tuple[float, float, list[tuple[float, float]], bool] | None = None
+                for cand_poly in csdi_by_code.get(rc_u, ()):
+                    oriented, rev_flag = _orient_with_guard(cand_poly, stops)
+                    fit = _score_polyline_fit(stops, oriented)
+                    med, p95 = fit[0], fit[1]
+                    if med <= RECOVERY_MAX_MEDIAN_M and p95 <= RECOVERY_MAX_P95_M:
+                        if best_cand is None or (med, p95) < (best_cand[0], best_cand[1]):
+                            best_cand = (med, p95, oriented, rev_flag)
+                if best_cand is not None:
+                    matched_coords = best_cand[2]
+                    was_reversed = best_cand[3]
+                    match_kind = "csdi_code_fallback"
 
             if matched_coords is None:
                 if not gid:

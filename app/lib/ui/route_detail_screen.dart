@@ -760,6 +760,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
       referenceTime: refTime,
       firstLastRows: detail.firstLast,
       frequencies: detail.frequencies,
+      ferryVariants: detail.ferryVariants,
       mode: route.mode,
       disruptionTone: effectiveDisruptionTone,
       specialArrangementLabel: specialArrangementLabel,
@@ -1039,6 +1040,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
                                     .queryBbiForRoute(
                                   operatorCode: route.operatorCode,
                                   routeCode: route.routeCode,
+                                  bound: route.bound,
                                 ))
                                 .entries,
                         offlineMapManager: widget.offlineMapManager,

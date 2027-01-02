@@ -24,7 +24,7 @@ from pipeline.etl.route_shape import (
     encode_polyline,
     haversine_m,
     polyline_length_m,
-    simplify_dp,
+    simplify_douglas_peucker,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -34,7 +34,19 @@ OVERPASS_URLS = (
     "https://overpass.openstreetmap.fr/api/interpreter",
 )
 HK_BBOX = "22.14,113.82,22.58,114.45"
-TARGET_OPS = ("TRAM", "MTR_BUS", "LRTFeeder", "NLB", "FERRY")
+TARGET_OPS = (
+    "TRAM",
+    "MTR_BUS",
+    "LRTFeeder",
+    "NLB",
+    "FERRY",
+    "KMB",
+    "CTB",
+    "LWB",
+    "KMB+CTB",
+    "LWB+CTB",
+    "GMB",
+)
 
 
 def _overpass_query(ql: str, timeout: int = 90) -> dict[str, Any]:
@@ -147,11 +159,12 @@ def build_osm_route_shape_seed(
         con.close()
 
     ql = f"""
-    [out:json][timeout:90];
+    [out:json][timeout:120];
     (
       relation["type"="route"]["route"="tram"]({HK_BBOX});
       relation["type"="route"]["route"="ferry"]({HK_BBOX});
-      relation["type"="route"]["route"="bus"]["ref"~"^(K[0-9]|506|[0-9]+[A-Z]?$)"]({HK_BBOX});
+      relation["type"="route"]["route"="bus"]["ref"~"^[A-Z0-9][A-Z0-9-]*$"]({HK_BBOX});
+      relation["type"="route"]["route"="minibus"]["ref"~"^[A-Z0-9][A-Z0-9-]*$"]({HK_BBOX});
     );
     out geom;
     """
@@ -159,7 +172,12 @@ def build_osm_route_shape_seed(
     rels = [e for e in (payload.get("elements") or []) if e.get("type") == "relation"]
 
     by_mode_ref: dict[tuple[str, str], list[list[tuple[float, float]]]] = {}
-    all_by_mode: dict[str, list[list[tuple[float, float]]]] = {"tram": [], "ferry": [], "bus": []}
+    all_by_mode: dict[str, list[list[tuple[float, float]]]] = {
+        "tram": [],
+        "ferry": [],
+        "bus": [],
+        "minibus": [],
+    }
     for rel in rels:
         tags = rel.get("tags") or {}
         rmode = (tags.get("route") or "").strip().lower()
@@ -177,16 +195,28 @@ def build_osm_route_shape_seed(
         stops = stops_by_uid.get(uid)
         if not stops:
             continue
-        osm_mode = "tram" if op == "TRAM" else ("ferry" if op == "FERRY" else "bus")
+        if op == "TRAM":
+            osm_mode = "tram"
+        elif op == "FERRY":
+            osm_mode = "ferry"
+        elif op == "GMB":
+            osm_mode = "minibus"
+        else:
+            osm_mode = "bus"
         rc_up = (rc or "").strip().upper()
         cands = list(by_mode_ref.get((osm_mode, rc_up), ()))
+        if not cands and osm_mode == "minibus":
+            cands = list(by_mode_ref.get(("bus", rc_up), ()))
         if not cands and "-" in rc_up:
-            cands = list(by_mode_ref.get((osm_mode, rc_up.split("-", 1)[0]), ()))
+            stripped_rc = rc_up.split("-", 1)[-1]
+            cands = list(by_mode_ref.get((osm_mode, stripped_rc), ())) or list(
+                by_mode_ref.get((osm_mode, rc_up.split("-", 1)[0]), ())
+            )
         if not cands and osm_mode in ("tram", "ferry"):
             cands = all_by_mode[osm_mode]
 
-        max_med = 180.0 if osm_mode == "ferry" else 75.0
-        max_p90 = 350.0 if osm_mode == "ferry" else 160.0
+        max_med = 220.0 if osm_mode == "ferry" else 80.0
+        max_p90 = 400.0 if osm_mode == "ferry" else 170.0
         best_pts: list[tuple[float, float]] | None = None
         best_score: tuple[float, float] = (1e9, 1e9)
         for cand in cands:
@@ -199,7 +229,7 @@ def build_osm_route_shape_seed(
                         best_pts = oriented
         if best_pts is None:
             continue
-        simp = simplify_dp(best_pts, tolerance_m)
+        simp = simplify_douglas_peucker(best_pts, tolerance_m)
         if len(simp) < 2:
             continue
         rows.append(

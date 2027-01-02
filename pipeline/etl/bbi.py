@@ -141,6 +141,7 @@ WIKI_OP_TEMPLATE_MAP: dict[str, str] = {
     "GMB": "GMB",
     "HKGMB": "GMB",
     "KNGMB": "GMB",
+    "KLNGMB": "GMB",
     "NTGMB": "GMB",
     "CHT": "KMB+CTB",
     "EHT": "KMB+CTB",
@@ -159,6 +160,7 @@ WIKI_OP_TEMPLATE_MAP: dict[str, str] = {
 WIKI_GMB_REGION_PREFIX: dict[str, str] = {
     "HKGMB": "HKI-",
     "KNGMB": "KLN-",
+    "KLNGMB": "KLN-",
     "NTGMB": "NT-",
 }
 
@@ -381,21 +383,30 @@ def parse_kmb_discount(raw_text: str) -> tuple[str, int | None] | None:
     s = (raw_text or "").strip()
     if not s:
         return None
-    if s == "免費" or "次程免費" in s:
+    # Strip trailing footnote markers and parenthetical remarks like "免費*" or "減 $4.2 (成人)".
+    cleaned = re.sub(r"[*＊]+$", "", s).strip()
+    cleaned_no_paren = re.sub(r"\s*[（(][^）)]*[）)]\s*$", "", cleaned).strip() or cleaned
+    if (
+        cleaned_no_paren in ("免費", "$0", "$0.0", "$0.00", "免費轉乘")
+        or "次程免費" in cleaned_no_paren
+        or "免費轉乘" in cleaned_no_paren
+    ):
         return ("free", None)
-    m = re.fullmatch(r"減\s*\$([0-9]+(?:\.[0-9]+)?)", s)
+    if "補差價" in cleaned_no_paren or "補回差價" in cleaned_no_paren:
+        return ("pay_difference", None)
+    m = re.fullmatch(r"減\s*\$([0-9]+(?:\.[0-9]+)?)", cleaned_no_paren)
     if m:
         cents = _parse_cents(m.group(1))
         return ("fixed_off", cents) if cents is not None else None
-    m = re.fullmatch(r"兩程合共\s*\$([0-9]+(?:\.[0-9]+)?)", s)
+    m = re.fullmatch(r"兩程合共\s*\$([0-9]+(?:\.[0-9]+)?)", cleaned_no_paren)
     if m:
         cents = _parse_cents(m.group(1))
         return ("combined_cap", cents) if cents is not None else None
-    m = re.fullmatch(r"付\s*\$([0-9]+(?:\.[0-9]+)?)", s)
+    m = re.fullmatch(r"(?:次程)?付\s*\$([0-9]+(?:\.[0-9]+)?)", cleaned_no_paren)
     if m:
         cents = _parse_cents(m.group(1))
         return ("second_cap", cents) if cents is not None else None
-    m = re.fullmatch(r"回贈\s*\$([0-9]+(?:\.[0-9]+)?)", s)
+    m = re.fullmatch(r"回贈\s*\$([0-9]+(?:\.[0-9]+)?)", cleaned_no_paren)
     if m:
         cents = _parse_cents(m.group(1))
         return ("rebate", cents) if cents is not None else None
@@ -439,6 +450,13 @@ def parse_kmb_bbi(
         records = obj.get("Records")
         if not isinstance(records, list):
             continue
+        # Extract first-leg destination from parent `bus_arr[0].dest` (KMB BBI_routeF1/B1 schema).
+        parent_dest: str | None = None
+        bus_arr = obj.get("bus_arr")
+        if isinstance(bus_arr, list) and bus_arr and isinstance(bus_arr[0], dict):
+            parent_dest = _extract_dest_text(
+                bus_arr[0].get("dest") or bus_arr[0].get("dest_tc") or bus_arr[0].get("dest_zh")
+            )
         from_op = _infer_kmb_operator(from_route)
         for rec in records:
             if not isinstance(rec, dict):
@@ -506,6 +524,9 @@ def parse_kmb_bbi(
                 amount_cents=amount_cents,
                 window_min=window_min,
             )
+            rec_dest = _extract_dest_text(
+                rec.get("dest_tc") or rec.get("dest_zh") or rec.get("direction") or rec.get("from_dest")
+            )
             rules.append(
                 BbiRule(
                     rule_id=rid,
@@ -535,9 +556,7 @@ def parse_kmb_bbi(
                     effective_from=None,
                     effective_to=None,
                     recheck_after=recheck_after,
-                    from_dest_text=_extract_dest_text(
-                        rec.get("dest_tc") or rec.get("dest_zh") or rec.get("direction") or rec.get("from_dest")
-                    ),
+                    from_dest_text=rec_dest or parent_dest,
                 )
             )
     return rules, quarantine
@@ -878,19 +897,29 @@ def _parse_mtr_interchange_table(
                 "raw": disc_clean[:60],
             })
             continue
-        m_amt = re.fullmatch(r"\$([0-9]+(?:\.[0-9]+)?)", disc_clean)
-        if not m_amt:
-            quarantine.append({
-                "source_id": source_id,
-                "reason": "unparseable_discount",
-                "page": page_title,
-                "route": f"{op}:{rcode}",
-                "raw": disc_clean[:60],
-            })
-            continue
-        amount_cents = _parse_cents(m_amt.group(1))
-        if amount_cents is None:
-            continue
+        disc_core = re.sub(r"（.*?）|\(.*?\)", "", disc_clean).strip()
+        d_type = "fixed_off"
+        amount_cents: int | None = None
+        raw_disc_label = disc_clean
+        if "免費" in disc_core:
+            d_type = "free"
+            amount_cents = None
+            raw_disc_label = "免費轉乘"
+        else:
+            m_amt = re.fullmatch(r"(?:減\s*)?\$([0-9]+(?:\.[0-9]+)?)", disc_core)
+            if not m_amt:
+                quarantine.append({
+                    "source_id": source_id,
+                    "reason": "unparseable_discount",
+                    "page": page_title,
+                    "route": f"{op}:{rcode}",
+                    "raw": disc_clean[:60],
+                })
+                continue
+            amount_cents = _parse_cents(m_amt.group(1))
+            if amount_cents is None:
+                continue
+            raw_disc_label = f"減 ${m_amt.group(1)}"
 
         disc_order = resolve_discount_order("MTR", op, source_kind="wiki")
         if disc_order is None:
@@ -925,7 +954,7 @@ def _parse_mtr_interchange_table(
                     to_route=t_r,
                     to_bound=None,
                     interchange_name=st_name,
-                    discount_type="fixed_off",
+                    discount_type=d_type,
                     amount_cents=amount_cents,
                     window_min=60,
                 )
@@ -944,7 +973,7 @@ def _parse_mtr_interchange_table(
                         interchange_name=st_name or None,
                         match_method="unresolved_name" if st_name else "any_stop",
                         window_min=60,
-                        discount_type="fixed_off",
+                        discount_type=d_type,
                         amount_cents=amount_cents,
                         discount_order=disc_order,
                         adult_octopus_only=1,
@@ -953,7 +982,7 @@ def _parse_mtr_interchange_table(
                         confidence="community_wiki",
                         source_url=source_url,
                         rev_id=rev_id,
-                        raw_discount_text=f"減 ${m_amt.group(1)}",
+                        raw_discount_text=raw_disc_label,
                         fetched_at=fetched_at,
                         effective_from=effective_from,
                         effective_to=effective_to,
@@ -1139,7 +1168,10 @@ def parse_fandom_bbi_wikitext(
     for tbl_m in re.finditer(r"\{\|[^\n]*wikitable[^\n]*\n(.*?)\n\|\}", wikitext, re.S):
         tbl_body = tbl_m.group(1)
         if ("指定轉車站" in tbl_body and "成人可享每程優惠" in tbl_body) and (
-            "小巴路綫" in tbl_body or "巴士路綫" in tbl_body
+            "小巴路綫" in tbl_body
+            or "巴士路綫" in tbl_body
+            or "小巴路線" in tbl_body
+            or "巴士路線" in tbl_body
         ):
             r_sub, q_sub = _parse_mtr_interchange_table(
                 tbl_body,
@@ -1357,16 +1389,24 @@ def _norm_stop_name(s: str | None) -> str:
     if not s:
         return ""
     out = s.strip().upper().replace("邨", "村")
+    # Strip KMB/CTB bay codes like (B1), (A2), (C3) before matching stop names.
+    out = re.sub(r"[\(（]\s*[A-Z]{1,2}\d{1,3}\s*[\)）]", "", out)
     out = out.replace("巴士總站", "").replace("總站", "").replace("轉車站", "").replace("站", "")
     out = re.sub(r"[\s,、\-–—·\.。()（）\[\]]", "", out)
-    # Canonical HK tunnel shorthands used in KMB BBI JSON vs official stop API names.
-    if out == "西隧":
-        return "西區海底隧道"
-    if out == "東隧":
-        return "東區海底隧道"
-    if out == "紅隧":
-        return "紅磡海底隧道"
-    return out
+    # Canonical HK tunnel / interchange shorthands used in KMB BBI JSON vs official stop API names.
+    shorthands = {
+        "西隧": "西區海底隧道",
+        "東隧": "東區海底隧道",
+        "紅隧": "紅磡海底隧道",
+        "城隧": "城門隧道",
+        "屯轉": "屯門公路",
+        "大欖": "大欖隧道",
+        "大老山": "大老山隧道",
+        "青沙": "青沙公路",
+        "獅隧": "獅子山隧道",
+        "將隧": "將軍澳隧道",
+    }
+    return shorthands.get(out, out)
 
 
 def _extract_kmb_legacy_code_and_name(raw_name: str) -> tuple[str | None, str]:
@@ -1375,6 +1415,7 @@ def _extract_kmb_legacy_code_and_name(raw_name: str) -> tuple[str | None, str]:
         m = re.search(r"\(\s*([A-Z]{2}\d{3})\s*\)", raw_name.upper())
     code = m.group(1) if m else None
     clean = re.sub(r"\(\s*[A-Z]{2}\d{3}\s*\)?", "", raw_name, flags=re.I).strip()
+    clean = re.sub(r"\s*[\(（]\s*[A-Z]\d{1,2}\s*[\)）]", "", clean).strip()
     return code, clean
 
 
@@ -1482,6 +1523,10 @@ def resolve_bbi_rules_against_db(
         if gen:
             groups_by_name[_norm_name(gen)] = str(gid)
 
+    stop_coords_map: dict[str, tuple[float, float]] = {}
+    for su_c, lat_c, lon_c in conn.execute("SELECT stop_uid, lat, lon FROM stop WHERE lat IS NOT NULL AND lon IS NOT NULL"):
+        stop_coords_map[str(su_c)] = (float(lat_c), float(lon_c))
+
     # Index route_stop poles by (op, route_code, bound), expanding joint-op routes.
     route_stops_idx: dict[tuple[str, str, str], list[tuple[str, str, str]]] = defaultdict(list)
     for op, rc, bound, su, nzh, nen in conn.execute(
@@ -1490,7 +1535,10 @@ def resolve_bbi_rules_against_db(
         FROM route r
         JOIN route_stop rs ON rs.route_uid = r.route_uid
         JOIN stop s ON s.stop_uid = rs.stop_uid
-        WHERE r.operator IN ('KMB', 'LWB', 'CTB', 'KMB+CTB', 'LWB+CTB', 'MTR', 'GMB')
+        WHERE r.operator IN (
+            'KMB', 'LWB', 'CTB', 'KMB+CTB', 'LWB+CTB', 'MTR', 'GMB',
+            'NLB', 'LRT', 'MTR_BUS', 'TRAM', 'AEL', 'LRTFeeder'
+        )
         """
     ):
         op_u = str(op or "").upper()
@@ -1501,6 +1549,18 @@ def resolve_bbi_rules_against_db(
         for o in ops:
             route_stops_idx[(o, rc_u, b_u)].append(entry)
             route_stops_idx[(o, rc_u, "")].append(entry)
+
+    def _hits_within_hub_radius(uids: set[str], max_m: float = 450.0) -> bool:
+        pts = [stop_coords_map[u] for u in uids if u in stop_coords_map]
+        if len(pts) < 2:
+            return False
+        for i in range(len(pts)):
+            for j in range(i + 1, len(pts)):
+                dlat = (pts[i][0] - pts[j][0]) * 111320.0
+                dlon = (pts[i][1] - pts[j][1]) * 102900.0
+                if (dlat * dlat + dlon * dlon) ** 0.5 > max_m:
+                    return False
+        return True
 
     def _match_route_poles(
         r: BbiRule, clean_name: str, eff_bound: str | None = None
@@ -1548,6 +1608,16 @@ def resolve_bbi_rules_against_db(
                 common = set.intersection(*(stop_to_groups[su] for su in hits))
                 if len(common) == 1:
                     return None, next(iter(common)), "stop_group"
+            # Multi-bay interchange hub (e.g. Shing Mun Tunnels B1/B2/A1) when direction bound is known.
+            if bound_key and _hits_within_hub_radius(hits, max_m=450.0):
+                grp_counts: Counter[str] = Counter()
+                for su in hits:
+                    for g in stop_to_groups.get(su, ()):
+                        grp_counts[g] += 1
+                if grp_counts:
+                    best_gid = sorted(grp_counts.items(), key=lambda x: (-x[1], x[0]))[0][0]
+                    return None, best_gid, "stop_group"
+                return sorted(hits)[0], None, "route_name_match"
         return None, None, None
 
     # Pass 1: collect direct deterministic matches + legacy-code consensus votes.
@@ -1838,6 +1908,255 @@ def load_bbi_to_sqlite(
         except Exception as exc:
             degraded = True
             by_source[sid] = {"error": str(exc)[:200], "parsed": 0, "quarantined": 0}
+
+    # Supplement: Shing Mun Tunnels (城門隧道轉車站) Tsuen Wan-bound closed paid-area free
+    # interchange network (e.g. 48X -> 49X free 2nd leg). KMB's Octopus-only BBI_routeF1.js
+    # omits closed-area physical free interchanges; add missing pairs only for routes present
+    # in the DB that actually stop at 城門隧道轉車站.
+    if "kmb_bbi_f1" in by_source and "kmb_bbi_f1" in exc_sources:
+        smt_meta = exc_sources.get("hkbus_fandom_bbi") or exc_sources["kmb_bbi_f1"]
+        smt_src_id = "hkbus_fandom_bbi" if "hkbus_fandom_bbi" in exc_sources else "kmb_bbi_f1"
+        smt_conf = "community_wiki" if smt_src_id == "hkbus_fandom_bbi" else "operator_web"
+        smt_url = (
+            "https://hkbus.fandom.com/wiki/%E5%9F%8E%E9%96%80%E9%9A%A7%E9%81%93%E8%BD%89%E8%BB%8A%E7%AB%99"
+            if smt_src_id == "hkbus_fandom_bbi"
+            else str(smt_meta["url"])
+        )
+        smt_recheck = _iso_date_plus_days(ts, DEFAULT_WIKI_RECHECK_DAYS if smt_conf == "community_wiki" else DEFAULT_OPERATOR_RECHECK_DAYS)
+        # Core KMB routes serving Shing Mun Tunnels Tsuen Wan / Kwai Chung bound (free 2nd leg in paid area).
+        smt_core_routes = {
+            "40X", "40P", "43X", "43P", "46X", "46P", "46S",
+            "47X", "47A", "48X", "48P", "49X", "49P",
+            "73X", "73P", "263", "269D", "278X", "278A", "278P",
+        }
+        # Find active KMB routes in DB that physically stop at 城門隧道轉車站.
+        smt_active_by_bound: dict[str, set[str]] = {"O": set(), "I": set()}
+        for rc_r, b_r, dest_r in conn.execute(
+            """
+            SELECT DISTINCT r.route_code, r.bound, r.dest_zh
+            FROM route r
+            JOIN route_stop rs ON rs.route_uid = r.route_uid
+            JOIN stop s ON s.stop_uid = rs.stop_uid
+            WHERE r.active = 1 AND r.operator = 'KMB'
+              AND r.bound IN ('O', 'I')
+              AND s.name_zh LIKE '%城門隧道%'
+            """
+        ):
+            rc_u = str(rc_r or "").strip().upper()
+            b_u = str(b_r or "").strip().upper()
+            dest_u = str(dest_r or "")
+            if rc_u not in smt_core_routes:
+                continue
+            # Tsuen Wan / Kwai Chung / Tsing Yi / Tuen Mun / Yuen Long bound = westbound through tunnel.
+            if any(k in dest_u for k in ("荃灣", "葵涌", "葵芳", "葵盛", "葵興", "青衣", "屯門", "元朗", "美孚", "荔枝角", "長沙灣", "如心")):
+                smt_active_by_bound["O"].add(f"{rc_u}:{b_u}")
+            else:
+                smt_active_by_bound["I"].add(f"{rc_u}:{b_u}")
+
+        existing_pairs = {
+            (r.from_op.upper(), r.from_route.upper(), (r.from_bound or "").upper(), r.to_op.upper(), r.to_route.upper())
+            for r in all_rules
+        }
+        smt_added = 0
+        # For westbound (towards Tsuen Wan / Kwai Chung / Tsing Yi), closed paid-area transfer is free.
+        wb_entries = sorted(smt_active_by_bound["O"])
+        for e1 in wb_entries:
+            r1, b1 = e1.split(":", 1)
+            for e2 in wb_entries:
+                r2, b2 = e2.split(":", 1)
+                if r1 == r2:
+                    continue
+                if ("KMB", r1, b1, "KMB", r2) in existing_pairs:
+                    continue
+                rid = _make_rule_id(
+                    source_id=smt_src_id,
+                    scheme_id="KMB:SHING_MUN_TUNNELS_WB",
+                    from_op="KMB",
+                    from_route=r1,
+                    from_bound=b1,
+                    to_op="KMB",
+                    to_route=r2,
+                    to_bound=b2,
+                    interchange_name="城門隧道轉車站",
+                    discount_type="free",
+                    amount_cents=None,
+                    window_min=150,
+                )
+                all_rules.append(
+                    BbiRule(
+                        rule_id=rid,
+                        scheme_id="KMB:SHING_MUN_TUNNELS_WB",
+                        from_op="KMB",
+                        from_route=r1,
+                        from_bound=b1,
+                        to_op="KMB",
+                        to_route=r2,
+                        to_bound=b2,
+                        interchange_stop_uid=None,
+                        interchange_group_id=None,
+                        interchange_name="城門隧道轉車站",
+                        match_method="unresolved_name",
+                        window_min=150,
+                        discount_type="free",
+                        amount_cents=None,
+                        discount_order="before_concession",
+                        adult_octopus_only=0,
+                        max_successive=1,
+                        source_id=smt_src_id,
+                        confidence=smt_conf,
+                        source_url=smt_url,
+                        rev_id=None,
+                        raw_discount_text="城門隧道轉車站次程免費",
+                        fetched_at=ts,
+                        effective_from=None,
+                        effective_to=None,
+                        recheck_after=smt_recheck,
+                    )
+                )
+                existing_pairs.add(("KMB", r1, b1, "KMB", r2))
+                smt_added += 1
+        if smt_added:
+            by_source["shing_mun_tunnels_supplement"] = {"parsed": smt_added, "quarantined": 0, "parse_rate": 1.0}
+
+    # Supplement (New #5): Cross-mode MTR/LRT <-> MTR_BUS/LRTFeeder & MTR <-> LRT free
+    # interchange network (Tuen Ma Line / Light Rail / MTR Bus feeder rules).
+    if "hkrail_fandom_bbi" in by_source and "hkrail_fandom_bbi" in exc_sources:
+        im_meta = exc_sources["hkrail_fandom_bbi"]
+        im_recheck = _iso_date_plus_days(ts, DEFAULT_WIKI_RECHECK_DAYS)
+        im_existing = {
+            (r.from_op.upper(), r.from_route.upper(), r.to_op.upper(), r.to_route.upper(), (r.interchange_name or ""))
+            for r in all_rules
+        }
+        im_added = 0
+        # 1) Active MTR_BUS / LRTFeeder routes <-> MTR / LRT (free within 60 min, after_concession)
+        feeder_routes = conn.execute(
+            """
+            SELECT DISTINCT operator, route_code
+            FROM route
+            WHERE active = 1 AND operator IN ('MTR_BUS', 'LRTFeeder')
+            """
+        ).fetchall()
+        for f_op_raw, f_rc_raw in feeder_routes:
+            f_op = str(f_op_raw or "").strip()
+            f_rc = str(f_rc_raw or "").strip().upper()
+            if not f_op or not f_rc:
+                continue
+            for rail_op in ("MTR", "LRT"):
+                for (a_op, a_r, b_op, b_r) in (
+                    (rail_op, "*", f_op, f_rc),
+                    (f_op, f_rc, rail_op, "*"),
+                ):
+                    if (a_op, a_r, b_op, b_r, "") in im_existing:
+                        continue
+                    rid = _make_rule_id(
+                        source_id="hkrail_fandom_bbi",
+                        scheme_id=f"MTR:INTERMODAL_{rail_op}_{f_op}",
+                        from_op=a_op,
+                        from_route=a_r,
+                        from_bound=None,
+                        to_op=b_op,
+                        to_route=b_r,
+                        to_bound=None,
+                        interchange_name="",
+                        discount_type="free",
+                        amount_cents=None,
+                        window_min=60,
+                    )
+                    all_rules.append(
+                        BbiRule(
+                            rule_id=rid,
+                            scheme_id=f"MTR:INTERMODAL_{rail_op}_{f_op}",
+                            from_op=a_op,
+                            from_route=a_r,
+                            from_bound=None,
+                            to_op=b_op,
+                            to_route=b_r,
+                            to_bound=None,
+                            interchange_stop_uid=None,
+                            interchange_group_id=None,
+                            interchange_name=None,
+                            match_method="any_stop",
+                            window_min=60,
+                            discount_type="free",
+                            amount_cents=None,
+                            discount_order="after_concession",
+                            adult_octopus_only=1,
+                            max_successive=1,
+                            source_id="hkrail_fandom_bbi",
+                            confidence="community_wiki",
+                            source_url=str(im_meta["url"]),
+                            rev_id=None,
+                            raw_discount_text="免費轉乘港鐵巴士／輕鐵接駁巴士",
+                            fetched_at=ts,
+                            effective_from=None,
+                            effective_to=None,
+                            recheck_after=im_recheck,
+                        )
+                    )
+                    im_existing.add((a_op, a_r, b_op, b_r, ""))
+                    im_added += 1
+
+        # 2) MTR <-> LRT free interchange at Tuen Ma Line interchange stations (within 120 min)
+        has_lrt = conn.execute(
+            "SELECT 1 FROM route WHERE active = 1 AND operator = 'LRT' LIMIT 1"
+        ).fetchone()
+        has_mtr = conn.execute(
+            "SELECT 1 FROM route WHERE active = 1 AND operator = 'MTR' LIMIT 1"
+        ).fetchone()
+        if has_lrt and has_mtr:
+            for st_name in ("屯門站", "兆康站", "天水圍站", "元朗站"):
+                for (a_op, a_r, b_op, b_r) in (("MTR", "*", "LRT", "*"), ("LRT", "*", "MTR", "*")):
+                    if (a_op, a_r, b_op, b_r, st_name) in im_existing:
+                        continue
+                    rid = _make_rule_id(
+                        source_id="hkrail_fandom_bbi",
+                        scheme_id="MTR:INTERMODAL_MTR_LRT",
+                        from_op=a_op,
+                        from_route=a_r,
+                        from_bound=None,
+                        to_op=b_op,
+                        to_route=b_r,
+                        to_bound=None,
+                        interchange_name=st_name,
+                        discount_type="free",
+                        amount_cents=None,
+                        window_min=120,
+                    )
+                    all_rules.append(
+                        BbiRule(
+                            rule_id=rid,
+                            scheme_id="MTR:INTERMODAL_MTR_LRT",
+                            from_op=a_op,
+                            from_route=a_r,
+                            from_bound=None,
+                            to_op=b_op,
+                            to_route=b_r,
+                            to_bound=None,
+                            interchange_stop_uid=None,
+                            interchange_group_id=None,
+                            interchange_name=st_name,
+                            match_method="unresolved_name",
+                            window_min=120,
+                            discount_type="free",
+                            amount_cents=None,
+                            discount_order="after_concession",
+                            adult_octopus_only=1,
+                            max_successive=1,
+                            source_id="hkrail_fandom_bbi",
+                            confidence="community_wiki",
+                            source_url=str(im_meta["url"]),
+                            rev_id=None,
+                            raw_discount_text="免費轉乘輕鐵／港鐵（輕鐵車費$5.5或以下免費）",
+                            fetched_at=ts,
+                            effective_from=None,
+                            effective_to=None,
+                            recheck_after=im_recheck,
+                        )
+                    )
+                    im_existing.add((a_op, a_r, b_op, b_r, st_name))
+                    im_added += 1
+        if im_added:
+            by_source["intermodal_mtr_supplement"] = {"parsed": im_added, "quarantined": 0, "parse_rate": 1.0}
 
     deduped_rules, deduped_count, overrides = merge_and_dedupe_bbi_rules(all_rules)
     resolved_rules, res_stats = resolve_bbi_rules_against_db(conn, deduped_rules)

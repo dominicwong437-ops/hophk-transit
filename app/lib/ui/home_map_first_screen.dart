@@ -11,6 +11,7 @@ import '../data/transit_repository.dart';
 import '../disruptions/disruption_coordinator.dart';
 import '../eta/eta_coordinator.dart';
 import '../eta/eta_models.dart';
+import '../map/building_label_overlay.dart';
 import '../map/location_provider.dart';
 import '../map/offline_map_manager.dart';
 import '../map/offline_pmtiles_theme.dart';
@@ -27,6 +28,117 @@ import 'widgets/ui_state_views.dart';
 /// Default Hong Kong Central fallback when location permission is denied and no
 /// prior map position has been viewed.
 const LatLng kDefaultCentralFallback = LatLng(22.2819, 114.1581);
+
+/// Maximum walking distance for the Home nearby departures list (New #4).
+const double kNearbyDeparturesRadiusMeters = 200.0;
+
+/// Visual-only merged map marker representing one physical stop or a cluster
+/// of stops sharing the exact same `stop_group_id` (New #4).
+///
+/// The underlying SQLite `stop` / `route_stop` records remain unmerged.
+class MergedMapStopMarker {
+  const MergedMapStopMarker({
+    required this.representativeStop,
+    required this.displayStop,
+    required this.memberStopUids,
+    required this.servingRoutes,
+    this.groupId,
+    this.groupDisplayName,
+  });
+
+  final TransitStop representativeStop;
+  final TransitStop displayStop;
+  final List<String> memberStopUids;
+  final List<TransitRoute> servingRoutes;
+  final String? groupId;
+  final String? groupDisplayName;
+
+  bool get isMergedGroup => groupId != null && memberStopUids.length > 1;
+}
+
+/// Visually merges nearby stops that share the same non-empty `stop_group_id`
+/// into a single centroid map marker while leaving the data layer unmerged.
+List<MergedMapStopMarker> mergeMapStopsByGroupId(List<NearbyStopInfo> stops) {
+  final buckets = <String, List<NearbyStopInfo>>{};
+  final order = <String>[];
+  for (final info in stops) {
+    final gid = info.group?.groupId.trim() ?? '';
+    final key = gid.isNotEmpty ? 'gid:$gid' : 'uid:${info.stop.stopUid}';
+    if (!buckets.containsKey(key)) {
+      buckets[key] = <NearbyStopInfo>[];
+      order.add(key);
+    }
+    buckets[key]!.add(info);
+  }
+
+  final merged = <MergedMapStopMarker>[];
+  for (final key in order) {
+    final members = buckets[key]!;
+    members.sort((a, b) => a.distanceMeters.compareTo(b.distanceMeters));
+    final first = members.first;
+    final gid = first.group?.groupId.trim() ?? '';
+    final allUids = <String>{};
+    final allRoutes = <TransitRoute>[];
+    final seenRouteUids = <String>{};
+    var sumLat = 0.0;
+    var sumLon = 0.0;
+    var coordCount = 0;
+
+    for (final m in members) {
+      if (m.groupStopUids.isNotEmpty) {
+        allUids.addAll(m.groupStopUids);
+      } else {
+        allUids.add(m.stop.stopUid);
+      }
+      for (final r in m.servingRoutes) {
+        if (seenRouteUids.add(r.routeUid)) {
+          allRoutes.add(r);
+        }
+      }
+      if (m.stop.lat != 0 || m.stop.lon != 0) {
+        sumLat += m.stop.lat;
+        sumLon += m.stop.lon;
+        coordCount++;
+      }
+    }
+
+    final grp = first.group;
+    final useCentroid = members.length > 1 && coordCount > 0;
+    final markerLat = useCentroid ? sumLat / coordCount : first.stop.lat;
+    final markerLon = useCentroid ? sumLon / coordCount : first.stop.lon;
+
+    final displayStop = (markerLat == first.stop.lat &&
+            markerLon == first.stop.lon)
+        ? first.stop
+        : TransitStop(
+            stopUid: first.stop.stopUid,
+            operatorCode: first.stop.operatorCode,
+            mode: first.stop.mode,
+            stopCode: first.stop.stopCode,
+            nameZh: first.stop.nameZh,
+            nameEn: first.stop.nameEn,
+            lat: markerLat,
+            lon: markerLon,
+            coordSource: first.stop.coordSource,
+          );
+
+    final groupName = grp != null && grp.nameZh.trim().isNotEmpty
+        ? grp.nameZh.trim()
+        : null;
+
+    merged.add(
+      MergedMapStopMarker(
+        representativeStop: first.stop,
+        displayStop: displayStop,
+        memberStopUids: allUids.toList(growable: false),
+        servingRoutes: allRoutes,
+        groupId: gid.isNotEmpty ? gid : null,
+        groupDisplayName: members.length > 1 ? groupName : null,
+      ),
+    );
+  }
+  return merged;
+}
 
 /// Display model for a nearby departure row in the B Map-First Home sheet.
 class NearbyDepartureRow {
@@ -141,6 +253,10 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
   List<TransitStop> _nearbyStops = const [];
   Map<String, List<TransitRoute>> _servingRoutesByStopUid = const {};
   Map<String, List<String>> _groupStopUidsByRepUid = const {};
+  Map<String, String> _groupDisplayNameByRepUid = const {};
+  List<BuildingLabelInfo> _buildingLabels = const [];
+  Timer? _buildingLabelDebounce;
+  int _buildingLabelSeq = 0;
   List<NearbyDepartureRow> _departures = const [];
   bool _loading = true;
   LocalPmTilesVectorTileProvider? _pmTilesProvider;
@@ -150,6 +266,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
   void initState() {
     super.initState();
     _center = HomeMapFirstScreen.lastViewedCenter ?? kDefaultCentralFallback;
+    HomeMapFirstScreen.lastViewedCenter ??= _center;
     _lastSearchedCenter = _center;
     widget.offlineMapManager?.addListener(_syncPmTiles);
     _syncPmTiles();
@@ -178,6 +295,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
 
   @override
   void dispose() {
+    _buildingLabelDebounce?.cancel();
     widget.offlineMapManager?.removeListener(_syncPmTiles);
     _pmTilesProvider?.dispose();
     super.dispose();
@@ -313,7 +431,17 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
         excludeTerminating: true,
       );
       if (!mounted || seq != _nearbyLoadSeq) return;
-      final displayStops = List<NearbyStopInfo>.from(nearby);
+      // Exclude orphan stops that have zero active routes (#1).
+      final activeNearby = nearby
+          .where((info) => info.servingRoutes.isNotEmpty)
+          .toList(growable: false);
+      // Narrow nearby departures list strictly to routes within 200m (New #4).
+      final displayStops = activeNearby
+          .where((info) => info.distanceMeters <= kNearbyDeparturesRadiusMeters)
+          .toList(growable: false);
+      // Visually merge map dots that share the same stop_group_id while
+      // keeping physical stops unmerged in the data layer (New #4).
+      final mergedMapStops = mergeMapStopsByGroupId(activeNearby);
 
       final rows = <NearbyDepartureRow>[];
       for (final info in displayStops) {
@@ -390,21 +518,28 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
           }(),
       ];
       final routesMap = <String, List<TransitRoute>>{
-        for (final info in nearby) info.stop.stopUid: info.servingRoutes,
+        for (final m in mergedMapStops)
+          m.displayStop.stopUid: m.servingRoutes,
       };
       final groupUidsMap = <String, List<String>>{
-        for (final info in nearby)
-          info.stop.stopUid: info.groupStopUids.isNotEmpty
-              ? info.groupStopUids
-              : [info.stop.stopUid],
+        for (final m in mergedMapStops)
+          m.displayStop.stopUid: m.memberStopUids,
+      };
+      final groupNameMap = <String, String>{
+        for (final m in mergedMapStops)
+          if (m.groupDisplayName != null)
+            m.displayStop.stopUid: m.groupDisplayName!,
       };
       setState(() {
-        _nearbyStops = nearby.map((e) => e.stop).toList(growable: false);
+        _nearbyStops =
+            mergedMapStops.map((m) => m.displayStop).toList(growable: false);
         _servingRoutesByStopUid = routesMap;
         _groupStopUidsByRepUid = groupUidsMap;
+        _groupDisplayNameByRepUid = groupNameMap;
         _departures = dedupedRows;
         _loading = false;
       });
+      _scheduleBuildingLabelRefresh();
 
       // Fetch live ETAs concurrently for every bound nearby row.
       final boundIndices = <int>[];
@@ -460,6 +595,55 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
     }
   }
 
+  void _scheduleBuildingLabelRefresh() {
+    _buildingLabelDebounce?.cancel();
+    if (_currentZoom < kBuildingLabelMinZoom) {
+      if (_buildingLabels.isNotEmpty && mounted) {
+        setState(() => _buildingLabels = const []);
+      }
+      return;
+    }
+    _buildingLabelDebounce = Timer(const Duration(milliseconds: 160), () {
+      unawaited(_refreshBuildingLabels());
+    });
+  }
+
+  Future<void> _refreshBuildingLabels() async {
+    if (!mounted || _currentZoom < kBuildingLabelMinZoom) return;
+    final seq = ++_buildingLabelSeq;
+    try {
+      double minLat;
+      double maxLat;
+      double minLon;
+      double maxLon;
+      try {
+        final bounds = _mapController.camera.visibleBounds;
+        minLat = bounds.south;
+        maxLat = bounds.north;
+        minLon = bounds.west;
+        maxLon = bounds.east;
+      } catch (_) {
+        const dLat = 0.0045;
+        const dLon = 0.0050;
+        minLat = _center.latitude - dLat;
+        maxLat = _center.latitude + dLat;
+        minLon = _center.longitude - dLon;
+        maxLon = _center.longitude + dLon;
+      }
+      final labels = await widget.repository.findBuildingLabelsInBounds(
+        minLat: minLat,
+        maxLat: maxLat,
+        minLon: minLon,
+        maxLon: maxLon,
+        limit: 120,
+      );
+      if (!mounted || seq != _buildingLabelSeq) return;
+      setState(() => _buildingLabels = labels);
+    } catch (_) {
+      // Safe fallback when using older DBs without building_label or test fakes.
+    }
+  }
+
   void _onMapEvent(MapEvent event) {
     final c = event.camera.center;
     final z = event.camera.zoom;
@@ -469,6 +653,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
     if (zoomChanged) {
       _currentZoom = z;
     }
+    _scheduleBuildingLabelRefresh();
     final crosshairCenter = _crosshairLatLng(camera: event.camera);
     if (event is MapEventNonRotatedSizeChange && !_hasSearchedCustomArea) {
       _lastSearchedCenter = crosshairCenter;
@@ -503,7 +688,10 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
     }
     if (!mounted) return;
     final colors = HopHkColors.of(context);
-    final rawName = stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn;
+    final mergedName = _groupDisplayNameByRepUid[stop.stopUid];
+    final rawName = (mergedName != null && mergedName.isNotEmpty)
+        ? mergedName
+        : (stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn);
     final cleanName =
         simplifyTransitDisplayName(stripConcessionParenthetical(rawName));
     // Deduplicate identical (operator, routeCode, bound) badges.
@@ -684,6 +872,12 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                 )
               else
                 _OfflineNeutralGridLayer(isDark: isDark),
+              if (_buildingLabels.isNotEmpty)
+                BuildingLabelOverlay(
+                  key: const Key('home_map_building_labels'),
+                  labels: _buildingLabels,
+                  zoom: _currentZoom,
+                ),
               MarkerLayer(
                 markers: [
                   ...declutterHomeStopDots(

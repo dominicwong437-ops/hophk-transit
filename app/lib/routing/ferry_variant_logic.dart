@@ -1,9 +1,10 @@
 import 'package:sqflite_common/sqlite_api.dart';
 
 import 'routing_models.dart';
+import 'schedule_and_fare.dart';
 
 /// Shared ranking mode enum for Journey Planner and Ferry Variant filtering.
-enum PlannerRankMode { fastest, cheapest, fewestTransfers, leastWalking }
+enum PlannerRankMode { recommended, fastest, cheapest, fewestTransfers, leastWalking }
 
 /// Returns the exact official operator display name for a ferry vessel & class.
 ///
@@ -46,6 +47,7 @@ class FerryVariantOption {
     this.downstreamSec = 0,
     this.headwaySec,
     this.nextSailingLabel,
+    this.concessionEligible,
   });
 
   final String variantCode;
@@ -62,6 +64,9 @@ class FerryVariantOption {
 
   /// Vessel-specific next-sailing ETA/schedule label (never blended across vessels).
   final String? nextSailingLabel;
+
+  /// Optional JoyYou concession eligibility (DELUXE cabins are excluded in HK).
+  final bool? concessionEligible;
 
   String get id => '${variantCode.toUpperCase()}_${fareClass.toUpperCase()}';
   bool get isFast => variantCode.trim().toUpperCase() == 'FAST';
@@ -93,7 +98,7 @@ Future<List<FerryVariantOption>> loadFerryVariantsForRoute(
 
     final rows = await db.rawQuery(
       '''
-      SELECT variant_code, fare_class, fare_full_cents,
+      SELECT variant_code, fare_class, fare_full_cents, concession_eligible,
              duration_min_sec, duration_max_sec, headway_min_sec,
              first_time, last_time
       FROM ferry_variant
@@ -111,12 +116,17 @@ Future<List<FerryVariantOption>> loadFerryVariantsForRoute(
       final fc = (r['fare_class'] as String?)?.trim() ?? 'STD';
       final fullCents = (r['fare_full_cents'] as num?)?.toInt();
       if (fullCents == null) continue;
+      final ceRaw = r['concession_eligible'];
+      final bool? ce = ceRaw == null ? null : ((ceRaw as num).toInt() != 0);
       final minSec = (r['duration_min_sec'] as num?)?.toInt();
       final maxSec = (r['duration_max_sec'] as num?)?.toInt();
       final sailingSec = (minSec != null && maxSec != null)
           ? ((minSec + maxSec) ~/ 2)
           : (minSec ?? maxSec ?? 1800);
       final headwaySec = (r['headway_min_sec'] as num?)?.toInt();
+      final effectiveWait = (headwaySec != null && headwaySec > 0)
+          ? (headwaySec ~/ 2)
+          : waitSec;
       final firstTime = (r['first_time'] as String?)?.trim();
       final lastTime = (r['last_time'] as String?)?.trim();
       String? schedLabel;
@@ -138,11 +148,12 @@ Future<List<FerryVariantOption>> loadFerryVariantsForRoute(
             isStarFerry: isStarFerry,
           ),
           fareCents: fullCents,
-          waitSec: waitSec,
+          waitSec: effectiveWait,
           sailingSec: sailingSec,
           downstreamSec: downstreamSec,
           headwaySec: headwaySec,
           nextSailingLabel: schedLabel,
+          concessionEligible: ce,
         ),
       );
     }
@@ -162,7 +173,7 @@ Future<List<FerryVariantOption>> loadFerryVariantsForRoute(
 ///    - Slow arrives strictly earlier -> slow classes ONLY (e.g. `普通位`, `豪華位`).
 ///    - Fast arrives strictly earlier -> fast vessel & its classes ONLY.
 ///    - Exact arrival-time tie -> BOTH fast & slow vessels and all their classes.
-/// 3. `fewestTransfers` (`少轉車`) & `leastWalking` (`少步行`): unrestricted (all).
+/// 3. `recommended` (`推薦`), `fewestTransfers` (`少轉車`), & `leastWalking` (`少步行`): unrestricted (all).
 List<FerryVariantOption> filterFerryVariantsForRankMode({
   required List<FerryVariantOption> options,
   required PlannerRankMode rankMode,
@@ -170,6 +181,7 @@ List<FerryVariantOption> filterFerryVariantsForRankMode({
   if (options.isEmpty) return const [];
 
   switch (rankMode) {
+    case PlannerRankMode.recommended:
     case PlannerRankMode.fewestTransfers:
     case PlannerRankMode.leastWalking:
       return List<FerryVariantOption>.unmodifiable(options);
@@ -210,7 +222,8 @@ List<FerryVariantOption> filterFerryVariantsForRankMode({
 }
 
 /// Applies [selected] ferry variant to [base] itinerary, recomputing leg timing,
-/// leg fare, total duration, and total fare without mutating other legs.
+/// downstream wall clocks, leg fare (respecting JoyYou & DELUXE exclusion), total duration,
+/// total fare, and generalized cost so switching vessel/class updates both timeline & ranking.
 JourneyItinerary applyFerryVariantToItinerary({
   required JourneyItinerary base,
   required int ferryLegIndex,
@@ -220,44 +233,58 @@ JourneyItinerary applyFerryVariantToItinerary({
   final target = base.legs[ferryLegIndex];
   if (target is! TransitLeg) return base;
 
-  final updatedLeg = TransitLeg(
-    routeUid: target.routeUid,
-    operatorCode: target.operatorCode,
-    mode: target.mode,
-    routeCode: target.routeCode,
-    bound: target.bound,
-    routeClass: target.routeClass,
-    fromStopUid: target.fromStopUid,
-    fromStopName: target.fromStopName,
-    fromSeq: target.fromSeq,
-    toStopUid: target.toStopUid,
-    toStopName: target.toStopName,
-    toSeq: target.toSeq,
+  final isDeluxe = selected.fareClass.toUpperCase() == 'DELUXE';
+  final concessionExcluded = isDeluxe || selected.concessionEligible == false;
+  final effectiveFare = applyFareProfileAndBbi(
+    adultFareCents: selected.fareCents,
+    fareProfile: base.fareProfile,
+    concessionExcluded: concessionExcluded,
+  );
+  final newFareCents = effectiveFare.finalFareCents ?? selected.fareCents;
+
+  final oldDurationSec = target.durationSec;
+  final newDurationSec = selected.waitSec + selected.sailingSec;
+  final deltaDurationSec = newDurationSec - oldDurationSec;
+  final deltaWaitSec = selected.waitSec - target.waitSec;
+  final oldFareCents = target.fareCents ?? selected.fareCents;
+  final deltaFareCents = newFareCents - oldFareCents;
+
+  final DateTime? newBoardClock = target.boardClock?.add(Duration(seconds: deltaWaitSec));
+  final DateTime? newAlightClock = newBoardClock?.add(Duration(seconds: selected.sailingSec));
+
+  final updatedLeg = target.copyWith(
     waitSec: selected.waitSec,
     inVehicleSec: selected.sailingSec,
-    fareCents: selected.fareCents,
+    fareCents: newFareCents,
     fareKnown: true,
     adultFareCents: selected.fareCents,
+    routeFullFareCents: selected.fareCents,
     fareSource: 'ferry_variant',
-    bbiAppliedCents: target.bbiAppliedCents,
-    bbiRuleId: target.bbiRuleId,
-    bbiSourceId: target.bbiSourceId,
-    bbiConfidence: target.bbiConfidence,
-    bbiSourceUrl: target.bbiSourceUrl,
-    concessionApplied: target.concessionApplied,
-    concessionExcluded: target.concessionExcluded,
-    headwayEstimated: target.headwayEstimated,
+    concessionApplied: effectiveFare.concessionApplied,
+    concessionExcluded: effectiveFare.concessionExcluded,
     headwaySec: selected.headwaySec ?? target.headwaySec,
-    peakCongestionSec: target.peakCongestionSec,
-    cautionBadges: target.cautionBadges,
-    disruptionWarnings: target.disruptionWarnings,
-    disruptionDelaySec: target.disruptionDelaySec,
-    isSuspended: target.isSuspended,
-    deluxeConcessionExcluded: selected.fareClass.toUpperCase() == 'DELUXE',
+    ferryVariantCode: selected.variantCode.toUpperCase(),
+    ferryFareClass: selected.fareClass.toUpperCase(),
+    deluxeConcessionExcluded: isDeluxe,
+    boardClock: newBoardClock,
+    alightClock: newAlightClock,
   );
 
   final newLegs = List<JourneyLeg>.from(base.legs);
   newLegs[ferryLegIndex] = updatedLeg;
+
+  // Shift downstream transit leg clocks by deltaDurationSec so timeline arrival clocks stay consistent.
+  if (deltaDurationSec != 0) {
+    for (int i = ferryLegIndex + 1; i < newLegs.length; i++) {
+      final l = newLegs[i];
+      if (l is TransitLeg && (l.boardClock != null || l.alightClock != null)) {
+        newLegs[i] = l.copyWith(
+          boardClock: l.boardClock?.add(Duration(seconds: deltaDurationSec)),
+          alightClock: l.alightClock?.add(Duration(seconds: deltaDurationSec)),
+        );
+      }
+    }
+  }
 
   final newTotalTimeSec = newLegs.fold<int>(0, (sum, l) => sum + l.durationSec);
   int? newTotalFareCents;
@@ -275,8 +302,16 @@ JourneyItinerary applyFerryVariantToItinerary({
   if (allKnown) {
     newTotalFareCents = knownSubtotal;
   } else if (base.totalFareCents != null && target.fareCents != null) {
-    newTotalFareCents = base.totalFareCents! - target.fareCents! + selected.fareCents;
+    newTotalFareCents = base.totalFareCents! - target.fareCents! + newFareCents;
   }
+
+  // Recompute generalizedCostSec incrementally using unified weights (wait 1.5x, fare 75s/HK$1).
+  final int? newGenCost = base.generalizedCostSec == null
+      ? null
+      : (base.generalizedCostSec! +
+          deltaDurationSec +
+          (0.5 * deltaWaitSec).round() +
+          ((deltaFareCents / 100.0) * 75.0).round());
 
   return JourneyItinerary(
     legs: newLegs,
@@ -286,7 +321,7 @@ JourneyItinerary applyFerryVariantToItinerary({
     transfers: base.transfers,
     fareStatus: allKnown ? FareStatus.known : base.fareStatus,
     fareProfile: base.fareProfile,
-    generalizedCostSec: base.generalizedCostSec,
+    generalizedCostSec: newGenCost,
     totalFareCents: newTotalFareCents,
     knownFareSubtotalCents: knownSubtotal,
     hasPremiumRoute: base.hasPremiumRoute,

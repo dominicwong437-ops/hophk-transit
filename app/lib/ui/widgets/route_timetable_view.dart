@@ -192,7 +192,12 @@ class _RouteTimetableViewState extends State<RouteTimetableView> {
           isActiveDay: selected == activeDayType,
           activeBand: selectedActiveBand,
         ),
-        if (dayVariants.isNotEmpty) _buildFerryVariantsCard(colors, dayVariants),
+        if (dayVariants.isNotEmpty)
+          _buildFerryVariantsCard(
+            colors,
+            dayVariants,
+            isActiveDay: selected == activeDayType,
+          ),
       ],
     );
   }
@@ -212,8 +217,33 @@ class _RouteTimetableViewState extends State<RouteTimetableView> {
 
   Widget _buildFerryVariantsCard(
     HopHkColors colors,
-    List<FerryVariantInfo> variants,
-  ) {
+    List<FerryVariantInfo> variants, {
+    required bool isActiveDay,
+  }) {
+    final refSec = isActiveDay ? dateTimeToServiceSec(widget.referenceTime) : null;
+    String? vesselStatusTag(FerryVariantInfo v) {
+      if (refSec == null) return null;
+      final fRaw = v.firstTime?.trim();
+      final lRaw = v.lastTime?.trim();
+      if (fRaw == null || fRaw.isEmpty || lRaw == null || lRaw.isEmpty) return null;
+      final fNoWrap = parseServiceTimeSec(fRaw, wrapEarlyMorning: false);
+      var fSec = parseServiceTimeSec(fRaw);
+      var lSec = parseServiceTimeSec(lRaw);
+      if (fNoWrap != null && fSec != null && lSec != null && fSec > lSec && fNoWrap < lSec) {
+        fSec = fNoWrap;
+      }
+      if (fSec == null || lSec == null) return null;
+      if (lSec < fSec) lSec += 24 * 3600;
+      var effRef = refSec;
+      if (lSec >= 24 * 3600 && effRef < fSec && effRef + 24 * 3600 <= lSec) {
+        effRef += 24 * 3600;
+      }
+      if (effRef > lSec) return '已過尾班';
+      final remMin = ((lSec - effRef) / 60.0).ceil();
+      if (remMin >= 0 && remMin <= 30) return '近尾班船';
+      return null;
+    }
+
     return Container(
       key: const Key('route_timetable_ferry_variants'),
       margin: const EdgeInsets.only(bottom: 10),
@@ -237,24 +267,52 @@ class _RouteTimetableViewState extends State<RouteTimetableView> {
           const SizedBox(height: 8),
           for (final v in variants)
             Padding(
-              padding: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.only(bottom: 8),
               child: Row(
                 children: [
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          v.displayLabelZh.isNotEmpty ? v.displayLabelZh : '一般班次',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: colors.textPrimary,
-                          ),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                v.displayLabelZh.isNotEmpty ? v.displayLabelZh : '一般班次',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: colors.textPrimary,
+                                ),
+                              ),
+                            ),
+                            if (vesselStatusTag(v) != null) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: vesselStatusTag(v) == '近尾班船'
+                                      ? colors.etaSchedBg
+                                      : colors.etaStaleBg,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  vesselStatusTag(v)!,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: vesselStatusTag(v) == '近尾班船'
+                                        ? colors.etaSchedFg
+                                        : colors.textMuted,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                         if ((v.firstTime ?? '').isNotEmpty && (v.lastTime ?? '').isNotEmpty)
                           Text(
-                            '${formatShortHhMm(v.firstTime!)} – ${formatShortHhMm(v.lastTime!)}'
+                            '首班 ${formatShortHhMm(v.firstTime!)} · 尾班 ${formatShortHhMm(v.lastTime!)}'
                             '${v.headwayMinSec != null && v.headwayMinSec! > 0 ? ' · 約 ${(v.headwayMinSec! / 60).round()} 分鐘一班' : ''}',
                             style: TextStyle(
                               fontSize: 11.5,
@@ -388,17 +446,18 @@ class _RouteTimetableViewState extends State<RouteTimetableView> {
             ],
           ),
           const SizedBox(height: 8),
-          if (bands.isNotEmpty)
-            for (var i = 0; i < bands.length; i++)
-              _buildBandRow(
-                colors: colors,
-                dayType: dayType,
-                index: i,
-                band: bands[i],
-                isActive: activeBand != null &&
-                    bands[i].sourceBands.any((s) => _isSameBand(s, activeBand)),
-              )
-          else if (departures.isNotEmpty)
+          if (departures.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                '開出時間（共 ${departures.length} 班）',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: colors.textSecondary,
+                ),
+              ),
+            ),
             Wrap(
               key: Key('route_timetable_departures_$dayType'),
               spacing: 6,
@@ -432,8 +491,20 @@ class _RouteTimetableViewState extends State<RouteTimetableView> {
                     ),
                   ),
               ],
-            )
-          else if (fl != null)
+            ),
+            if (bands.isNotEmpty) const SizedBox(height: 10),
+          ],
+          if (bands.isNotEmpty)
+            for (var i = 0; i < bands.length; i++)
+              _buildBandRow(
+                colors: colors,
+                dayType: dayType,
+                index: i,
+                band: bands[i],
+                isActive: activeBand != null &&
+                    bands[i].sourceBands.any((s) => _isSameBand(s, activeBand)),
+              )
+          else if (departures.isEmpty && fl != null)
             Container(
               key: Key('route_timetable_first_last_only_$dayType'),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),

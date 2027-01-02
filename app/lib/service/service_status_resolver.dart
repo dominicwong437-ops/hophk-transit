@@ -116,6 +116,8 @@ class ServiceStatusResolver {
     required DateTime referenceTime,
     required List<FirstLastInfo> firstLastRows,
     required List<FrequencyInfo> frequencies,
+    List<FerryVariantInfo> ferryVariants = const [],
+    String? ferryVariantCode,
     int? stopOffsetSec,
     int? boardingStopEtaCount,
     int? precedingStopsMaxEtaCount,
@@ -127,14 +129,92 @@ class ServiceStatusResolver {
     ServiceStatusTone? explicitDisruptionTone,
     String? specialArrangementLabel,
   }) {
+    final activeDayType = resolveDayTypeForDate(referenceTime);
     final fl = selectFirstLastForDay(firstLastRows, referenceTime);
-    final rawFirstSec = fl != null ? parseServiceTimeSec(fl.firstTime) : null;
+    int? rawFirstSec = fl != null ? parseServiceTimeSec(fl.firstTime) : null;
     final parsedLastSec = fl != null ? parseServiceTimeSec(fl.lastTime) : null;
-    final rawLastSec = (rawFirstSec != null &&
+    int? rawLastSec = (rawFirstSec != null &&
             parsedLastSec != null &&
             parsedLastSec < rawFirstSec)
         ? parsedLastSec + 24 * 3600
         : parsedLastSec;
+
+    // Separate fast vs ordinary ferry schedules so Cheung Chau (7005) fast/slow
+    // sailings never cross-trigger false last-ferry warnings (New #6).
+    if (mode.toLowerCase() == 'ferry' && ferryVariants.isNotEmpty) {
+      final dayKeys = switch (activeDayType) {
+        'SAT' => const ['SAT', 'SATURDAY', 'WEEKEND', 'SAT_SUN_PH', 'ALL', 'DAILY'],
+        'SUN_PH' => const ['HOLIDAY', 'SUN', 'SUNDAY', 'SUN_PH', 'WEEKEND', 'SAT_SUN_PH', 'ALL', 'DAILY'],
+        _ => const ['WEEKDAY', 'WK', 'MF', 'MON_FRI', 'ALL', 'DAILY'],
+      };
+      final targetVc = ferryVariantCode?.trim().toUpperCase();
+      final matchedVariants = ferryVariants.where((v) {
+        final dt = v.dayType.trim().toUpperCase();
+        final dayOk = dt.isEmpty || dayKeys.contains(dt);
+        if (!dayOk) return false;
+        if (targetVc != null && targetVc.isNotEmpty) {
+          return v.variantCode.trim().toUpperCase() == targetVc;
+        }
+        return true;
+      }).toList();
+
+      int? vMinFirst;
+      int? vMaxLast;
+      for (final v in matchedVariants) {
+        final fRaw = v.firstTime?.trim();
+        final lRaw = v.lastTime?.trim();
+        if (fRaw == null || fRaw.isEmpty || lRaw == null || lRaw.isEmpty) continue;
+        // Avoid wrapping early-morning first_time (< 04:00) past last_time (e.g. 01:30-24:30).
+        final fNoWrap = parseServiceTimeSec(fRaw, wrapEarlyMorning: false);
+        final lWrap = parseServiceTimeSec(lRaw);
+        int? fSec = parseServiceTimeSec(fRaw);
+        int? lSec = lWrap;
+        if (fNoWrap != null && lSec != null && fSec != null && fSec > lSec && fNoWrap < lSec) {
+          fSec = fNoWrap;
+        }
+        if (fSec != null && lSec != null && lSec < fSec) {
+          lSec += 24 * 3600;
+        }
+        if (fSec != null && (vMinFirst == null || fSec < vMinFirst)) {
+          vMinFirst = fSec;
+        }
+        if (lSec != null && (vMaxLast == null || lSec > vMaxLast)) {
+          vMaxLast = lSec;
+        }
+      }
+      if (targetVc != null && targetVc.isNotEmpty) {
+        // Vessel-specific status uses ONLY this vessel's first/last times.
+        if (vMinFirst != null) rawFirstSec = vMinFirst;
+        if (vMaxLast != null) rawLastSec = vMaxLast;
+      } else {
+        // Route-level status uses the widest active window across all vessels + GTFS first_last.
+        if (vMinFirst != null && (rawFirstSec == null || vMinFirst < rawFirstSec)) {
+          rawFirstSec = vMinFirst;
+        }
+        if (vMaxLast != null && (rawLastSec == null || vMaxLast > rawLastSec)) {
+          rawLastSec = vMaxLast;
+        }
+      }
+    }
+
+    // Frequency-based routes (e.g. TRAM 4003) may have first_last derived from stop_times
+    // band starts (e.g. 22:35) while frequencies.txt runs until end_time (00:45 = 24:45).
+    // Extend rawFirstSec / rawLastSec across active day-matching frequency bands.
+    final dayFreqs = filterFrequenciesForDayType(frequencies, activeDayType);
+    for (final f in dayFreqs) {
+      final sSec = parseServiceTimeSec(f.startTime);
+      var eSec = parseServiceTimeSec(f.endTime);
+      if (sSec != null && eSec != null && eSec < sSec) {
+        eSec += 24 * 3600;
+      }
+      if (sSec != null && (rawFirstSec == null || sSec < rawFirstSec)) {
+        rawFirstSec = sSec;
+      }
+      if (eSec != null && (rawLastSec == null || eSec > rawLastSec)) {
+        rawLastSec = eSec;
+      }
+    }
+
     final offset = stopOffsetSec ?? 0;
     final firstSec = rawFirstSec != null ? rawFirstSec + offset : null;
     final lastSec = rawLastSec != null ? rawLastSec + offset : null;

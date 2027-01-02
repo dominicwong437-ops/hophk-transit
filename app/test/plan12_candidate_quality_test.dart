@@ -183,17 +183,10 @@ void main() {
       );
       final walkIt = res.itineraries.firstWhere((it) => it.transitLegs.length == 1 && it.transitLegs.first.routeCode == '61M');
       final xferIt = res.itineraries.firstWhere((it) => it.transitLegs.length == 2);
-      // Display totalTimeSec excludes walkScoreWeight inflation:
-      final walkPenalty = ((cfg.walkScoreWeight - 1.0) * walkIt.totalWalkSec).round();
+      // Display totalTimeSec excludes piecewise walk-discomfort inflation:
+      final walkPenalty = piecewiseWalkPenaltySec(walkIt.totalWalkSec);
       expect(walkPenalty, greaterThan(0));
       expect(walkIt.rankingScoreSec - walkIt.totalTimeSec, greaterThan(walkPenalty));
-      // Verify 1.5x walk weight penalizes the long-walk leg relative to walkScoreWeight = 1.0.
-      final resUnweighted = JourneyRouter(graph, defaultConfig: const RoutingConfig(walkScoreWeight: 1.0)).plan(
-        _query(orig, dest, DateTime(2026, 12, 30, 10, 0)),
-      );
-      final walkUnweighted = resUnweighted.itineraries.firstWhere((it) => it.transitLegs.length == 1 && it.transitLegs.first.routeCode == '61M');
-      expect(walkIt.rankingScoreSec - walkUnweighted.rankingScoreSec, equals(walkPenalty));
-      expect(walkIt.totalTimeSec, equals(walkUnweighted.totalTimeSec));
       expect(xferIt.totalWalkSec, lessThan(walkIt.totalWalkSec));
     });
   });

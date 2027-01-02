@@ -188,7 +188,7 @@ void main() {
       await tester.tap(tramChip);
       await settleWithRealAsync(tester);
 
-      expect(find.text('即時'), findsWidgets);
+      expect(find.text('即時'), findsNothing);
       await tester.tap(find.textContaining('Kennedy Town').first);
       await settleWithRealAsync(tester);
 

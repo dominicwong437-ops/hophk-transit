@@ -373,8 +373,18 @@ List<WalkFacilityTag> _walkTagsFor(
 
 bool _isSectionFareLeg(TransitLeg l) {
   if (l.fareSource == 'section') return true;
-  if (l.fareSource.startsWith('fare_stage:two_way:')) return true;
-  if (l.fareSource.startsWith('fare_stage:one_way:') && l.fromSeq > 1) return true;
+  if (l.fareSource.startsWith('fare_stage:two_way:')) {
+    if (l.routeFullFareCents != null && l.adultFareCents != null) {
+      return l.adultFareCents! < l.routeFullFareCents!;
+    }
+    return true;
+  }
+  if (l.fareSource.startsWith('fare_stage:one_way:') && l.fromSeq > 1) {
+    if (l.routeFullFareCents != null && l.adultFareCents != null) {
+      return l.adultFareCents! < l.routeFullFareCents!;
+    }
+    return true;
+  }
   return false;
 }
 
@@ -466,13 +476,17 @@ class ItineraryPresenter {
       final catchable = (!ctx.isCustomDeparture && firstEta != null)
           ? firstEta.etaTimes.where((t) => !t.isBefore(firstCutoff)).toList(growable: false)
           : const <DateTime>[];
-      final waitMin = (firstTransit.waitSec / 60).round();
+      // Measure countdown from `ctx.now` (including walk time to stop) so a 15-min walk + 9-min wait
+      // NEVER displays a contradictory "9 分鐘後有車" (#9).
+      final totalWaitFromNowMin =
+          (((firstWalk?.durationSec ?? 0) + firstTransit.waitSec) / 60).round();
       if (catchable.isNotEmpty) {
-        final liveWait =
-            (catchable.first.difference(firstArrive).inSeconds / 60).round().clamp(0, 180);
-        countdownLabel = liveWait <= 1 ? '即將到站' : '$liveWait 分鐘後有車';
+        final minsFromNow =
+            (catchable.first.difference(ctx.now).inSeconds / 60).round().clamp(0, 180);
+        countdownLabel = minsFromNow <= 1 ? '即將到站' : '$minsFromNow 分鐘後有車';
       } else if (firstTransit.waitSec > 0) {
-        countdownLabel = waitMin <= 1 ? '即將開出' : '約 $waitMin 分鐘後有車';
+        countdownLabel =
+            totalWaitFromNowMin <= 1 ? '即將開出' : '約 $totalWaitFromNowMin 分鐘後有車';
       }
     }
 
@@ -496,17 +510,22 @@ class ItineraryPresenter {
         final start = cursor;
         final end = start.add(Duration(seconds: leg.durationSec));
         cursor = end;
+        final prevLeg = i > 0 ? it.legs[i - 1] : null;
+        final nextLeg = i + 1 < it.legs.length ? it.legs[i + 1] : null;
         final transferLabel = (leg.isTransfer || leg.isMtrInterchange)
             ? formatTransferLabel(
                 isMtrInterchange: leg.isMtrInterchange,
                 isSameStopGroup: leg.isSameStopGroup,
                 fromStopId: leg.fromId,
                 toStopId: leg.toId,
+                walkMeters: leg.distanceMeters,
+                fromMode: prevLeg is TransitLeg ? prevLeg.mode : null,
+                toMode: nextLeg is TransitLeg ? nextLeg.mode : null,
               )
             : null;
-        final nextLeg = i + 1 < it.legs.length ? it.legs[i + 1] : null;
         final isTightWalk =
             leg.isTransfer && nextLeg is TransitLeg && isTightTransferWait(nextLeg.waitSec);
+        final elevGainM = leg.walkResult?.elevationGainM.round() ?? 0;
         legs.add(
           LegViewModel(
             isWalk: true,
@@ -519,7 +538,11 @@ class ItineraryPresenter {
             toStopName: ctx.stopNameZh(leg.toId, leg.toLabel),
             badgeLabel: '步行',
             directionLabel: '',
-            durationLabel: formatWalkSummary(leg.durationSec, leg.distanceMeters.round()),
+            durationLabel: formatWalkSummary(
+              leg.durationSec,
+              leg.distanceMeters.round(),
+              elevationGainM: elevGainM,
+            ),
             fareLabel: '',
             transferLabel: transferLabel,
             isTight: isTightWalk,
@@ -543,6 +566,9 @@ class ItineraryPresenter {
             isSameStopGroup: sameId,
             fromStopId: prevLeg.toStopUid,
             toStopId: tLeg.fromStopUid,
+            walkMeters: 0.0,
+            fromMode: prevLeg.mode,
+            toMode: tLeg.mode,
           );
           final waitClock = tLeg.boardClock != null
               ? tLeg.boardClock!.subtract(Duration(seconds: tLeg.waitSec))
@@ -635,18 +661,27 @@ class ItineraryPresenter {
             : (tLeg.disruptionWarnings.isNotEmpty || tLeg.disruptionDelaySec > 0
                 ? ServiceStatusTone.amber
                 : ServiceStatusTone.normal);
+        final trueFullFare = tLeg.routeFullFareCents ?? tLeg.adultFareCents;
         final sectionNote = _isSectionFareLeg(tLeg)
             ? formatSectionFareNote(
                 legFareCents: tLeg.fareCents,
-                fullRouteFareCents: tLeg.adultFareCents != null &&
+                fullRouteFareCents: trueFullFare != null &&
                         tLeg.fareCents != null &&
-                        tLeg.adultFareCents! > tLeg.fareCents!
-                    ? tLeg.adultFareCents
+                        trueFullFare > tLeg.fareCents!
+                    ? trueFullFare
                     : null,
               )
             : null;
         String? extraSlot =
             style.extraSlotBuilder?.call(tLeg, ctx.selectedFerryVariant);
+        if ((extraSlot == null || extraSlot.isEmpty) &&
+            tMode == TransitMode.ferry &&
+            (tLeg.ferryVariantCode != null || tLeg.ferryFareClass != null)) {
+          extraSlot = officialFerryVariantLabel(
+            variantCode: tLeg.ferryVariantCode ?? 'ORD',
+            fareClass: tLeg.ferryFareClass ?? 'STD',
+          );
+        }
         if ((tMode == TransitMode.mtr || tMode == TransitMode.ael) &&
             ctx.mtrExitsByStation.isNotEmpty &&
             ctx.resolveCoord != null) {

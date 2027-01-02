@@ -112,7 +112,7 @@ FirstLastInfo? selectFirstLastForDay(
       ? serviceDate.subtract(const Duration(days: 1))
       : serviceDate;
   final preferred = isHkPublicHolidayOrSunday(effDate)
-      ? const ['HOLIDAY', 'SUN', 'SUN_PH', 'SAT_SUN', 'WEEKDAY', 'WK', 'DAILY']
+      ? const ['HOLIDAY', 'SUN', 'SUNDAY', 'SUN_PH', 'SAT_SUN', 'WEEKDAY', 'WK', 'DAILY']
       : (effDate.weekday == DateTime.saturday
           ? const ['SAT', 'SATURDAY', 'SAT_SUN', 'WEEKDAY', 'WK', 'DAILY']
           : const ['WEEKDAY', 'WK', 'MF', 'DAILY']);

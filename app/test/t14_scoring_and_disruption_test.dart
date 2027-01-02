@@ -100,10 +100,10 @@ void main() {
     );
     final sameSys = res.itineraries.firstWhere((it) => it.transitLegs.last.routeCode == '2');
     final crossMode = res.itineraries.firstWhere((it) => it.transitLegs.last.routeCode == '3');
-    // Same wall-clock time; combined boarding+transfer is 300s (same-system: 180+120)
-    // vs 360s (cross-mode: 180+180, capped at 360s), so cross-mode pays +60s more.
+    // Same wall-clock time; tiered transfer penalty is 330s (same-stop same-mode)
+    // vs 570s (cross-mode: 480 + 90 buffer), so cross-mode pays +240s more.
     expect(sameSys.totalTimeSec, equals(crossMode.totalTimeSec));
-    expect(crossMode.rankingScoreSec - sameSys.rankingScoreSec, equals(60));
+    expect(crossMode.rankingScoreSec - sameSys.rankingScoreSec, equals(240));
     expect(res.itineraries.first.transitLegs.last.routeCode, '2');
   });
 
@@ -340,8 +340,12 @@ void main() {
     expect(fastIt.transitLegs.last.cautionBadges, isNot(contains('Low-freq xfer risk')));
 
     final waitDiff = slowIt.totalTimeSec - fastIt.totalTimeSec; // 600 - 450 = 150s
-    // PLAN-11 fare weight (+15s/HK$1): slow HK$10 (150s) vs fast HK$12 (180s) -> -30s.
-    expect(slowIt.rankingScoreSec - fastIt.rankingScoreSec, equals(waitDiff + 240 - 30));
+    // Unified weights: wait 1.5x (+75s extra on 150s waitDiff) + 240s low-freq penalty
+    // and fare 75s/HK$1: slow HK$10 vs fast HK$12 -> -150s.
+    expect(
+      slowIt.rankingScoreSec - fastIt.rankingScoreSec,
+      equals(waitDiff + (0.5 * waitDiff).round() + 240 - 150),
+    );
   });
 
   test('Duplicate disruption notice message text is not double-counted in scoring', () {

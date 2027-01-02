@@ -497,14 +497,20 @@ def load_gtfs_to_sqlite(
         if trip_id not in trip_info:
             continue
         info = trip_info[trip_id]
-        key = (info["route_uid"], info["service_id"], fr["start_time"].strip())
+        st_time = fr["start_time"].strip()
+        en_time = fr["end_time"].strip()
+        key = (info["route_uid"], info["service_id"], st_time)
         freq_rows[key] = (
             info["route_uid"],
             info["service_id"],
-            fr["start_time"].strip(),
-            fr["end_time"].strip(),
+            st_time,
+            en_time,
             int(fr["headway_secs"]),
         )
+        if st_time:
+            first_last_times[info["route_uid"]].append(st_time)
+        if en_time:
+            first_last_times[info["route_uid"]].append(en_time)
     conn.executemany(
         """
         INSERT OR REPLACE INTO frequency (route_uid, service_id, start_time, end_time, headway_sec)
@@ -513,12 +519,18 @@ def load_gtfs_to_sqlite(
         list(freq_rows.values()),
     )
 
-    # first_last (ALL day_type summary from fixture stop_times)
+    # first_last (ALL day_type summary from stop_times + frequencies)
+    def _gtfs_hms_key(t: str) -> tuple[int, str]:
+        parts = t.split(":")
+        if len(parts) == 3 and all(p.isdigit() for p in parts):
+            return (int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2]), t)
+        return (1 << 30, t)
+
     fl_rows: list[tuple[str, str, str, str]] = []
     for route_uid, times in first_last_times.items():
         if not times:
             continue
-        fl_rows.append((route_uid, "ALL", min(times), max(times)))
+        fl_rows.append((route_uid, "ALL", min(times, key=_gtfs_hms_key), max(times, key=_gtfs_hms_key)))
     conn.executemany(
         "INSERT OR REPLACE INTO first_last (route_uid, day_type, first_time, last_time) VALUES (?, ?, ?, ?)",
         fl_rows,

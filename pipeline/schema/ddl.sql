@@ -363,3 +363,26 @@ CREATE TABLE IF NOT EXISTS venue_entrance (
 CREATE INDEX IF NOT EXISTS idx_venue_entrance_name_zh ON venue_entrance(name_zh);
 CREATE INDEX IF NOT EXISTS idx_venue_entrance_coords ON venue_entrance(lat, lon);
 
+-- Optional additive offline HK building/estate label index (DDL v4 additive, Batch 3 #13 Option B).
+-- Populated from Tier-A CSDI / Lands Department GeoInfo/Building open data.
+-- Attribution: "Source: Government of HKSAR / CSDI Portal / Lands Department".
+-- v4-LKG safe via sqlite_master check.
+CREATE TABLE IF NOT EXISTS building_label (
+    label_id INTEGER PRIMARY KEY,
+    name_zh TEXT NOT NULL,
+    name_en TEXT,
+    lat REAL NOT NULL,
+    lon REAL NOT NULL,
+    category TEXT NOT NULL DEFAULT 'building',
+    priority INTEGER NOT NULL DEFAULT 1,
+    source_id TEXT NOT NULL DEFAULT 'csdi_building_label'
+);
+CREATE INDEX IF NOT EXISTS idx_building_label_priority ON building_label(priority DESC);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS building_label_rtree USING rtree(
+    id,
+    min_lat,
+    max_lat,
+    min_lon,
+    max_lon
+);

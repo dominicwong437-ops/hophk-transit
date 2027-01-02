@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:hophk_transit/routing/journey_router.dart';
 import 'package:hophk_transit/routing/routing_graph.dart';
 import 'package:hophk_transit/routing/routing_models.dart';
+import 'package:hophk_transit/routing/walk_model.dart';
 import 'package:hophk_transit/ui/theme/hophk_theme.dart';
 import 'package:hophk_transit/ui/widgets/itinerary_card.dart';
 
@@ -203,16 +204,27 @@ void main() {
       }
 
       const cfg = RoutingConfig();
-      // Expected score with 0 short-ride penalty = totalTimeSec + 180 + round(fare * 15)
+      int expectedBaseCost(JourneyItinerary it, double fareHkd) {
+        final waitSec = it.transitLegs.fold<int>(0, (s, l) => s + l.waitSec);
+        final walkExtra = it.legs.whereType<WalkLeg>().fold<int>(
+              0,
+              (s, l) => s + piecewiseWalkPenaltySec(l.durationSec),
+            );
+        return it.totalTimeSec +
+            150 +
+            (0.5 * waitSec).round() +
+            (fareHkd * 75).round() +
+            walkExtra;
+      }
       final rFeeder = JourneyRouter(makeGraph('GMB:1:O:1', 'GMB', '1', 'gmb', fA, fB, 500), defaultConfig: cfg)
           .plan(_query(fA, fB, DateTime(2026, 12, 30, 12, 0)));
       final fIt = rFeeder.itineraries.firstWhere((it) => it.transitLegs.isNotEmpty);
-      expect(fIt.generalizedCostSec, equals(fIt.totalTimeSec + 180 + (5 * 15)));
+      expect(fIt.generalizedCostSec, equals(expectedBaseCost(fIt, 5.0)));
 
       final rHighway = JourneyRouter(makeGraph('KMB:960:O:1', 'KMB', '960', 'bus', hA, hB, 2280), defaultConfig: cfg)
           .plan(_query(hA, hB, DateTime(2026, 12, 30, 12, 0)));
       final hIt = rHighway.itineraries.firstWhere((it) => it.transitLegs.isNotEmpty);
-      expect(hIt.generalizedCostSec, equals(hIt.totalTimeSec + 180 + (22.8 * 15).round()));
+      expect(hIt.generalizedCostSec, equals(expectedBaseCost(hIt, 22.8)));
 
       // Steep slope pushes 565m effective walk > 9 min -> 0 short-ride penalty
       const steepCfg = RoutingConfig(slopeFactor: 1.8);
@@ -220,7 +232,7 @@ void main() {
           .plan(_query(sA, sB, DateTime(2026, 12, 30, 12, 0)));
       final sIt = [...rSteep.itineraries, ...rSteep.fallbackItineraries]
           .firstWhere((it) => it.transitLegs.isNotEmpty);
-      expect(sIt.generalizedCostSec, equals(sIt.totalTimeSec + 180 + (5 * 15)));
+      expect(sIt.generalizedCostSec, equals(expectedBaseCost(sIt, 5.0)));
     });
 
     test('fallback pool drops >2x-fare not-faster chains and dedupes min-5 backfill by route sequence', () {

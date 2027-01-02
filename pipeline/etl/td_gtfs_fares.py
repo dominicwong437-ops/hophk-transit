@@ -71,12 +71,21 @@ def _mtr_bus_base_codes(route_code: str) -> list[str]:
 
 def _load_gtfs_stop_sequences_by_rb(
     gtfs_en_dir: Path,
+    *,
+    target_max_seq_by_rb: dict[tuple[str, str], int] | None = None,
+    fare_rule_stop_ids_by_rb: dict[tuple[str, str], dict[int, str]] | None = None,
 ) -> dict[tuple[str, str], dict[int, tuple[float, float]]]:
-    """Load canonical `(route_id, bound_seq) -> {gtfs_seq: (lat, lon)}` from GTFS files."""
+    """Load canonical `(route_id, bound_seq) -> {gtfs_seq: (lat, lon)}` from GTFS files.
+
+    Picks the representative trip per `(route_id, bound_seq)` whose stop count best
+    matches `target_max_seq_by_rb` (never blindly taking the first trip in trips.txt,
+    which is often a short-working departure), and overlays exact `fare_rules.txt`
+    `origin_id`/`destination_id` coordinates whenever present.
+    """
     stops_path = gtfs_en_dir / "stops.txt"
     trips_path = gtfs_en_dir / "trips.txt"
     st_path = gtfs_en_dir / "stop_times.txt"
-    if not (stops_path.exists() and trips_path.exists() and st_path.exists()):
+    if not stops_path.exists():
         return {}
 
     stop_coords: dict[str, tuple[float, float]] = {}
@@ -91,44 +100,81 @@ def _load_gtfs_stop_sequences_by_rb(
             if sid and math.isfinite(lat) and math.isfinite(lon):
                 stop_coords[sid] = (lat, lon)
 
-    rep_trip_by_rb: dict[tuple[str, str], str] = {}
-    trip_to_rb: dict[str, tuple[str, str]] = {}
-    with trips_path.open(encoding="utf-8-sig", newline="") as f:
-        for row in csv.DictReader(f):
-            rid = (row.get("route_id") or "").strip()
-            tid = (row.get("trip_id") or "").strip()
-            did = (row.get("direction_id") or "").strip()
-            if did in ("0", "1"):
-                bseq = "1" if did == "0" else "2"
-            else:
-                parts = tid.split("-")
-                bseq = parts[1] if len(parts) >= 2 and parts[0] == rid and parts[1] in ("1", "2") else ""
-            if not rid or not tid or bseq not in ("1", "2"):
-                continue
-            rb = (rid, bseq)
-            if rb not in rep_trip_by_rb:
-                rep_trip_by_rb[rb] = tid
-                trip_to_rb[tid] = rb
-
     seq_coords: dict[tuple[str, str], dict[int, tuple[float, float]]] = collections.defaultdict(dict)
-    if not trip_to_rb:
-        return {}
-    with st_path.open(encoding="utf-8-sig", newline="") as f:
-        for row in csv.DictReader(f):
-            tid = (row.get("trip_id") or "").strip()
-            rb = trip_to_rb.get(tid)
-            if rb is None:
+
+    if trips_path.exists() and st_path.exists():
+        trip_to_rb: dict[str, tuple[str, str]] = {}
+        with trips_path.open(encoding="utf-8-sig", newline="") as f:
+            for row in csv.DictReader(f):
+                rid = (row.get("route_id") or "").strip()
+                tid = (row.get("trip_id") or "").strip()
+                did = (row.get("direction_id") or "").strip()
+                if did in ("0", "1"):
+                    bseq = "1" if did == "0" else "2"
+                else:
+                    parts = tid.split("-")
+                    bseq = parts[1] if len(parts) >= 2 and parts[0] == rid and parts[1] in ("1", "2") else ""
+                if not rid or not tid or bseq not in ("1", "2"):
+                    continue
+                trip_to_rb[tid] = (rid, bseq)
+
+        # Pass 1: count stops per trip_id to choose the mainline trip per (rid, bseq).
+        trip_max_seq: dict[str, int] = {}
+        trip_stop_cnt: dict[str, int] = collections.Counter()
+        with st_path.open(encoding="utf-8-sig", newline="") as f:
+            for row in csv.DictReader(f):
+                tid = (row.get("trip_id") or "").strip()
+                if tid not in trip_to_rb:
+                    continue
+                try:
+                    seq = int((row.get("stop_sequence") or "").strip())
+                except ValueError:
+                    continue
+                if seq >= 1:
+                    trip_stop_cnt[tid] += 1
+                    if seq > trip_max_seq.get(tid, 0):
+                        trip_max_seq[tid] = seq
+
+        best_trip_by_rb: dict[tuple[str, str], tuple[int, int, str]] = {}
+        for tid, rb in trip_to_rb.items():
+            cnt = trip_stop_cnt.get(tid, 0)
+            mseq = trip_max_seq.get(tid, 0)
+            if cnt <= 0:
                 continue
-            sid = (row.get("stop_id") or "").strip()
-            coord = stop_coords.get(sid)
-            if coord is None:
-                continue
-            try:
-                seq = int((row.get("stop_sequence") or "").strip())
-            except ValueError:
-                continue
-            if seq >= 1:
-                seq_coords[rb][seq] = coord
+            target = (target_max_seq_by_rb or {}).get(rb)
+            diff = abs(mseq - target) if target else 0
+            score = (diff, -mseq, tid)
+            prev = best_trip_by_rb.get(rb)
+            if prev is None or score < prev:
+                best_trip_by_rb[rb] = score
+
+        selected_trips = {val[2]: rb for rb, val in best_trip_by_rb.items()}
+        if selected_trips:
+            with st_path.open(encoding="utf-8-sig", newline="") as f:
+                for row in csv.DictReader(f):
+                    tid = (row.get("trip_id") or "").strip()
+                    rb = selected_trips.get(tid)
+                    if rb is None:
+                        continue
+                    sid = (row.get("stop_id") or "").strip()
+                    coord = stop_coords.get(sid)
+                    if coord is None:
+                        continue
+                    try:
+                        seq = int((row.get("stop_sequence") or "").strip())
+                    except ValueError:
+                        continue
+                    if seq >= 1:
+                        seq_coords[rb][seq] = coord
+
+    # Overlay exact stop_id coordinates directly from fare_rules.txt (origin_id/destination_id).
+    if fare_rule_stop_ids_by_rb:
+        for rb, seq_sids in fare_rule_stop_ids_by_rb.items():
+            for seq, sid in seq_sids.items():
+                coord = stop_coords.get(sid)
+                if coord is not None:
+                    seq_coords[rb][seq] = coord
+
     return dict(seq_coords)
 
 
@@ -138,6 +184,8 @@ def _load_gtfs_fares_with_two_way(
     dict[tuple[str, str], list[tuple[int, int]]],
     dict[tuple[str, str], list[tuple[int, int, int]]],
     dict[str, int],
+    dict[tuple[str, str], int],
+    dict[tuple[str, str], dict[int, str]],
 ]:
     """Parse TD GTFS fares into one-way boarding stages AND two-way short-hop stages."""
     fa_path = gtfs_en_dir / "fare_attributes.txt"
@@ -149,7 +197,7 @@ def _load_gtfs_fares_with_two_way(
             "fare_rules_skipped": 0,
             "compressed_stages": 0,
             "two_way_stages": 0,
-        }
+        }, {}, {}
 
     prices: dict[str, int] = {}
     with fa_path.open(encoding="utf-8-sig", newline="") as f:
@@ -169,6 +217,7 @@ def _load_gtfs_fares_with_two_way(
     boarding_max: dict[tuple[str, str, int], int] = {}
     pair_fares: dict[tuple[str, str], list[tuple[int, int, int]]] = collections.defaultdict(list)
     max_to_by_rb: dict[tuple[str, str], int] = {}
+    rule_stop_ids_by_rb: dict[tuple[str, str], dict[int, str]] = collections.defaultdict(dict)
     ok = 0
     skipped = 0
     with fr_path.open(encoding="utf-8-sig", newline="") as f:
@@ -200,6 +249,12 @@ def _load_gtfs_fares_with_two_way(
             pair_fares[rb].append((fseq, tseq, cents))
             if tseq > max_to_by_rb.get(rb, 0):
                 max_to_by_rb[rb] = tseq
+            orig_sid = (row.get("origin_id") or "").strip()
+            dest_sid = (row.get("destination_id") or "").strip()
+            if orig_sid and fseq not in rule_stop_ids_by_rb[rb]:
+                rule_stop_ids_by_rb[rb][fseq] = orig_sid
+            if dest_sid and tseq not in rule_stop_ids_by_rb[rb]:
+                rule_stop_ids_by_rb[rb][tseq] = dest_sid
             ok += 1
 
     by_rb: dict[tuple[str, str], list[tuple[int, int]]] = collections.defaultdict(list)
@@ -225,7 +280,6 @@ def _load_gtfs_fares_with_two_way(
         max_to = max_to_by_rb.get(rb, 0)
         if max_to <= 1:
             continue
-        # For each (from_seq, cents) cheaper than boarding_max, record max reachable to_seq.
         cheaper_max_to: dict[tuple[int, int], int] = {}
         for fseq, tseq, cents in pairs:
             if tseq >= max_to:
@@ -237,14 +291,12 @@ def _load_gtfs_fares_with_two_way(
                     cheaper_max_to[k] = tseq
         if not cheaper_max_to:
             continue
-        # Collapse consecutive from_seq sharing identical (to_seq, cents) to keep table compact.
         by_to_cents: dict[tuple[int, int], list[int]] = collections.defaultdict(list)
         for (fseq, cents), max_t in cheaper_max_to.items():
             by_to_cents[(max_t, cents)].append(fseq)
         tw_list: list[tuple[int, int, int]] = []
         for (max_t, cents), fseqs in sorted(by_to_cents.items()):
             fseqs.sort()
-            # Minimal from_seq covers any boarding >= from_seq up to max_t when identical price holds.
             tw_list.append((fseqs[0], max_t, cents))
         if tw_list:
             tw_list.sort()
@@ -257,7 +309,7 @@ def _load_gtfs_fares_with_two_way(
         "fare_rules_skipped": skipped,
         "compressed_stages": total_stages,
         "two_way_stages": total_two_way,
-    }
+    }, max_to_by_rb, dict(rule_stop_ids_by_rb)
 
 
 def load_compressed_td_gtfs_fares(
@@ -270,7 +322,7 @@ def load_compressed_td_gtfs_fares(
         `(from_seq, fare_full_cents)` where consecutive identical fares are merged.
       - `stats`: parse metrics (`fare_attributes_valid`, `fare_rules_ok`, `fare_rules_skipped`).
     """
-    compressed_by_rb, _, stats = _load_gtfs_fares_with_two_way(gtfs_en_dir)
+    compressed_by_rb, _, stats, _, _ = _load_gtfs_fares_with_two_way(gtfs_en_dir)
     return compressed_by_rb, stats
 
 
@@ -281,7 +333,7 @@ def _resolve_aligned_bound_seq(
     compressed_by_rb: dict[tuple[str, str], list[tuple[int, int]]],
     gtfs_seq_coords: dict[tuple[str, str], dict[int, tuple[float, float]]],
 ) -> str | None:
-    """Resolve GTFS `bound_seq` ('1'/'2') using endpoint coordinates to handle inverted O/I."""
+    """Resolve GTFS `bound_seq` ('1'/'2') using endpoint and corridor-direction coordinates."""
     want = _bound_seq_for_bound(bound)
     alt = "2" if want == "1" else "1"
     has_want = (gid, want) in compressed_by_rb
@@ -300,18 +352,52 @@ def _resolve_aligned_bound_seq(
             op_end[0], op_end[1], g_end[0], g_end[1]
         )
 
+    def _corridor_progression_score(bseq: str) -> float | None:
+        """Compare directional alignment for short-working/special departures whose termini differ."""
+        gcoords = gtfs_seq_coords.get((gid, bseq))
+        if not gcoords or len(op_stops) < 3:
+            return None
+        g_items = sorted(gcoords.items())
+        if len(g_items) < 3:
+            return None
+        idxs = sorted({0, len(op_stops) // 4, len(op_stops) // 2, (3 * len(op_stops)) // 4, len(op_stops) - 1})
+        matched_gseqs: list[int] = []
+        total_d = 0.0
+        for idx in idxs:
+            _, olat, olon = op_stops[idx]
+            best_d = 1e9
+            best_gs = g_items[0][0]
+            for gs, (glat, glon) in g_items:
+                d = _haversine_m(olat, olon, glat, glon)
+                if d < best_d:
+                    best_d = d
+                    best_gs = gs
+            total_d += best_d
+            matched_gseqs.append(best_gs)
+        forward_steps = sum(1 for a, b in zip(matched_gseqs, matched_gseqs[1:]) if b > a)
+        backward_steps = sum(1 for a, b in zip(matched_gseqs, matched_gseqs[1:]) if b < a)
+        dir_penalty = 0.0 if forward_steps >= backward_steps else 3000.0
+        return (total_d / len(idxs)) + dir_penalty
+
     if has_want and has_alt:
         d_want = _endpoint_dist(want)
         d_alt = _endpoint_dist(alt)
         if d_want is not None and d_alt is not None and d_alt + 400.0 < d_want and d_alt <= 2500.0:
             return alt
+        if d_want is not None and d_want > 2500.0:
+            c_want = _corridor_progression_score(want)
+            c_alt = _corridor_progression_score(alt)
+            if c_want is not None and c_alt is not None and c_alt + 350.0 < c_want and c_alt <= 800.0:
+                return alt
         return want
     if has_want:
         return want
     if has_alt:
-        # Only use alt bound if endpoint coordinates prove this operator route actually runs alt direction.
         d_alt = _endpoint_dist(alt)
         if d_alt is not None and d_alt <= 1500.0:
+            return alt
+        c_alt = _corridor_progression_score(alt)
+        if c_alt is not None and c_alt <= 600.0:
             return alt
     return None
 
@@ -323,32 +409,42 @@ def _align_gtfs_seq_to_operator(
     *,
     max_seq: int,
     min_op_seq: int = 1,
+    gtfs_max_seq: int | None = None,
 ) -> int:
-    """Align a GTFS stop_sequence to operator route_stop.seq via nearest stop within 300m."""
+    """Align a GTFS stop_sequence to operator route_stop.seq via nearest stop with seq-delta tie-break."""
     if gtfs_seq <= 1:
         return 1
     if not gtfs_coords or not op_stops:
-        return min(gtfs_seq, max_seq)
+        return max(min_op_seq, min(gtfs_seq, max_seq))
+    max_gseq = gtfs_max_seq or (max(gtfs_coords.keys()) if gtfs_coords else max_seq)
+    expected_seq = (
+        int(round(1 + (gtfs_seq - 1) * (max_seq - 1) / max(1, max_gseq - 1)))
+        if max_gseq > 1 and max_seq > 1
+        else min(gtfs_seq, max_seq)
+    )
+    expected_seq = max(min_op_seq, min(expected_seq, max_seq))
+
     coord = gtfs_coords.get(gtfs_seq)
     if coord is None:
-        return min(gtfs_seq, max_seq)
-    # If stop counts match exactly and the same-index stop is within 180m, keep fast exact seq.
+        return expected_seq
     if len(op_stops) == len(gtfs_coords) and 1 <= gtfs_seq <= len(op_stops):
         same = op_stops[gtfs_seq - 1]
-        if same[0] == gtfs_seq and _haversine_m(coord[0], coord[1], same[1], same[2]) <= 180.0:
+        if same[0] == gtfs_seq and same[0] >= min_op_seq and _haversine_m(coord[0], coord[1], same[1], same[2]) <= 180.0:
             return gtfs_seq
     best_seq: int | None = None
-    best_d = 300.0
+    best_score = 1e9
     for oseq, olat, olon in op_stops:
         if oseq < min_op_seq:
             continue
         d = _haversine_m(coord[0], coord[1], olat, olon)
-        if d <= best_d:
-            best_d = d
-            best_seq = oseq
+        if d <= 300.0:
+            score = d + abs(oseq - expected_seq) * 18.0
+            if score < best_score:
+                best_score = score
+                best_seq = oseq
     if best_seq is not None:
         return best_seq
-    return min(gtfs_seq, max_seq)
+    return expected_seq
 
 
 def apply_td_gtfs_fares_to_sqlite(
@@ -358,7 +454,9 @@ def apply_td_gtfs_fares_to_sqlite(
     include_mtr_bus_from_lrt_feeder: bool = True,
 ) -> dict[str, Any]:
     """Populate compact `fare_stage` rows for bus/GMB/LRTFeeder (and MTR_BUS via LRTFeeder)."""
-    compressed_by_rb, two_way_by_rb, parse_stats = _load_gtfs_fares_with_two_way(gtfs_en_dir)
+    compressed_by_rb, two_way_by_rb, parse_stats, max_to_by_rb, rule_stop_ids_by_rb = (
+        _load_gtfs_fares_with_two_way(gtfs_en_dir)
+    )
     if not compressed_by_rb:
         return {
             "parse_stats": parse_stats,
@@ -366,7 +464,11 @@ def apply_td_gtfs_fares_to_sqlite(
             "by_operator": {},
             "exceptions": {},
         }
-    gtfs_seq_coords = _load_gtfs_stop_sequences_by_rb(gtfs_en_dir)
+    gtfs_seq_coords = _load_gtfs_stop_sequences_by_rb(
+        gtfs_en_dir,
+        target_max_seq_by_rb=max_to_by_rb,
+        fare_rule_stop_ids_by_rb=rule_stop_ids_by_rb,
+    )
 
     target_ops = tuple(sorted(BUS_GMB_TARGET_OPERATORS))
     placeholders = ",".join("?" for _ in target_ops)
@@ -443,6 +545,7 @@ def apply_td_gtfs_fares_to_sqlite(
 
         stages = compressed_by_rb[(str(gid), bseq)]
         gcoords = gtfs_seq_coords.get((str(gid), bseq))
+        g_max_seq = max_to_by_rb.get((str(gid), bseq))
         clamped_max = max(max_seq, stages[-1][0]) if not gcoords else max_seq
         routes_to_clear.append(uid)
 
@@ -455,6 +558,7 @@ def apply_td_gtfs_fares_to_sqlite(
                 op_stops,
                 max_seq=clamped_max,
                 min_op_seq=last_aligned,
+                gtfs_max_seq=g_max_seq,
             )
             if aseq > clamped_max:
                 continue
@@ -474,8 +578,12 @@ def apply_td_gtfs_fares_to_sqlite(
         # Also insert aligned two-way section fares (to_seq < clamped_max).
         tw_count = 0
         for fseq, tseq, cents in two_way_by_rb.get((str(gid), bseq), ()):
-            af = _align_gtfs_seq_to_operator(fseq, gcoords, op_stops, max_seq=clamped_max)
-            at = _align_gtfs_seq_to_operator(tseq, gcoords, op_stops, max_seq=clamped_max, min_op_seq=af)
+            af = _align_gtfs_seq_to_operator(
+                fseq, gcoords, op_stops, max_seq=clamped_max, gtfs_max_seq=g_max_seq
+            )
+            at = _align_gtfs_seq_to_operator(
+                tseq, gcoords, op_stops, max_seq=clamped_max, min_op_seq=af, gtfs_max_seq=g_max_seq
+            )
             if 1 <= af <= at < clamped_max:
                 rows_to_insert.append(
                     (uid, af, at, "ALL", cents, None, SOURCE_ID, None, None)

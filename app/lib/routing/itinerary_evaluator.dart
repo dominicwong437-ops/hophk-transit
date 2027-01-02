@@ -12,35 +12,56 @@
 import 'dart:math' as math;
 
 import 'routing_models.dart';
+import 'schedule_and_fare.dart';
+import 'walk_model.dart';
 
 /// Shared cost weights (seconds-equivalent) used by BOTH search and ranking.
 class RoutingCostWeights {
   const RoutingCostWeights({
-    this.boardingInconvenienceSec = 180,
-    this.sameSystemTransferPenaltySec = 120,
-    this.crossModeTransferPenaltySec = 180,
-    this.maxBoardingPlusTransferPenaltySec = 360,
-    this.fareWeightSecPerDollar = 15,
+    this.boardingInconvenienceSec = 150,
+    this.waitTimeWeight = 1.5,
+    this.mtrTransferPenaltySec = 210,
+    this.sameSystemTransferPenaltySec = 330,
+    this.crossModeTransferPenaltySec = 480,
+    this.crossStreetTransferBufferSec = 90,
+    this.maxBoardingPlusTransferPenaltySec = 660,
+    this.fareWeightSecPerDollar = 75,
     this.walkScoreWeight = 1.5,
+    this.badWeather = false,
+    this.elderly = false,
   });
 
-  factory RoutingCostWeights.fromConfig(RoutingConfig c) => RoutingCostWeights(
+  factory RoutingCostWeights.fromConfig(
+    RoutingConfig c, {
+    bool elderly = false,
+  }) =>
+      RoutingCostWeights(
         boardingInconvenienceSec: c.boardingInconvenienceSec,
+        waitTimeWeight: c.waitTimeWeight,
+        mtrTransferPenaltySec: c.mtrTransferPenaltySec,
         sameSystemTransferPenaltySec: c.sameSystemTransferPenaltySec,
         crossModeTransferPenaltySec: c.crossModeTransferPenaltySec,
+        crossStreetTransferBufferSec: c.crossStreetTransferBufferSec,
         maxBoardingPlusTransferPenaltySec: c.maxBoardingPlusTransferPenaltySec,
         fareWeightSecPerDollar: c.fareWeightSecPerDollar,
         walkScoreWeight: c.walkScoreWeight,
+        badWeather: c.badWeather,
+        elderly: elderly,
       );
 
   static const RoutingCostWeights defaults = RoutingCostWeights();
 
   final int boardingInconvenienceSec;
+  final double waitTimeWeight;
+  final int mtrTransferPenaltySec;
   final int sameSystemTransferPenaltySec;
   final int crossModeTransferPenaltySec;
+  final int crossStreetTransferBufferSec;
   final int maxBoardingPlusTransferPenaltySec;
   final int fareWeightSecPerDollar;
   final double walkScoreWeight;
+  final bool badWeather;
+  final bool elderly;
 }
 
 /// A leg before evaluation. Times/fares on the wrapped legs are inputs, not final.
@@ -173,7 +194,9 @@ class ItineraryEvaluator {
     var transitIdx = 0;
     var waitUnknown = false;
     var penalty = 0;
+    var piecewiseWalkExtra = 0;
     TransitLeg? prevTransit;
+    WalkLeg? pendingTransferWalk;
 
     for (final d in legs) {
       switch (d) {
@@ -184,8 +207,14 @@ class ItineraryEvaluator {
           if (leg.walkResult != null && leg.walkResult!.climbPenaltySec > 0) {
             penalty += leg.walkResult!.climbPenaltySec;
           }
+          piecewiseWalkExtra += piecewiseWalkPenaltySec(
+            leg.durationSec,
+            badWeather: ctx.weights.badWeather,
+            isElderly: ctx.weights.elderly,
+          );
           if (leg.isTransfer) {
             transferWalkSec += leg.durationSec;
+            pendingTransferWalk = leg;
           } else {
             walkSec += leg.durationSec;
           }
@@ -223,7 +252,13 @@ class ItineraryEvaluator {
           rideSec += ride;
           clock = alight;
           penalty += d.extraPenaltySec;
-          penalty += _boardingPenalty(ctx.weights, prevTransit, leg);
+          penalty += _boardingPenalty(
+            ctx.weights,
+            prevTransit,
+            leg,
+            transferWalk: pendingTransferWalk,
+          );
+          pendingTransferWalk = null;
           prevTransit = leg;
           transitIdx++;
       }
@@ -242,14 +277,30 @@ class ItineraryEvaluator {
         : (transitLegs.any((l) => l.fareCents != null) ? FareStatus.partial : FareStatus.unknown);
 
     var cost = totalTimeSec + penalty;
-    if (totalFare != null) {
-      cost += ((totalFare / 100.0) * ctx.weights.fareWeightSecPerDollar).round();
+    // Wait-time discomfort weighting (default 1.5x -> +0.5x on top of wall-clock wait).
+    if (waitSec > 0 && ctx.weights.waitTimeWeight != 1.0) {
+      cost += ((ctx.weights.waitTimeWeight - 1.0) * waitSec).round();
     }
-    final allWalk = walkSec + transferWalkSec;
-    if (allWalk > 0 && ctx.weights.walkScoreWeight != 1.0) {
-      cost += ((ctx.weights.walkScoreWeight - 1.0) * allWalk).round();
+    // Effective fare weighting (unknown legs NEVER treated as $0 in generalized cost!).
+    int costFareCents = 0;
+    for (final l in transitLegs) {
+      if (l.fareCents != null) {
+        costFareCents += l.fareCents!;
+      } else {
+        costFareCents += estimateUnknownFareCents(
+          mode: l.mode,
+          operatorCode: l.operatorCode,
+          rideDistanceMeters: l.rideDistanceMeters ?? 3000.0,
+        );
+      }
     }
+    if (costFareCents > 0 && ctx.weights.fareWeightSecPerDollar > 0) {
+      cost += ((costFareCents / 100.0) * ctx.weights.fareWeightSecPerDollar).round();
+    }
+    // Piecewise nonlinear walking discomfort penalty (0-5m: 1.2x, 5-12m: 1.8x, >12m: 3.4x).
+    cost += piecewiseWalkExtra;
 
+    final allWalk = walkSec + transferWalkSec;
     final it = JourneyItinerary(
       legs: built,
       totalTimeSec: totalTimeSec,
@@ -285,12 +336,30 @@ class ItineraryEvaluator {
     return it;
   }
 
-  static int _boardingPenalty(RoutingCostWeights w, TransitLeg? prev, TransitLeg cur) {
+  static int _boardingPenalty(
+    RoutingCostWeights w,
+    TransitLeg? prev,
+    TransitLeg cur, {
+    WalkLeg? transferWalk,
+  }) {
     if (prev == null) return w.boardingInconvenienceSec;
-    final same = prev.mode.toLowerCase() == cur.mode.toLowerCase() &&
-        prev.operatorCode.toUpperCase() == cur.operatorCode.toUpperCase();
-    final x = same ? w.sameSystemTransferPenaltySec : w.crossModeTransferPenaltySec;
-    return math.min(w.maxBoardingPlusTransferPenaltySec, w.boardingInconvenienceSec + x);
+    final pm = prev.mode.toLowerCase();
+    final cm = cur.mode.toLowerCase();
+    final pop = prev.operatorCode.toUpperCase();
+    final cop = cur.operatorCode.toUpperCase();
+    final bothMtr = (pop == 'MTR' || pop == 'AEL') && (cop == 'MTR' || cop == 'AEL');
+    if (bothMtr) {
+      return math.min(w.maxBoardingPlusTransferPenaltySec, w.mtrTransferPenaltySec);
+    }
+    final isSameStop = transferWalk == null || transferWalk.distanceMeters <= 40.0;
+    final sameMode = pm == cm;
+    if (isSameStop && sameMode) {
+      return math.min(w.maxBoardingPlusTransferPenaltySec, w.sameSystemTransferPenaltySec);
+    }
+    return math.min(
+      w.maxBoardingPlusTransferPenaltySec,
+      w.crossModeTransferPenaltySec + w.crossStreetTransferBufferSec,
+    );
   }
 
   static String _signature(List<JourneyLeg> legs) => legs

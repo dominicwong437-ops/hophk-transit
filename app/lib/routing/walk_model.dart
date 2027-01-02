@@ -39,20 +39,63 @@ double toblerSlopeFactor(double gradient, {bool isElderly = false}) {
 }
 
 /// Progressive super-linear discomfort penalty (seconds-equivalent for generalized
-/// routing cost) as total uphill elevation gain increases (Issue #12).
+/// routing cost) as total uphill elevation gain increases (Batch 3 #5/#8).
 ///
-/// At a fixed gradient (e.g. 10 deg), climbing higher (`elevationGainM` larger)
-/// incurs a strictly higher penalty per meter (`k * Δh^1.5`), capturing fatigue
-/// without distorting the displayed physical walk clock.
+/// Triggered above 10 m uphill climb (`k * Δh^1.5`, adult `k = 1.8`, elderly/JoyYou
+/// doubled `k = 3.6`), with an additional steep-gradient multiplier when average slope
+/// exceeds 6%. Never distorts the displayed physical walk clock.
 int elevationClimbDiscomfortPenaltySec(
   double elevationGainMeters, {
   bool isElderly = false,
+  double? runMeters,
 }) {
-  if (!elevationGainMeters.isFinite || elevationGainMeters <= 5.0) return 0;
-  final effectiveGain = elevationGainMeters - 5.0;
-  final k = isElderly ? 1.8 : 0.9;
-  final raw = k * math.pow(effectiveGain, 1.5);
-  return raw.round().clamp(0, isElderly ? 2400 : 1200);
+  if (!elevationGainMeters.isFinite || elevationGainMeters <= 10.0) return 0;
+  final k = isElderly ? 3.6 : 1.8;
+  var steepMult = 1.0;
+  if (runMeters != null && runMeters >= 20.0) {
+    final g = elevationGainMeters / runMeters;
+    if (g > 0.06) {
+      steepMult = (1.0 + 4.0 * (g - 0.06)).clamp(1.0, 1.8);
+    }
+  }
+  final raw = k * math.pow(elevationGainMeters, 1.5) * steepMult;
+  return raw.round().clamp(0, isElderly ? 4200 : 2400);
+}
+
+/// Piecewise nonlinear generalized walk cost (seconds-equivalent) for a single walk leg:
+/// - `0–5 min`  (`0–300 s`): `1.2x` (encourages walking a little further for better trunk routes)
+/// - `5–12 min` (`300–720 s`): `1.8x` (reflects mounting fatigue)
+/// - `> 12 min` (`> 720 s`): `3.4x` (steeply penalizes 15–20+ min marches)
+/// Dynamically multiplied by `1.8x` under bad weather (rainstorm/typhoon) and `1.4x`
+/// under elderly/JoyYou mode.
+int piecewiseWalkCostSec(
+  int walkSec, {
+  bool badWeather = false,
+  bool isElderly = false,
+}) {
+  if (walkSec <= 0) return 0;
+  final b1 = math.min(walkSec, 300);
+  final b2 = math.max(0, math.min(walkSec, 720) - 300);
+  final b3 = math.max(0, walkSec - 720);
+  var weighted = b1 * 1.2 + b2 * 1.8 + b3 * 3.4;
+  if (badWeather) weighted *= 1.8;
+  if (isElderly) weighted *= 1.4;
+  return weighted.round();
+}
+
+/// Extra discomfort penalty above raw physical [walkSec] (i.e. `piecewiseWalkCostSec - walkSec`).
+int piecewiseWalkPenaltySec(
+  int walkSec, {
+  bool badWeather = false,
+  bool isElderly = false,
+}) {
+  if (walkSec <= 0) return 0;
+  final cost = piecewiseWalkCostSec(
+    walkSec,
+    badWeather: badWeather,
+    isElderly: isElderly,
+  );
+  return math.max(0, cost - walkSec);
 }
 
 /// Direction-aware walk calculator and cache.

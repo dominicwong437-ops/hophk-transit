@@ -234,6 +234,7 @@ class RouteDetail {
     this.firstLast = const [],
     this.frequencies = const [],
     this.sectionFares = const [],
+    this.twoWaySectionFares = const [],
     this.ferryVariants = const [],
     this.departures = const [],
   });
@@ -245,7 +246,12 @@ class RouteDetail {
   final int? maxFareCents;
   final List<FirstLastInfo> firstLast;
   final List<FrequencyInfo> frequencies;
+
+  /// One-way section fares (`to_seq >= max_seq`) used for per-stop boarding prices & dividers.
   final List<SectionFareInfo> sectionFares;
+
+  /// Explicit two-way short-span section fares (`to_seq < max_seq`, e.g. Octopus rebate).
+  final List<SectionFareInfo> twoWaySectionFares;
   final List<FerryVariantInfo> ferryVariants;
   final List<RouteDepartureInfo> departures;
 
@@ -257,6 +263,29 @@ class RouteDetail {
     }
     return '${fmt(minFareCents!)} – ${fmt(maxFareCents!)}';
   }
+}
+
+/// Offline Tier-A HK estate/building/landmark label for high-zoom map overlays (#13 Option B).
+class BuildingLabelInfo {
+  const BuildingLabelInfo({
+    required this.id,
+    required this.nameZh,
+    required this.nameEn,
+    required this.category,
+    required this.lat,
+    required this.lon,
+    required this.priority,
+  });
+
+  final int id;
+  final String nameZh;
+  final String nameEn;
+  final String category;
+  final double lat;
+  final double lon;
+  final int priority;
+
+  String get displayName => nameZh.isNotEmpty ? nameZh : nameEn;
 }
 
 class DatabaseVersionInfo {

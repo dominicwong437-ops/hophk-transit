@@ -20,8 +20,8 @@ void main() {
     expect(leg.alightClock, depart.add(const Duration(seconds: 1020)));
     expect(it.totalFareCents, 1000);
     expect(it.totalWalkSec, 480);
-    // 1200 + 180 boarding + 150 fare + 0.5*480 walk
-    expect(it.generalizedCostSec, 1770);
+    // Unified generalized cost: 1200 + 150 boarding + 0.5*120 wait + 75*10 fare + 0.2*480 piecewise walk = 2256
+    expect(it.generalizedCostSec, 2256);
     expect(ItineraryEvaluator.checkInvariants(it, departTime: depart, undiscountedCents: 1000), isEmpty);
   });
 

@@ -111,22 +111,28 @@ class PlannerSettings {
   const PlannerSettings({
     this.fareProfile = 'adult',
     this.departMode = 'now',
-    this.rankingMode = 'fastest',
+    this.rankingMode = 'recommended',
+    this.allowedModes,
   });
 
   final String fareProfile;
   final String departMode;
   final String rankingMode;
 
+  /// Null or empty means all transport modes are enabled (#12).
+  final List<String>? allowedModes;
+
   PlannerSettings copyWith({
     String? fareProfile,
     String? departMode,
     String? rankingMode,
+    List<String>? allowedModes,
   }) {
     return PlannerSettings(
       fareProfile: fareProfile ?? this.fareProfile,
       departMode: departMode ?? this.departMode,
       rankingMode: rankingMode ?? this.rankingMode,
+      allowedModes: allowedModes ?? this.allowedModes,
     );
   }
 
@@ -134,24 +140,54 @@ class PlannerSettings {
         'fareProfile': fareProfile,
         'departMode': departMode,
         'rankingMode': rankingMode,
+        if (allowedModes != null) 'allowedModes': allowedModes,
       };
 
-  factory PlannerSettings.fromJson(Map<Object?, Object?> raw) => PlannerSettings(
-        fareProfile: raw['fareProfile'] is String ? raw['fareProfile'] as String : 'adult',
-        departMode: raw['departMode'] is String ? raw['departMode'] as String : 'now',
-        rankingMode: raw['rankingMode'] is String ? raw['rankingMode'] as String : 'fastest',
+  factory PlannerSettings.fromJson(Map<Object?, Object?> raw) {
+    List<String>? modes;
+    final rawModes = raw['allowedModes'];
+    if (rawModes is List) {
+      final parsed = rawModes
+          .whereType<String>()
+          .map((s) => s.trim().toUpperCase())
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false);
+      if (parsed.isNotEmpty) modes = parsed;
+    }
+    return PlannerSettings(
+      fareProfile: raw['fareProfile'] is String ? raw['fareProfile'] as String : 'adult',
+      departMode: raw['departMode'] is String ? raw['departMode'] as String : 'now',
+      rankingMode: raw['rankingMode'] is String ? raw['rankingMode'] as String : 'recommended',
+      allowedModes: modes,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! PlannerSettings) return false;
+    if (fareProfile != other.fareProfile ||
+        departMode != other.departMode ||
+        rankingMode != other.rankingMode) {
+      return false;
+    }
+    final a = allowedModes;
+    final b = other.allowedModes;
+    if (a == null && b == null) return true;
+    if (a == null || b == null || a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        fareProfile,
+        departMode,
+        rankingMode,
+        allowedModes == null ? null : Object.hashAll(allowedModes!),
       );
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is PlannerSettings &&
-          fareProfile == other.fareProfile &&
-          departMode == other.departMode &&
-          rankingMode == other.rankingMode;
-
-  @override
-  int get hashCode => Object.hash(fareProfile, departMode, rankingMode);
 }
 
 class PlannerStateStore {

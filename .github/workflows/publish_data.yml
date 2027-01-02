@@ -295,12 +295,12 @@ jobs:
           try:
               fb_meta = fetch_csdi_geojson(
                   CSDI_FB_BUS_DATASET,
-                  fields="OBJECTID,ROUTE_ID,ROUTE_SEQ",
+                  fields="OBJECTID,ROUTE_ID,ROUTE_SEQ,ROUTE_NAMEE",
                   out_path=fb_out,
               )
               gmb_meta = fetch_csdi_geojson(
                   CSDI_GMB_DATASET,
-                  fields="OBJECTID,ROUTE_ID,ROUTE_SEQ",
+                  fields="OBJECTID,ROUTE_ID,ROUTE_SEQ,ROUTE_NAMEE",
                   out_path=gmb_out,
               )
               print(
@@ -324,6 +324,17 @@ jobs:
             rm -f /tmp/t10_build/csdi_fb_bus.geojson /tmp/t10_build/csdi_gmb.geojson
             echo "source=repo_seed" >> "$GITHUB_OUTPUT"
             echo "WARNING: Route-shape source selected: repo_seed (pipeline/data/route_shape_seed.json)"
+          fi
+
+      - name: Refresh Tier-A HK building label seed (best-effort; never blocks DB build)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if PYTHONPATH=. python3 pipeline/scripts/build_hk_building_labels.py \
+            --out pipeline/data/hk_building_labels_seed.json.gz; then
+            echo "INFO: Refreshed pipeline/data/hk_building_labels_seed.json.gz"
+          else
+            echo "WARNING: HK building label live refresh failed; continuing with existing seed if present." >&2
           fi
 
       - name: Build strict production SQLite DB (no --allow-quarantine)

@@ -8,7 +8,30 @@ const Set<String> excludedAgencies = {'DB', 'XB', 'PI', 'PTRAM'};
 
 /// Why an itinerary is shown de-prioritised or with a caution. Replaces the four boolean
 /// fallback pools (`isHigherFareFallback`, ...) which are kept only until Batch 1B.
-enum ItineraryTag { higherFare, walkRadius, disrupted, shortWalkDominated, detour, tight, waitUnknown }
+enum ItineraryTag { higherFare, walkRadius, disrupted, shortWalkDominated, detour, tight, waitUnknown, marginalTransfer }
+
+/// Canonical user-facing transport mode buckets matching RouteSearchScreen and Planner pills (#12).
+const List<String> kAllPlannerModes = <String>['BUS', 'MTR', 'GMB', 'LRT', 'TRAM', 'FERRY'];
+
+/// Maps a route's `(operatorCode, mode)` to one of the 6 canonical planner mode buckets:
+/// `BUS`, `MTR` (incl. `AEL`), `GMB`, `LRT`, `TRAM`, `FERRY`.
+String canonicalModeGroup(String operatorCode, String mode) {
+  final op = operatorCode.trim().toUpperCase();
+  final m = mode.trim().toLowerCase();
+  if (op == 'MTR' || op == 'AEL' || m == 'mtr' || m == 'ael' || m == 'rail') return 'MTR';
+  if (op == 'LRT' || m == 'lrt') return 'LRT';
+  if (op == 'GMB' || m == 'gmb' || m == 'minibus') return 'GMB';
+  if (op == 'TRAM' || m == 'tram') return 'TRAM';
+  if (op == 'FERRY' || m == 'ferry') return 'FERRY';
+  return 'BUS';
+}
+
+/// Returns `true` when [allowedModes] is null/empty (all modes enabled) or contains the
+/// route's canonical mode group.
+bool isRouteModeAllowed(String operatorCode, String mode, Set<String>? allowedModes) {
+  if (allowedModes == null || allowedModes.isEmpty) return true;
+  return allowedModes.contains(canonicalModeGroup(operatorCode, mode));
+}
 
 /// Search was cut short; the UI must say so instead of pretending no service exists.
 class TruncationInfo {
@@ -138,10 +161,11 @@ class RoutingConfig {
     this.walkSpeedMps = 1.2,
     this.slopeFactor = 1.0,
     this.badWeather = false,
-    this.badWeatherWalkFactor = 1.35,
-    this.maxAccessWalkMeters = 1000.0,
-    this.maxEgressWalkMeters = 1000.0,
-    this.maxTransferWalkMeters = 500.0,
+    this.badWeatherWalkFactor = 1.8,
+    this.maxAccessWalkMeters = 1100.0,
+    this.maxEgressWalkMeters = 1100.0,
+    this.maxTransferWalkMeters = 550.0,
+    this.maxTotalWalkMeters = 1800.0,
     this.sameGroupMinTransferSec = 60,
     this.defaultMtrInterchangeSec = 180,
     this.interchangeTable = defaultMtrInterchangeTable,
@@ -156,21 +180,24 @@ class RoutingConfig {
     this.requireScheduleWhenMissing = false,
     this.enforceDominance = true,
     this.isolateAelToAirportTrips = false,
-    this.dominantTimeRatio = 1.25,
+    this.dominantTimeRatio = 1.35,
     this.urbanDefault = true,
     this.inVehicleSpeedMpsByMode = defaultInVehicleSpeedMps,
     this.dwellSecPerStop = 20,
     this.boardingPenaltySec = 15,
-    this.boardingInconvenienceSec = 180,
-    this.sameSystemTransferPenaltySec = 120,
-    this.crossModeTransferPenaltySec = 180,
-    this.maxBoardingPlusTransferPenaltySec = 360,
+    this.boardingInconvenienceSec = 150,
+    this.waitTimeWeight = 1.5,
+    this.mtrTransferPenaltySec = 210,
+    this.sameSystemTransferPenaltySec = 330,
+    this.crossModeTransferPenaltySec = 480,
+    this.crossStreetTransferBufferSec = 90,
+    this.maxBoardingPlusTransferPenaltySec = 660,
     this.shortRideDistanceMeters = 650.0,
     this.shortRideMaxWalkMinutes = 9.0,
-    this.shortRidePenaltySec = 360,
+    this.shortRidePenaltySec = 420,
     this.shortRideHighFarePenaltySec = 480,
     this.shortRideHighFareCents = 1200,
-    this.fareWeightSecPerDollar = 15,
+    this.fareWeightSecPerDollar = 75,
     this.walkScoreWeight = 1.5,
     this.shortWalkDominanceMeters = 800.0,
     this.shortWalkMinSavingsSec = 240,
@@ -199,6 +226,7 @@ class RoutingConfig {
   final double maxAccessWalkMeters;
   final double maxEgressWalkMeters;
   final double maxTransferWalkMeters;
+  final double maxTotalWalkMeters;
 
   final int sameGroupMinTransferSec;
   final int defaultMtrInterchangeSec;
@@ -236,8 +264,11 @@ class RoutingConfig {
 
   /// Generalized ranking score penalties (NEVER distort displayed wall-clock `totalTimeSec`).
   final int boardingInconvenienceSec;
+  final double waitTimeWeight;
+  final int mtrTransferPenaltySec;
   final int sameSystemTransferPenaltySec;
   final int crossModeTransferPenaltySec;
+  final int crossStreetTransferBufferSec;
   final int maxBoardingPlusTransferPenaltySec;
   final double shortRideDistanceMeters;
   final double shortRideMaxWalkMinutes;
@@ -674,6 +705,7 @@ class TransitLeg extends JourneyLeg {
     required this.fareCents,
     required this.fareKnown,
     this.adultFareCents,
+    this.routeFullFareCents,
     this.fareSource = 'unknown',
     this.bbiAppliedCents = 0,
     this.bbiRuleId,
@@ -690,6 +722,7 @@ class TransitLeg extends JourneyLeg {
     this.disruptionDelaySec = 0,
     this.isSuspended = false,
     this.ferryVariantCode,
+    this.ferryFareClass,
     this.deluxeFareCents,
     this.deluxeConcessionExcluded = false,
     this.upperDeckFareCents,
@@ -720,6 +753,9 @@ class TransitLeg extends JourneyLeg {
 
   /// Underlying adult fare in HK cents before concession/BBI (null when unknown).
   final int? adultFareCents;
+
+  /// Full-route adult fare from origin (seq=1 to terminus) in HK cents (null when unknown).
+  final int? routeFullFareCents;
   final String fareSource;
   final int bbiAppliedCents;
   final String? bbiRuleId;
@@ -740,6 +776,7 @@ class TransitLeg extends JourneyLeg {
   final int disruptionDelaySec;
   final bool isSuspended;
   final String? ferryVariantCode;
+  final String? ferryFareClass;
   final int? deluxeFareCents;
   final bool deluxeConcessionExcluded;
   final int? upperDeckFareCents;
@@ -761,6 +798,9 @@ class TransitLeg extends JourneyLeg {
     int? fareCents,
     bool clearFare = false,
     bool? fareKnown,
+    int? adultFareCents,
+    int? routeFullFareCents,
+    String? fareSource,
     int? bbiAppliedCents,
     String? bbiRuleId,
     String? bbiSourceId,
@@ -771,6 +811,9 @@ class TransitLeg extends JourneyLeg {
     bool? headwayEstimated,
     int? headwaySec,
     int? peakCongestionSec,
+    String? ferryVariantCode,
+    String? ferryFareClass,
+    bool? deluxeConcessionExcluded,
     DateTime? boardClock,
     DateTime? alightClock,
   }) {
@@ -791,8 +834,9 @@ class TransitLeg extends JourneyLeg {
       inVehicleSec: inVehicleSec ?? this.inVehicleSec,
       fareCents: clearFare ? null : (fareCents ?? this.fareCents),
       fareKnown: clearFare ? false : (fareKnown ?? this.fareKnown),
-      adultFareCents: adultFareCents,
-      fareSource: fareSource,
+      adultFareCents: adultFareCents ?? this.adultFareCents,
+      routeFullFareCents: routeFullFareCents ?? this.routeFullFareCents,
+      fareSource: fareSource ?? this.fareSource,
       bbiAppliedCents: bbiAppliedCents ?? this.bbiAppliedCents,
       bbiRuleId: bbiRuleId ?? this.bbiRuleId,
       bbiSourceId: bbiSourceId ?? this.bbiSourceId,
@@ -807,9 +851,10 @@ class TransitLeg extends JourneyLeg {
       disruptionWarnings: disruptionWarnings,
       disruptionDelaySec: disruptionDelaySec,
       isSuspended: isSuspended,
-      ferryVariantCode: ferryVariantCode,
+      ferryVariantCode: ferryVariantCode ?? this.ferryVariantCode,
+      ferryFareClass: ferryFareClass ?? this.ferryFareClass,
       deluxeFareCents: deluxeFareCents,
-      deluxeConcessionExcluded: deluxeConcessionExcluded,
+      deluxeConcessionExcluded: deluxeConcessionExcluded ?? this.deluxeConcessionExcluded,
       upperDeckFareCents: upperDeckFareCents,
       rideDistanceMeters: rideDistanceMeters,
       boardClock: boardClock ?? this.boardClock,
@@ -937,6 +982,7 @@ class RoutingQuery {
     this.disruptionOverlay = const DisruptionOverlay.empty(),
     this.disruptionNow,
     this.bbiNowUtc,
+    this.allowedModes,
   });
 
   final VenueAnchor origin;
@@ -954,6 +1000,10 @@ class RoutingQuery {
 
   /// Optional reference UTC timestamp for fail-closed BBI `recheck_after`/effective window checks.
   final DateTime? bbiNowUtc;
+
+  /// Optional set of allowed canonical mode buckets (`BUS`, `MTR`, `GMB`, `LRT`, `TRAM`, `FERRY`).
+  /// Null or empty means all modes are allowed (#12).
+  final Set<String>? allowedModes;
 }
 
 class RoutingFerryVariant {

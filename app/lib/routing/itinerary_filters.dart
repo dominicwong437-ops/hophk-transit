@@ -31,12 +31,15 @@ List<JourneyItinerary> dedupeByRouteSequence(List<JourneyItinerary> items) {
   return [for (final k in order) best[k]!];
 }
 
-/// 2. Drop a k-leg transfer itinerary A (k >= 2) when some transit itinerary B with fewer
-/// transit legs (1 <= legs < k) has `B.time <= A.time + max(300 s, 15% of A.time)` AND
-/// `B.fare <= A.fare + HK$1` AND `B.totalWalkSec <= A.totalWalkSec + 300` (a fewer-leg option
-/// does not dominate a transfer if it forces > 5 min more walking).
-/// Fares must both be known; an unknown fare is never used to justify dropping.
-List<JourneyItinerary> dropMarginalTransfers(List<JourneyItinerary> items) {
+/// 2. Drop or soft-demote (`ItineraryTag.marginalTransfer`) a k-leg transfer itinerary A (k >= 2)
+/// when some transit itinerary B with fewer transit legs (1 <= legs < k) has
+/// `B.time <= A.time + max(300 s, 15% of A.time)` AND `B.fare <= A.fare + HK$1` AND
+/// `B.totalWalkSec <= A.totalWalkSec + 300`.
+/// Fares must both be known; an unknown fare is never used to justify dropping/demoting.
+List<JourneyItinerary> dropMarginalTransfers(
+  List<JourneyItinerary> items, {
+  bool softDemote = false,
+}) {
   bool dominated(JourneyItinerary a) {
     if (a.transitLegCount < 2) return false;
     final delta = math.max(300, (0.15 * a.totalTimeSec).round());
@@ -44,6 +47,11 @@ List<JourneyItinerary> dropMarginalTransfers(List<JourneyItinerary> items) {
       if (identical(a, b) ||
           b.transitLegCount < 1 ||
           b.transitLegCount >= a.transitLegCount) {
+        continue;
+      }
+      if (b.effectiveTags.contains(ItineraryTag.disrupted) ||
+          b.effectiveTags.contains(ItineraryTag.walkRadius) ||
+          b.effectiveTags.contains(ItineraryTag.higherFare)) {
         continue;
       }
       if (a.totalFareCents == null || b.totalFareCents == null) continue;
@@ -56,6 +64,14 @@ List<JourneyItinerary> dropMarginalTransfers(List<JourneyItinerary> items) {
     return false;
   }
 
+  if (softDemote) {
+    return [
+      for (final a in items)
+        dominated(a)
+            ? a.copyWith(tags: {...a.tags, ItineraryTag.marginalTransfer})
+            : a,
+    ];
+  }
   return [for (final a in items) if (!dominated(a)) a];
 }
 
@@ -75,15 +91,16 @@ double _distSq(LatLon a, LatLon b) {
 
 /// 3. When the direct walk takes <= 10 min (already scaled by the user's walk speed):
 /// the walk-only itinerary stays first, every itinerary with >= 2 transit legs is dropped, and
-/// a 1-leg itinerary survives only if it runs within 45 degrees of the origin->destination bearing
-/// and does not backtrack (`dist(alight, dest) < dist(board, dest)`). Legs whose stop
-/// coordinates cannot be located are kept (cannot be judged).
+/// a 1-leg itinerary survives only if it runs within 45 degrees of the origin->destination bearing,
+/// does not backtrack (`dist(alight, dest) < dist(board, dest)`), and (when [requireWalkReduction]
+/// is true) cuts total walking by at least 40% relative to walking directly.
 List<JourneyItinerary> suppressShortWalkTransfers(
   List<JourneyItinerary> items, {
   required int? directWalkSec,
   required LatLon origin,
   required LatLon destination,
   required StopLocator locate,
+  bool requireWalkReduction = false,
 }) {
   if (directWalkSec == null || directWalkSec > 600) return items;
   final odBearing = _bearingDeg(origin, destination);
@@ -96,6 +113,9 @@ List<JourneyItinerary> suppressShortWalkTransfers(
     } else if (n >= 2) {
       continue;
     } else {
+      if (requireWalkReduction && it.totalWalkSec > (directWalkSec * 0.6).round()) {
+        continue;
+      }
       final leg = it.transitLegs.first;
       final b = locate(leg.fromStopUid);
       final a = locate(leg.toStopUid);
@@ -112,38 +132,56 @@ List<JourneyItinerary> suppressShortWalkTransfers(
   return [...walkOnly, ...rest];
 }
 
-/// 4. Detour guard: threshold = min(1.8 x best, best + 30 min). If >= [minKeep] itineraries are within
-/// the threshold, drop the rest; otherwise keep them but tag [ItineraryTag.detour].
+/// 4. Detour guard: threshold = min(1.8 x best, best + 30 min).
+/// An option >= 40% cheaper than the fastest option is preserved as a budget-slow option.
+/// When [softDemote] is true (or `< minKeep` options are within threshold), excessive detours
+/// are tagged [ItineraryTag.detour] into the fallback pool instead of hard-deleted.
 List<JourneyItinerary> guardDetours(
   List<JourneyItinerary> items, {
   int minKeep = 3,
+  bool softDemote = false,
 }) {
   if (items.isEmpty) return items;
-  final best = items.map((i) => i.totalTimeSec).reduce(math.min);
+  final fastest = items.reduce((a, b) => a.totalTimeSec <= b.totalTimeSec ? a : b);
+  final best = fastest.totalTimeSec;
+  final fastestFare = fastest.totalFareCents;
   final threshold = math.min((1.8 * best).round(), best + 1800);
-  final within = items.where((i) => i.totalTimeSec <= threshold).length;
-  if (within >= minKeep) {
-    return [for (final i in items) if (i.totalTimeSec <= threshold) i];
+
+  bool isBudgetSlowExempt(JourneyItinerary i) {
+    if (fastestFare == null || fastestFare <= 0 || i.totalFareCents == null) {
+      return false;
+    }
+    return i.totalFareCents! <= (fastestFare * 0.60).round();
+  }
+
+  final within = items.where((i) => i.totalTimeSec <= threshold || isBudgetSlowExempt(i)).length;
+  if (!softDemote && within >= minKeep) {
+    return [for (final i in items) if (i.totalTimeSec <= threshold || isBudgetSlowExempt(i)) i];
   }
   return [
     for (final i in items)
-      i.totalTimeSec <= threshold ? i : i.copyWith(tags: {...i.tags, ItineraryTag.detour}),
+      (i.totalTimeSec <= threshold || isBudgetSlowExempt(i))
+          ? i
+          : i.copyWith(tags: {...i.tags, ItineraryTag.detour}),
   ];
 }
 
-/// 5. Premium-fare rule (AEL / cross-harbour / border), ported from the legacy router:
-/// a premium itinerary is tagged [ItineraryTag.higherFare] when a non-premium alternative exists
-/// and (same-side harbour trip using a cross-harbour leg and (non-premium close in time or strictly
-/// overpriced)) or (strictly overpriced and non-premium close in time).
-/// Tagging only; the selector decides whether tagged items are shown.
+/// 5. Premium & relative fare isolation (AEL / airport A / deluxe P / border B / same-side
+/// cross-harbour / >2x & >HK$10 more expensive than a reasonable normal option within
+/// `dominantTimeRatio` or `+15 min`).
+/// Tagging only (`ItineraryTag.higherFare`); the selector decides whether tagged items are shown.
 List<JourneyItinerary> applyPremiumFareRule(
   List<JourneyItinerary> items, {
   required bool sameSide,
   double dominantTimeRatio = 1.25,
+  bool enableRelativeFareIsolation = false,
 }) {
   final nonPremium = [
     for (final i in items)
-      if (!i.hasPremiumRoute && !i.effectiveTags.contains(ItineraryTag.disrupted)) i,
+      if (!i.hasPremiumRoute &&
+          !i.effectiveTags.contains(ItineraryTag.disrupted) &&
+          !i.effectiveTags.contains(ItineraryTag.walkRadius))
+        i,
   ];
   if (nonPremium.isEmpty) return items;
   final fastest = nonPremium.map((i) => i.totalTimeSec).reduce(math.min);
@@ -152,11 +190,32 @@ List<JourneyItinerary> applyPremiumFareRule(
     final f = i.fareStatus == FareStatus.known ? i.totalFareCents : null;
     if (f != null && (cheapest == null || f < cheapest)) cheapest = f;
   }
+
+  bool isRelativeFareExcessive(JourneyItinerary i) {
+    if (!enableRelativeFareIsolation) return false;
+    if (i.fareStatus != FareStatus.known || i.totalFareCents == null) return false;
+    final fare = i.totalFareCents!;
+    for (final norm in nonPremium) {
+      if (identical(norm, i)) continue;
+      if (norm.fareStatus != FareStatus.known || norm.totalFareCents == null) continue;
+      final nf = norm.totalFareCents!;
+      if (nf <= 0) continue;
+      final withinTime = norm.totalTimeSec <= (i.totalTimeSec * dominantTimeRatio).round() ||
+          norm.totalTimeSec <= i.totalTimeSec + 900;
+      if (withinTime && fare > nf * 2 && (fare - nf) > 1000) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   return [
     for (final i in items)
-      if (!i.hasPremiumRoute || i.effectiveTags.contains(ItineraryTag.disrupted))
+      if (i.effectiveTags.contains(ItineraryTag.disrupted))
         i
-      else if (_isPremiumDominated(i, fastest, cheapest, sameSide, dominantTimeRatio))
+      else if (i.hasPremiumRoute && _isPremiumDominated(i, fastest, cheapest, sameSide, dominantTimeRatio))
+        i.copyWith(tags: {...i.tags, ItineraryTag.higherFare})
+      else if (isRelativeFareExcessive(i))
         i.copyWith(tags: {...i.tags, ItineraryTag.higherFare})
       else
         i,
@@ -165,7 +224,8 @@ List<JourneyItinerary> applyPremiumFareRule(
 
 bool _isPremiumDominated(JourneyItinerary i, int fastestNonPremium, int? cheapestNonPremium, bool sameSide, double ratio) {
   final usesCross = i.transitLegs.any((l) => l.routeClass == RouteClass.crossHarbour);
-  final closeInTime = fastestNonPremium <= i.totalTimeSec * ratio;
+  final closeInTime = fastestNonPremium <= i.totalTimeSec * ratio ||
+      (ratio >= 1.35 && fastestNonPremium <= i.totalTimeSec + 900);
   final overpriced = cheapestNonPremium != null && i.totalFareCents != null && i.totalFareCents! > cheapestNonPremium;
   return (sameSide && usesCross && (closeInTime || overpriced)) || (overpriced && closeInTime);
 }

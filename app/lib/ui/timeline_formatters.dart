@@ -25,10 +25,14 @@ String formatLegDuration(int sec) {
   return '$mins 分';
 }
 
-/// Canonical walk summary: `X 分 · Y 米` (NEVER prepends `步行` or `約`).
-String formatWalkSummary(int sec, int meters) {
+/// Canonical walk summary: `X 分 · Y 米` (plus `上坡 +Z 米` when climbing >= 10m; NEVER prepends `步行` or `約`).
+String formatWalkSummary(int sec, int meters, {int elevationGainM = 0}) {
   final m = (sec / 60).round().clamp(1, 180);
-  return meters > 0 ? '$m 分 · $meters 米' : '$m 分';
+  final base = meters > 0 ? '$m 分 · $meters 米' : '$m 分';
+  if (elevationGainM >= 10) {
+    return '$base · 上坡 +$elevationGainM 米';
+  }
+  return base;
 }
 
 /// Formats a rich section-fare callout comparing the section fare against the
@@ -156,17 +160,29 @@ String stripConcessionParenthetical(String raw) {
       .trim();
 }
 
-/// Guards transfer wording so `'同站'` is only shown when the transfer is
-/// genuinely at the exact same stop ID or same `stop_group`.
+/// Guards transfer wording so `'同站'` is ONLY shown when:
+/// - exact same physical `stop_uid` (`0m`), OR
+/// - same `stop_group` AND same mode AND walk distance `<= 40m` (#6).
+/// Cross-road or cross-mode transfers (e.g. LRT 豐景園 -> KMB 豐景園 121m) return `'步行'`.
 String formatTransferLabel({
   required bool isMtrInterchange,
   required bool isSameStopGroup,
   required String fromStopId,
   required String toStopId,
+  double? walkMeters,
+  String? fromMode,
+  String? toMode,
 }) {
   if (isMtrInterchange) return '站內';
   final sameId = fromStopId.trim().isNotEmpty && fromStopId == toStopId;
-  if (sameId || isSameStopGroup) return '同站';
+  if (sameId) return '同站';
+  if (isSameStopGroup) {
+    final within40m = walkMeters == null || walkMeters <= 40.0;
+    final sameMode = fromMode == null ||
+        toMode == null ||
+        fromMode.trim().toLowerCase() == toMode.trim().toLowerCase();
+    if (within40m && sameMode) return '同站';
+  }
   return '步行';
 }
 

@@ -105,6 +105,9 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
   late String _selectedOperator;
   List<RouteSearchEntry> _entries = const [];
   Map<String, ({int minCents, int maxCents})> _fareByRouteUid = const {};
+  Map<String, EtaResult> _etaByRouteUid = const {};
+  bool _fetchingEtas = false;
+  int _etaSeq = 0;
   final Map<String, String> _preferredBoundByKey = {};
   final Map<String, List<RouteSearchEntry>> _searchCache = {};
   Timer? _debounceTimer;
@@ -173,6 +176,75 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
     return '$normQ|$operatorFilter|$bucket';
   }
 
+  TransitRoute _activeRouteFor(RouteSearchEntry entry) {
+    final pref = _preferredBoundByKey[entry.key];
+    if (entry.opposite != null && pref == entry.opposite!.bound) {
+      return entry.opposite!;
+    }
+    return entry.primary;
+  }
+
+  Future<void> _fetchVisibleEtas(List<RouteSearchEntry> entries) async {
+    final etaSeq = ++_etaSeq;
+    final liveRoutes = <TransitRoute>[];
+    for (final e in entries) {
+      if (liveRoutes.length >= 20) break;
+      final r = _activeRouteFor(e);
+      if (r.supportsLiveEta) liveRoutes.add(r);
+    }
+    if (liveRoutes.isEmpty) {
+      if (mounted) setState(() => _fetchingEtas = false);
+      return;
+    }
+    if (mounted) setState(() => _fetchingEtas = true);
+    try {
+      final nearestStops = await widget.repository.findNearestStopForRoutes(
+        liveRoutes.map((r) => r.routeUid).toList(growable: false),
+        refLat: _gpsEnabled ? widget.userLat : null,
+        refLon: _gpsEnabled ? widget.userLon : null,
+      );
+      if (!mounted || etaSeq != _etaSeq) return;
+      final queries = <EtaQuery>[];
+      final queryRouteUids = <String>[];
+      for (final r in liveRoutes) {
+        final stop = nearestStops[r.routeUid];
+        if (stop == null) continue;
+        queries.add(
+          EtaQuery(
+            operatorCode: r.operatorCode,
+            routeCode: r.routeCode,
+            bound: r.bound,
+            svcType: r.svcType,
+            stopUid: stop.stopUid,
+            stopCode: stop.stopCode,
+            hasEta: true,
+            origEn: r.origEn,
+            destEn: r.destEn,
+            origZh: r.origZh,
+            destZh: r.destZh,
+          ),
+        );
+        queryRouteUids.add(r.routeUid);
+      }
+      if (queries.isEmpty) {
+        if (mounted && etaSeq == _etaSeq) setState(() => _fetchingEtas = false);
+        return;
+      }
+      final batch = await widget.etaCoordinator.fetchBatch(queries);
+      if (!mounted || etaSeq != _etaSeq) return;
+      final updated = Map<String, EtaResult>.from(_etaByRouteUid);
+      for (var i = 0; i < batch.length && i < queryRouteUids.length; i++) {
+        updated[queryRouteUids[i]] = batch[i];
+      }
+      setState(() {
+        _etaByRouteUid = updated;
+        _fetchingEtas = false;
+      });
+    } catch (_) {
+      if (mounted && etaSeq == _etaSeq) setState(() => _fetchingEtas = false);
+    }
+  }
+
   Future<void> _runSearch() async {
     _debounceTimer?.cancel();
     final seq = ++_searchSeq;
@@ -186,6 +258,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
         _entries = cached;
         _loading = false;
       });
+      unawaited(_fetchVisibleEtas(cached));
       return;
     }
 
@@ -232,6 +305,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
         _fareByRouteUid = {..._fareByRouteUid, ...fares};
         _loading = false;
       });
+      unawaited(_fetchVisibleEtas(built));
     } catch (e) {
       if (!mounted || seq != _searchSeq) return;
       setState(() {
@@ -831,12 +905,47 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
               } else {
                 fareText = '車費未提供';
               }
-              final etaChip = EtaStatusChip(
-                status: route.supportsLiveEta
-                    ? EtaStatus.live
-                    : EtaStatus.staticOnly,
-                labelOverride: route.supportsLiveEta ? '即時' : '班次',
-              );
+              final etaRes = _etaByRouteUid[route.routeUid];
+              final Widget etaChip;
+              if (!route.supportsLiveEta) {
+                etaChip = const EtaStatusChip(
+                  status: EtaStatus.staticOnly,
+                  labelOverride: '班次',
+                );
+              } else if (etaRes != null && etaRes.entries.isNotEmpty) {
+                final firstEntry = etaRes.entries.first;
+                final firstMins = firstEntry.minutes ??
+                    (firstEntry.etaTime != null
+                        ? (firstEntry.etaTime!
+                                    .toUtc()
+                                    .difference(DateTime.now().toUtc())
+                                    .inSeconds /
+                                60.0)
+                            .round()
+                        : null);
+                final etaLabel = firstMins == null
+                    ? '即時'
+                    : (firstMins <= 1 ? '即將到站' : '$firstMins 分');
+                etaChip = EtaStatusChip(
+                  status: etaRes.status,
+                  labelOverride: etaLabel,
+                );
+              } else if (etaRes != null) {
+                etaChip = const EtaStatusChip(
+                  status: EtaStatus.noService,
+                  labelOverride: '暫無預報',
+                );
+              } else if (_fetchingEtas) {
+                etaChip = const EtaStatusChip(
+                  status: EtaStatus.stale,
+                  labelOverride: '查詢中',
+                );
+              } else {
+                etaChip = const EtaStatusChip(
+                  status: EtaStatus.staticOnly,
+                  labelOverride: '即時預報',
+                );
+              }
               final boundText = Text(
                 fareText,
                 maxLines: 1,

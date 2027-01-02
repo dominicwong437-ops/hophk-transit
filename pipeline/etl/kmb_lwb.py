@@ -23,6 +23,8 @@ Enforces:
 
 from __future__ import annotations
 
+import re
+
 import argparse
 import csv
 import hashlib
@@ -86,6 +88,16 @@ def _load_gtfs_agency_lookup(
     return lookup, collisions
 
 
+def _norm_terminus_tokens(s: str) -> set[str]:
+    cleaned = re.sub(r"[^a-z0-9\s]", " ", (s or "").lower())
+    stop_words = {
+        "bus", "terminus", "station", "mtr", "public", "transport", "interchange",
+        "b", "t", "estate", "court", "garden", "gardens", "circular", "express",
+    }
+    toks = {t for t in cleaned.split() if len(t) >= 2 and t not in stop_words}
+    return toks or {t for t in cleaned.split() if len(t) >= 2}
+
+
 def _match_variant_gtfs_id(
     canonical_gtfs_id: str,
     svc_type: str,
@@ -100,11 +112,28 @@ def _match_variant_gtfs_id(
     d_norm = dest_en.strip().lower()
     if not o_norm or not d_norm:
         return canonical_gtfs_id
+    o_toks = _norm_terminus_tokens(o_norm)
+    d_toks = _norm_terminus_tokens(d_norm)
+    best_id: str | None = None
+    best_score = 0.0
     for cand in candidates:
+        cid = str(cand["route_id"])
+        if cid == canonical_gtfs_id:
+            continue
         ln = str(cand.get("route_long_name") or "").lower()
         if o_norm in ln and d_norm in ln:
-            return str(cand["route_id"])
-    return canonical_gtfs_id
+            return cid
+        ln_toks = _norm_terminus_tokens(ln)
+        if not ln_toks or not o_toks or not d_toks:
+            continue
+        o_hit = len(o_toks & ln_toks) / len(o_toks)
+        d_hit = len(d_toks & ln_toks) / len(d_toks)
+        if o_hit >= 0.5 and d_hit >= 0.5:
+            score = o_hit + d_hit
+            if score > best_score:
+                best_score = score
+                best_id = cid
+    return best_id or canonical_gtfs_id
 
 
 def _parse_hk_coord(lat_raw: Any, lon_raw: Any) -> tuple[float, float] | None:

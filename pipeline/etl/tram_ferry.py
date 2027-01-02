@@ -658,8 +658,26 @@ def load_tram_ferry_to_sqlite(
         for t in trips_en
         if t.get("route_id", "").strip() in accepted_routes
     }
-    first_last_bounds: dict[tuple[str, str], list[str]] = {}
+    def _sec_to_hhmm(sec: int) -> str:
+        hh = sec // 3600
+        mm = (sec % 3600) // 60
+        return f"{hh:02d}:{mm:02d}"
+
+    first_last_bounds: dict[tuple[str, str], list[tuple[int, str]]] = {}
     ferry_departures: dict[tuple[str, str], set[str]] = defaultdict(set)
+
+    def _update_first_last(key: tuple[str, str], raw_t: str) -> None:
+        t_sec = _parse_gtfs_time_sec(raw_t)
+        if t_sec is None:
+            return
+        if key not in first_last_bounds:
+            first_last_bounds[key] = [(t_sec, raw_t), (t_sec, raw_t)]
+        else:
+            if t_sec < first_last_bounds[key][0][0]:
+                first_last_bounds[key][0] = (t_sec, raw_t)
+            if t_sec > first_last_bounds[key][1][0]:
+                first_last_bounds[key][1] = (t_sec, raw_t)
+
     for st in stop_times_en:
         tid = st.get("trip_id", "").strip()
         if tid not in trip_to_route_uid:
@@ -673,21 +691,49 @@ def load_tram_ferry_to_sqlite(
         seq_raw = st.get("stop_sequence", "").strip()
         if seq_raw != "1":
             continue
-        dep_hhmm = dep[:5] if len(dep) >= 5 and dep[2] == ":" else dep
+        dep_sec = _parse_gtfs_time_sec(dep)
+        dep_hhmm = _sec_to_hhmm(dep_sec) if dep_sec is not None else (dep[:5] if len(dep) >= 5 and dep[2] == ":" else dep)
         for dt in service_day_types.get(trip_service.get(tid, ""), ["ALL"]):
             key = (ruid, dt)
-            if key not in first_last_bounds:
-                first_last_bounds[key] = [dep, dep]
-            else:
-                if dep < first_last_bounds[key][0]:
-                    first_last_bounds[key][0] = dep
-                if dep > first_last_bounds[key][1]:
-                    first_last_bounds[key][1] = dep
+            _update_first_last(key, dep)
             if ruid.startswith("FERRY:") and dep_hhmm:
                 ferry_departures[key].add(dep_hhmm)
 
+    # Also incorporate frequencies.txt start_time / end_time into first_last (fixes frequency-based
+    # TRAM/FERRY routes like TRAM 4003 whose stop_times only record the band start, not end_time)
+    # and expand periodic ferry frequency bands into discrete sailing clocks for route_departure.
+    for fr in _read_csv(gtfs_en_dir / "frequencies.txt"):
+        tid = fr.get("trip_id", "").strip()
+        if tid not in trip_to_route_uid:
+            continue
+        ruid, _ = trip_to_route_uid[tid]
+        if ruid in tainted_routes:
+            continue
+        start_t = (fr.get("start_time") or "").strip()
+        end_t = (fr.get("end_time") or "").strip()
+        s_sec = _parse_gtfs_time_sec(start_t)
+        e_sec = _parse_gtfs_time_sec(end_t)
+        hw_raw = (fr.get("headway_secs") or "").strip()
+        try:
+            hw_sec = int(hw_raw) if hw_raw else 0
+        except ValueError:
+            hw_sec = 0
+        for dt in service_day_types.get(trip_service.get(tid, ""), ["ALL"]):
+            key = (ruid, dt)
+            if start_t:
+                _update_first_last(key, start_t)
+            if end_t:
+                _update_first_last(key, end_t)
+            if ruid.startswith("FERRY:") and s_sec is not None and e_sec is not None and hw_sec >= 300:
+                t_cur = s_sec
+                steps = 0
+                while t_cur <= e_sec and steps < 200:
+                    ferry_departures[key].add(_sec_to_hhmm(t_cur))
+                    t_cur += hw_sec
+                    steps += 1
+
     first_last_rows = [
-        (ruid, dt, bounds[0], bounds[1])
+        (ruid, dt, bounds[0][1], bounds[1][1])
         for (ruid, dt), bounds in sorted(first_last_bounds.items())
     ]
     if first_last_rows:
@@ -700,7 +746,7 @@ def load_tram_ferry_to_sqlite(
             first_last_rows,
         )
 
-    # Populate additive `route_departure` for fixed-clock FERRY routes (Issue #4).
+    # Populate additive `route_departure` for fixed-clock & frequency-expanded FERRY routes.
     has_rd_tbl = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'route_departure' LIMIT 1"
     ).fetchone()

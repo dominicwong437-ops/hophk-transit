@@ -43,7 +43,6 @@ class RoutingGraph {
       }
       if (!s.lat.isFinite || !s.lon.isFinite) continue;
       this.stops[s.stopUid] = s;
-      _insertGrid(s);
       if (WalkModel.isRailSystemStop(s)) {
         final code = WalkModel.normalizeRailStationCode(s);
         railStopsByCode.putIfAbsent(code, () => []).add(s);
@@ -114,12 +113,14 @@ class RoutingGraph {
             .add(RouteServingEntry(routeUid: rs.routeUid, seq: rs.seq, index: i));
       }
     }
-    // Sort serving lists deterministically.
-    for (final list in routesByStop.values) {
-      list.sort((a, b) {
+    // Sort serving lists deterministically and index ONLY stops with >= 1 active route into _grid.
+    for (final entry in routesByStop.entries) {
+      entry.value.sort((a, b) {
         final c = a.routeUid.compareTo(b.routeUid);
         return c != 0 ? c : a.seq.compareTo(b.seq);
       });
+      final s = this.stops[entry.key];
+      if (s != null) _insertGrid(s);
     }
 
     // 4. Stop groups (exact poles remain separate!).

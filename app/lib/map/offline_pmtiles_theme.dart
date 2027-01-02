@@ -52,6 +52,7 @@ const List<String> kRequiredBasemapLayerIds = [
 
 const List<Object> _kZhHantPrimaryTextField = <Object>[
   'coalesce',
+  <String>['get', 'name:zh-HK'],
   <String>['get', 'name:zh-Hant'],
   <String>['get', 'name:zh'],
   <String>['get', 'name'],
@@ -61,8 +62,9 @@ const List<Object> _kZhHantPrimaryTextField = <Object>[
 /// Hong Kong offline `.pmtiles` (`hk_z10_z15.pmtiles`).
 ///
 /// Enforces the BATCH MAP Mandatory Label & CJK Spec:
-/// - `zh-Hant` primary names (no remote `glyphs` URL -> native Flutter/Android
-///   system CJK font rendering with zero tofu boxes and zero HTTP calls).
+/// - `zh-HK` / `zh-Hant` primary names (no remote `glyphs` URL -> native
+///   Flutter/Android system CJK font rendering with zero tofu boxes and zero
+///   HTTP calls).
 /// - Minor street labels (`roads_labels_minor`) appear at `minzoom: 17` ONLY.
 /// - Major roads (`minzoom: 12`) & places (`minzoom: 10`/`12`) prioritized first.
 /// - Thin halo (`text-halo-width: 0.75`) with **zero** shadow blur (`0`).
@@ -210,17 +212,36 @@ Map<String, Object?> buildHopHkLightStyleJson() {
         },
       },
       // Labels ordered lowest -> highest priority for screen-space collision.
-      // Building footprint labels at z16–z18 overzoom ONLY.
+      // Named housing estate, campus, hospital, and park polygon labels (#13).
       <String, Object?>{
-        'id': 'buildings_labels',
+        'id': 'landuse_labels',
         'type': 'symbol',
         'source': 'protomaps',
-        'source-layer': 'buildings',
-        'minzoom': 16,
+        'source-layer': 'landuse',
+        'minzoom': 14,
+        'filter': <Object>[
+          'in',
+          'kind',
+          'residential',
+          'commercial',
+          'retail',
+          'industrial',
+          'university',
+          'college',
+          'school',
+          'hospital',
+          'park',
+          'recreation_ground',
+          'playground',
+          'garden',
+          'plaza',
+          'pier',
+          'harbour',
+        ],
         'layout': <String, Object?>{
           'text-field': _kZhHantPrimaryTextField,
-          'text-size': 10.0,
-          'text-padding': 12,
+          'text-size': 10.5,
+          'text-padding': 6,
           'text-rotation-alignment': 'viewport',
           'text-allow-overlap': false,
         },
@@ -231,8 +252,29 @@ Map<String, Object?> buildHopHkLightStyleJson() {
           'text-halo-blur': 0,
         },
       },
-      // Named landmark / mall / civic building labels from Protomaps `pois`
-      // layer at z16–z18 overzoom ONLY (excludes retail shops/restaurants).
+      // Building footprint labels at z15–z18 (#13).
+      <String, Object?>{
+        'id': 'buildings_labels',
+        'type': 'symbol',
+        'source': 'protomaps',
+        'source-layer': 'buildings',
+        'minzoom': 15,
+        'layout': <String, Object?>{
+          'text-field': _kZhHantPrimaryTextField,
+          'text-size': 10.0,
+          'text-padding': 6,
+          'text-rotation-alignment': 'viewport',
+          'text-allow-overlap': false,
+        },
+        'paint': <String, Object?>{
+          'text-color': '#475569',
+          'text-halo-color': '#FFFFFF',
+          'text-halo-width': 0.75,
+          'text-halo-blur': 0,
+        },
+      },
+      // Named landmark / mall / estate / civic building labels from Protomaps
+      // `pois` layer at z15–z18 (excludes retail shops/restaurants).
       <String, Object?>{
         'id': 'landmarks_pois_labels',
         'type': 'symbol',
@@ -264,6 +306,7 @@ Map<String, Object?> buildHopHkLightStyleJson() {
           'clinic',
           'stadium',
           'sports_centre',
+          'swimming_pool',
           'theatre',
           'cinema',
           'hotel',
@@ -271,23 +314,30 @@ Map<String, Object?> buildHopHkLightStyleJson() {
           'civic',
           'townhall',
           'courthouse',
+          'police',
+          'fire_station',
           'post_office',
           'community_centre',
           'arts_centre',
           'theme_park',
           'zoo',
           'park',
+          'plaza',
           'monument',
           'memorial',
           'viewpoint',
           'landmark',
           'station',
+          'bus_station',
+          'subway_entrance',
           'ferry_terminal',
+          'pier',
+          'place_of_worship',
         ],
         'layout': <String, Object?>{
           'text-field': _kZhHantPrimaryTextField,
           'text-size': 10.5,
-          'text-padding': 10,
+          'text-padding': 6,
           'text-rotation-alignment': 'viewport',
           'text-allow-overlap': false,
         },

@@ -327,6 +327,40 @@ def normalize_strict(text: str | None) -> str:
     return _PUNCT_WS_RE.sub("", s)
 
 
+_BAY_TAG_RE = re.compile(r"\s*[\(\[（【]\s*(?:[A-Z]{1,2}\d{1,3}|\d{1,2}\s*號?月台)\s*[\)\]）】]")
+_ROAD_SUFFIX_RE = re.compile(r"[,，]\s*[^,，]+$")
+_POS_SUFFIX_RE = re.compile(r"(?:巴士總站|總站|外|對面|附近|對開)$")
+
+
+def normalize_stop_group_key(text: str | None) -> str:
+    """Group-matching normalization stripping bay codes (e.g. (B1)) and road/position qualifiers.
+
+    Allows same-pavement cross-operator poles such as `豐景園` (KMB) and `豐景園, 海珠路` (CTB)
+    or `城門隧道轉車站 (B1)` and `城門隧道轉車站 (B2)` to group consistently for BBI and hub matching.
+    """
+    if not text:
+        return ""
+    parts = split_dirty_stop_name(text)
+    head = parts[0] if parts else text
+    s = unicodedata.normalize("NFKC", head).translate(STRICT_VARIANT_TRANS)
+    s = _BAY_TAG_RE.sub("", s).strip()
+    # Strip leading "海珠路, 豐景園外" -> "豐景園外" or trailing "豐景園, 海珠路" -> "豐景園"
+    if "," in s or "，" in s:
+        segs = [seg.strip() for seg in re.split(r"[,，]", s) if seg.strip()]
+        if len(segs) >= 2:
+            # Prefer segment that does NOT look like a bare road/street name.
+            road_endings = ("路", "道", "街", "徑", "里", "坊", "走廊", "公路", "road", "street", "avenue", "lane")
+            non_road = [seg for seg in segs if not seg.lower().endswith(road_endings)]
+            s = non_road[0] if non_road else segs[0]
+    s = re.sub(r"^近", "", s).strip()
+    stripped_pos = _POS_SUFFIX_RE.sub("", s).strip()
+    if len(stripped_pos) >= 2:
+        s = stripped_pos
+    key = _PUNCT_WS_RE.sub("", s.lower())
+    return key or normalize_strict(text)
+
+
+
 def apply_search_variants(text: str) -> str:
     """Apply NFKC + search-only CJK variants (incl. 邨/村) preserving readability."""
     return unicodedata.normalize("NFKC", text).translate(SEARCH_VARIANT_TRANS).strip()
@@ -515,6 +549,55 @@ def run_fts5_trigram_probe() -> dict[str, Any]:
     return result
 
 
+def prune_orphan_stops(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Remove stops that are not referenced by any active route_stop (or fare_matrix).
+
+    Eliminates thousands of leftover TD_GTFS (`gtfs:*`) and retired operator poles so
+    they never pollute map dots (#1) or consume router transfer slots (#5/#7).
+    """
+    orphan_rows = conn.execute(
+        """
+        SELECT s.stop_uid, s.operator
+        FROM stop s
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM route_stop rs
+            JOIN route r ON r.route_uid = rs.route_uid
+            WHERE rs.stop_uid = s.stop_uid AND r.active = 1
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM fare_matrix fm
+            WHERE fm.from_stop_uid = s.stop_uid OR fm.to_stop_uid = s.stop_uid
+        )
+        """
+    ).fetchall()
+    if not orphan_rows:
+        return {"pruned_total": 0, "by_operator": {}}
+    orphan_uids = [r[0] for r in orphan_rows]
+    by_op: Counter[str] = Counter(str(r[1] or "") for r in orphan_rows)
+
+    # Delete in chunks to respect SQLite SQLITE_MAX_VARIABLE_NUMBER.
+    optional_tables = {
+        r[0]
+        for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()
+    }
+    chunk_size = 500
+    for i in range(0, len(orphan_uids), chunk_size):
+        chunk = orphan_uids[i : i + chunk_size]
+        ph = ",".join("?" for _ in chunk)
+        conn.execute(f"DELETE FROM physical_stop_group WHERE stop_uid IN ({ph})", chunk)
+        conn.execute(f"DELETE FROM stop_alias WHERE stop_uid IN ({ph})", chunk)
+        if "stop_elevation" in optional_tables:
+            conn.execute(f"DELETE FROM stop_elevation WHERE stop_uid IN ({ph})", chunk)
+        if "walk_penalty" in optional_tables:
+            conn.execute(f"DELETE FROM walk_penalty WHERE stop_uid IN ({ph})", chunk)
+        conn.execute(f"DELETE FROM stop WHERE stop_uid IN ({ph})", chunk)
+
+    return {"pruned_total": len(orphan_uids), "by_operator": dict(sorted(by_op.items()))}
+
+
 def build_stop_groups_and_aliases(
     conn: sqlite3.Connection,
     curated_overrides: dict[str, Any] | None = None,
@@ -645,7 +728,7 @@ def build_stop_groups_and_aliases(
     for s in stops:
         if s["stop_uid"] in assigned:
             continue
-        key = normalize_strict(s["name_zh"]) or normalize_strict(s["name_en"])
+        key = normalize_stop_group_key(s["name_zh"]) or normalize_stop_group_key(s["name_en"])
         if not key or math.isnan(s["lat"]) or math.isnan(s["lon"]):
             unnamed_singletons.append(s)
         else:
@@ -965,6 +1048,11 @@ def evaluate_gates(
         "fare_matrix.to_stop_uid": "SELECT COUNT(*) FROM fare_matrix fm LEFT JOIN stop s ON s.stop_uid=fm.to_stop_uid WHERE s.stop_uid IS NULL",
         "physical_stop_group.group_id": "SELECT COUNT(*) FROM physical_stop_group p LEFT JOIN stop_group g ON g.group_id=p.group_id WHERE g.group_id IS NULL",
         "physical_stop_group.stop_uid": "SELECT COUNT(*) FROM physical_stop_group p LEFT JOIN stop s ON s.stop_uid=p.stop_uid WHERE s.stop_uid IS NULL",
+        "stop.unreferenced_active": (
+            "SELECT COUNT(*) FROM stop s WHERE s.active = 1 "
+            "AND NOT EXISTS (SELECT 1 FROM route_stop rs JOIN route r ON r.route_uid=rs.route_uid WHERE rs.stop_uid=s.stop_uid AND r.active=1) "
+            "AND NOT EXISTS (SELECT 1 FROM fare_matrix fm WHERE fm.from_stop_uid=s.stop_uid OR fm.to_stop_uid=s.stop_uid)"
+        ),
     }
     orphan_issues: dict[str, int] = {}
     for label, sql in orphan_checks.items():
@@ -1495,6 +1583,14 @@ def build_database(
         print(
             f"[build_db] td_journey_time matched={jt_matched_count}/{jt_total_count} "
             f"({jt_coverage_pct:.2f}%) xml_entries={len(jt_by_gtfs_id)} gate_passed={jt_gate_passed}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+        orphan_prune_summary = prune_orphan_stops(conn)
+        print(
+            f"[build_db] pruned orphan_stops={orphan_prune_summary['pruned_total']} "
+            f"by_operator={orphan_prune_summary['by_operator']}",
             file=sys.stderr,
             flush=True,
         )
@@ -2040,6 +2136,73 @@ def build_database(
             except Exception as exc:
                 print(
                     f"[build_db] WARNING: venue_entrance supplement degraded: {exc}",
+                    file=sys.stderr,
+                )
+
+        # Tier-A CSDI / LandsD offline HK building & estate label index (#13 Option B).
+        bldg_seed_gz = REPO_ROOT / "pipeline" / "data" / "hk_building_labels_seed.json.gz"
+        bldg_seed_json = REPO_ROOT / "pipeline" / "data" / "hk_building_labels_seed.json"
+        bldg_seed_path = bldg_seed_gz if bldg_seed_gz.is_file() else (bldg_seed_json if bldg_seed_json.is_file() else None)
+        if bldg_seed_path is not None:
+            try:
+                if bldg_seed_path.suffix == ".gz":
+                    with gzip.open(bldg_seed_path, "rt", encoding="utf-8") as gf:
+                        b_payload = json.load(gf)
+                else:
+                    b_payload = json.loads(bldg_seed_path.read_text(encoding="utf-8"))
+                b_rows = b_payload.get("labels") if isinstance(b_payload, dict) else (b_payload if isinstance(b_payload, list) else None)
+                if isinstance(b_rows, list):
+                    b_tuples: list[tuple[Any, ...]] = []
+                    rtree_tuples: list[tuple[int, float, float, float, float]] = []
+                    lid = 0
+                    for item in b_rows:
+                        if not isinstance(item, dict):
+                            continue
+                        n_zh = str(item.get("name_zh") or "").strip()
+                        n_en = str(item.get("name_en") or "").strip() or None
+                        if not n_zh:
+                            continue
+                        try:
+                            lat = float(item["lat"])
+                            lon = float(item["lon"])
+                        except (KeyError, TypeError, ValueError):
+                            continue
+                        if not (22.10 <= lat <= 22.62 and 113.78 <= lon <= 114.50):
+                            continue
+                        cat = str(item.get("category") or "building").strip()
+                        prio = int(item.get("priority") or 1)
+                        src = str(item.get("source_id") or "csdi_building_label").strip()
+                        lid += 1
+                        b_tuples.append((lid, n_zh, n_en, lat, lon, cat, prio, src))
+                        rtree_tuples.append((lid, lat, lat, lon, lon))
+                    conn.execute("DELETE FROM building_label_rtree")
+                    conn.execute("DELETE FROM building_label")
+                    if b_tuples:
+                        conn.executemany(
+                            """
+                            INSERT INTO building_label (
+                                label_id, name_zh, name_en, lat, lon, category, priority, source_id
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            b_tuples,
+                        )
+                        conn.executemany(
+                            """
+                            INSERT INTO building_label_rtree (id, min_lat, max_lat, min_lon, max_lon)
+                            VALUES (?, ?, ?, ?, ?)
+                            """,
+                            rtree_tuples,
+                        )
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+                        VALUES (?, ?, ?, ?, 0)
+                        """,
+                        ("building_label", dv, built_at, len(b_tuples)),
+                    )
+            except Exception as exc:
+                print(
+                    f"[build_db] WARNING: building_label supplement degraded: {exc}",
                     file=sys.stderr,
                 )
 

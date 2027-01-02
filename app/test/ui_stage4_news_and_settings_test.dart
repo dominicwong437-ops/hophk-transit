@@ -248,7 +248,7 @@ void main() {
       expect(prefs.plannerDestLabel, isNull);
       expect(prefs.plannerDepartMode, 'now');
       expect(prefs.plannerFareProfile, 'adult');
-      expect(prefs.plannerRankingFilter, 'fastest');
+      expect(prefs.plannerRankingFilter, 'recommended');
       expect(prefs.plannerResetSeq, 1);
       expect(find.text('已還原規劃預設值'), findsOneWidget);
     });

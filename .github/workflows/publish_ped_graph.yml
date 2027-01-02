@@ -100,10 +100,13 @@ jobs:
           from pipeline.map.build_pedestrian_graph import verify_hped_gz
 
           MAX_BYTES = 15_000_000
-          for ver, d in ((1, "/tmp/hophk_ped_build_v1"), (2, "/tmp/hophk_ped_build_v2")):
+          for ver, d, gz_name, mf_name in (
+              (1, "/tmp/hophk_ped_build_v1", "hk_pedestrian_graph.bin.gz", "offline_ped_graph_manifest.json"),
+              (2, "/tmp/hophk_ped_build_v2", "hk_pedestrian_graph_v2.bin.gz", "offline_ped_graph_v2_manifest.json"),
+          ):
               out_dir = Path(d)
-              gz_path = out_dir / "hk_pedestrian_graph.bin.gz"
-              mf_path = out_dir / "offline_ped_graph_manifest.json"
+              gz_path = out_dir / gz_name
+              mf_path = out_dir / mf_name
               mf = json.loads(mf_path.read_text(encoding="utf-8"))
               check = verify_hped_gz(gz_path, max_bytes=MAX_BYTES)
               if check["version"] != ver:
@@ -115,6 +118,11 @@ jobs:
               for key in ("pack_id", "version", "bytes", "sha256", "node_count", "edge_count", "url", "attribution", "licence"):
                   if not mf.get(key):
                       raise SystemExit(f"ERROR: Manifest v{ver} missing required field '{key}'")
+              if ver == 2:
+                  # Also stage canonical pointer filename expected by AppConfig.offlinePedGraphManifestUrl.
+                  (out_dir / "offline_ped_graph_manifest.json").write_text(
+                      mf_path.read_text(encoding="utf-8"), encoding="utf-8"
+                  )
               print(f"PASS v{ver}: {gz_path.name} bytes={check['bytes']} (< {MAX_BYTES}) nodes={check['node_count']} edges={check['edge_count']} sha256={check['sha256']}")
           PY
 
@@ -133,7 +141,8 @@ jobs:
             --title "HopHK Offline Pedestrian Graph ${RELEASE_TAG} (HPED v1)" \
             --notes "Immutable offline CSDI pedestrian footpath graph (${RELEASE_TAG}, HPED v1). © HKSAR Lands Department (CSDI)."
           gh release create "${RELEASE_TAG_V2}" \
-            /tmp/hophk_ped_build_v2/hk_pedestrian_graph.bin.gz \
+            /tmp/hophk_ped_build_v2/hk_pedestrian_graph_v2.bin.gz \
+            /tmp/hophk_ped_build_v2/offline_ped_graph_v2_manifest.json \
             /tmp/hophk_ped_build_v2/offline_ped_graph_manifest.json \
             --target "${GITHUB_SHA}" \
             --title "HopHK Offline Pedestrian Graph ${RELEASE_TAG_V2} (HPED v2 3D Elevation)" \
@@ -147,23 +156,26 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for tag in "${RELEASE_TAG}" "${RELEASE_TAG_V2}"; do
+          for entry in "${RELEASE_TAG}:hk_pedestrian_graph.bin.gz" "${RELEASE_TAG_V2}:hk_pedestrian_graph_v2.bin.gz"; do
+            tag="${entry%%:*}"
+            gz_name="${entry#*:}"
             rm -rf /tmp/hophk_ped_verify
             mkdir -p /tmp/hophk_ped_verify
             BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}"
             curl -fSL -o /tmp/hophk_ped_verify/offline_ped_graph_manifest.json "${BASE}/offline_ped_graph_manifest.json"
-            curl -fSL -o /tmp/hophk_ped_verify/hk_pedestrian_graph.bin.gz "${BASE}/hk_pedestrian_graph.bin.gz"
-            python3 - <<'PY'
-            import hashlib, json
+            curl -fSL -o "/tmp/hophk_ped_verify/${gz_name}" "${BASE}/${gz_name}"
+            GZ_NAME="${gz_name}" python3 - <<'PY'
+            import hashlib, json, os
             from pathlib import Path
             mf = json.loads(Path("/tmp/hophk_ped_verify/offline_ped_graph_manifest.json").read_text(encoding="utf-8"))
-            gz = Path("/tmp/hophk_ped_verify/hk_pedestrian_graph.bin.gz").read_bytes()
-            sha = hashlib.sha256(gz).hexdigest()
-            if len(gz) != mf["bytes"]:
-                raise SystemExit(f"ERROR: Live size mismatch: {len(gz)} != {mf['bytes']}")
+            gz = Path("/tmp/hophk_ped_verify") / os.environ["GZ_NAME"]
+            gz_bytes = gz.read_bytes()
+            sha = hashlib.sha256(gz_bytes).hexdigest()
+            if len(gz_bytes) != mf["bytes"]:
+                raise SystemExit(f"ERROR: Live size mismatch: {len(gz_bytes)} != {mf['bytes']}")
             if sha != mf["sha256"]:
                 raise SystemExit(f"ERROR: Live SHA-256 mismatch: {sha} != {mf['sha256']}")
-            print(f"VERIFIED LIVE: bytes={len(gz)} sha256={sha}")
+            print(f"VERIFIED LIVE {gz.name}: bytes={len(gz_bytes)} sha256={sha}")
             PY
           done
 

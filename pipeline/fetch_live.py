@@ -105,14 +105,18 @@ def require_tier_a_source(source_id: str, register_path: Path = DEFAULT_REGISTER
 
 
 BBI_EXCEPTION_TIER = "B_bbi_exception"
-CTB_BBI_SCHEME_IDS: tuple[int, ...] = (2, 3, 4, 10, 20)
+# Full CTB BBI scheme ID probe range (1..60); fetch_bbi_snapshots skips 404/empty IDs gracefully.
+CTB_BBI_SCHEME_IDS: tuple[int, ...] = tuple(range(1, 61))
+CTB_BBI_REQUIRED_SCHEME_IDS: tuple[int, ...] = (2, 3, 4, 10, 20)
 HKBUS_FANDOM_BBI_TITLES: tuple[str, ...] = (
     "九巴與香港電車轉乘優惠計劃",
     "九巴與進智公交轉乘優惠計劃",
+    "城門隧道轉車站",
 )
 HKRAIL_FANDOM_BBI_TITLES: tuple[str, ...] = (
     "港鐵轉乘優惠",
     "輕鐵轉車票",
+    "港鐵巴士",
 )
 BBI_FANDOM_LICENSE = "CC-BY-SA"
 BBI_FANDOM_LICENSE_URL = "https://www.fandom.com/licensing"
@@ -1687,33 +1691,52 @@ def fetch_live_bbi_snapshots(
             "record_count": len(raw),
         }
 
-    # 2. CTB EN schemes (list endpoint returns 404; fetch verified scheme IDs)
+    # 2. CTB BBI schemes: probe full scheme ID range (preferring TC Chinese stop names, fallback EN).
     ctb_meta = require_bbi_exception_source("ctb_bbi_en", fetcher.register_path)
-    ctb_url_tmpl = str(ctb_meta["url"])
+    ctb_en_tmpl = str(ctb_meta["url"])
+    ctb_tc_tmpl = ctb_en_tmpl.replace("/scheme/en/", "/scheme/tc/")
     ctb_schemes: list[dict[str, Any]] = []
     ctb_entry_total = 0
+    ctb_succeeded_ids: list[int] = []
     for scheme_id in ctb_scheme_ids:
-        sch_url = ctb_url_tmpl.replace("{scheme_id}", str(scheme_id))
-        rec = fetcher.fetch_one(
-            "ctb_bbi_en",
-            f"raw/bbi/ctb_scheme_en_{scheme_id}.json",
-            url_override=sch_url,
-            use_cache=use_cache,
-            abort_event=abort_event,
-            allow_bbi_exception=True,
-        )
-        entries = _read_json_rel(fetcher, rec["file"], str(rec.get("content_type") or ""))
-        if isinstance(entries, dict):
-            entries = entries.get("data") or entries.get("entries") or []
-        if not isinstance(entries, list) or not entries:
-            raise FetchError(f"Empty or invalid CTB BBI scheme payload for scheme_id={scheme_id}")
+        is_required = scheme_id in CTB_BBI_REQUIRED_SCHEME_IDS
+        entries: Any = None
+        used_rec: dict[str, Any] | None = None
+        for lang, tmpl in (("tc", ctb_tc_tmpl), ("en", ctb_en_tmpl)):
+            sch_url = tmpl.replace("{scheme_id}", str(scheme_id))
+            try:
+                rec = fetcher.fetch_one(
+                    "ctb_bbi_en",
+                    f"raw/bbi/ctb_scheme_{lang}_{scheme_id}.json",
+                    url_override=sch_url,
+                    use_cache=use_cache,
+                    abort_event=abort_event,
+                    allow_bbi_exception=True,
+                )
+                raw_payload = _read_json_rel(fetcher, rec["file"], str(rec.get("content_type") or ""))
+                cand_entries = (
+                    raw_payload.get("data") or raw_payload.get("entries") or []
+                    if isinstance(raw_payload, dict)
+                    else raw_payload
+                )
+                if isinstance(cand_entries, list) and cand_entries:
+                    entries = cand_entries
+                    used_rec = rec
+                    break
+            except Exception:
+                continue
+        if not isinstance(entries, list) or not entries or used_rec is None:
+            if is_required:
+                raise FetchError(f"Empty or invalid required CTB BBI scheme payload for scheme_id={scheme_id}")
+            continue
         ctb_schemes.append({"scheme_id": f"CTB:{scheme_id}", "entries": entries})
+        ctb_succeeded_ids.append(scheme_id)
         ctb_entry_total += len(entries)
-        recs.append(rec)
+        recs.append(used_rec)
     ctb_out = snap_bbi_dir / "ctb_bbi_en.json"
     _write_json_atomic(ctb_out, ctb_schemes)
     source_summary["ctb_bbi_en"] = {
-        "scheme_ids": list(ctb_scheme_ids),
+        "scheme_ids": ctb_succeeded_ids,
         "file": "snapshots/bbi/ctb_bbi_en.json",
         "sha256": _sha256_file(ctb_out),
         "size_bytes": ctb_out.stat().st_size,
@@ -1754,9 +1777,12 @@ def fetch_live_bbi_snapshots(
         by_title = {str(p.get("title") or ""): p for p in api_pages if isinstance(p, dict)}
         out_pages: list[dict[str, Any]] = []
         wiki_base = api_base.rsplit("/api.php", 1)[0]
+        optional_titles = {"城門隧道轉車站", "港鐵巴士"}
         for title in titles:
             pg = by_title.get(title)
             if not pg or pg.get("missing"):
+                if title in optional_titles:
+                    continue
                 raise FetchError(f"Missing Fandom BBI wiki page '{title}' from {sid}")
             revs = pg.get("revisions") or []
             rev = revs[0] if revs and isinstance(revs[0], dict) else {}

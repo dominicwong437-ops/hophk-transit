@@ -154,6 +154,31 @@ EXPECTED_UPSTREAM_DEFECT_EXCLUSIONS: dict[tuple[str, str, str, str], dict[str, s
         ),
         "recheck_after": "2027-01-26",
     },
+    (
+        "kmb_lwb",
+        "route_stop",
+        "72X:I:1:D1476B95BBD127BA",
+        "orphan_stop:D1476B95BBD127BA",
+    ): {
+        "evidence": (
+            "Observed in GHA run 53318236665 (2027-01-02): KMB 72X:I:1 references "
+            "stop D1476B95BBD127BA which is absent from /v1/transport/kmb/stop; "
+            "GTFS static fallback preserved for KMB:72X:I:1."
+        ),
+        "recheck_after": "2027-02-02",
+    },
+    (
+        "kmb_lwb",
+        "route_stop_set",
+        "KMB:72X:I:1",
+        "gap_seq",
+    ): {
+        "evidence": (
+            "Resulting seq gap on KMB:72X:I:1 after dropping upstream-missing stop "
+            "D1476B95BBD127BA in GHA run 53318236665 (2027-01-02); GTFS static fallback preserved."
+        ),
+        "recheck_after": "2027-02-02",
+    },
     # Verified live KMB /route vs /route-stop drift (GHA run 52201336226, 2026-12-28):
     # routes 270:O:2, 270:I:1, 273B:I:1 briefly mismatched between cached /route and /route-stop.
     **{

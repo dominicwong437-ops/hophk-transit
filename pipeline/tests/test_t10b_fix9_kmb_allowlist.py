@@ -35,7 +35,7 @@ def test_kmb_76a_allowlist_metadata_and_expiry():
         k: v for k, v in EXPECTED_UPSTREAM_DEFECT_EXCLUSIONS.items() if "76A" in k[2]
     }
     assert len(kmb_76a) == 2
-    assert len(EXPECTED_UPSTREAM_DEFECT_EXCLUSIONS) == 21
+    assert len(EXPECTED_UPSTREAM_DEFECT_EXCLUSIONS) == 23
     for meta in kmb_76a.values():
         assert meta.get("recheck_after") == "2027-01-26"
         assert "A5CCD492A487E458" in meta.get("evidence", "")

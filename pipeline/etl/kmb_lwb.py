@@ -69,36 +69,42 @@ def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+from pipeline.etl.td_gtfs import load_gtfs_canonical_route_lookup
+
+
 def _load_gtfs_agency_lookup(
     gtfs_en_dir: Path,
 ) -> tuple[dict[str, tuple[str, str]], set[str]]:
     """Return (lookup, collisions) for KMB-family routes.
 
-    lookup maps route_short_name -> (agency_id, gtfs_route_id).
+    lookup maps route_short_name -> (agency_id, canonical_gtfs_route_id).
     collisions contains route_short_name values seen across >1 distinct agency_id.
     """
-    candidates: dict[str, dict[str, str]] = defaultdict(dict)
-    routes_path = gtfs_en_dir / "routes.txt"
-    if routes_path.exists():
-        with routes_path.open("r", encoding="utf-8-sig", newline="") as f:
-            for row in csv.DictReader(f):
-                agency_id = row.get("agency_id", "").strip()
-                if agency_id not in KMB_FAMILY_AGENCIES:
-                    continue
-                code = row.get("route_short_name", "").strip().upper()
-                gtfs_id = row.get("route_id", "").strip()
-                if code:
-                    candidates[code][agency_id] = gtfs_id
-
-    lookup: dict[str, tuple[str, str]] = {}
-    collisions: set[str] = set()
-    for code, agency_map in candidates.items():
-        if len(agency_map) > 1:
-            collisions.add(code)
-        else:
-            agency_id, gtfs_id = next(iter(agency_map.items()))
-            lookup[code] = (agency_id, gtfs_id)
+    lookup, collisions, _ = load_gtfs_canonical_route_lookup(
+        gtfs_en_dir, KMB_FAMILY_AGENCIES
+    )
     return lookup, collisions
+
+
+def _match_variant_gtfs_id(
+    canonical_gtfs_id: str,
+    svc_type: str,
+    orig_en: str,
+    dest_en: str,
+    candidates: list[dict[str, Any]],
+) -> str:
+    """For KMB special departures (`svc_type != '1'`), prefer a matching variant GTFS route_id if one exists."""
+    if svc_type == "1" or len(candidates) <= 1:
+        return canonical_gtfs_id
+    o_norm = orig_en.strip().lower()
+    d_norm = dest_en.strip().lower()
+    if not o_norm or not d_norm:
+        return canonical_gtfs_id
+    for cand in candidates:
+        ln = str(cand.get("route_long_name") or "").lower()
+        if o_norm in ln and d_norm in ln:
+            return str(cand["route_id"])
+    return canonical_gtfs_id
 
 
 def _parse_hk_coord(lat_raw: Any, lon_raw: Any) -> tuple[float, float] | None:
@@ -158,7 +164,9 @@ def load_kmb_lwb_to_sqlite(
         prov_rows,
     )
 
-    gtfs_lookup, gtfs_collisions = _load_gtfs_agency_lookup(gtfs_en_dir)
+    gtfs_lookup, gtfs_collisions, gtfs_candidates = load_gtfs_canonical_route_lookup(
+        gtfs_en_dir, KMB_FAMILY_AGENCIES
+    )
     quarantine: list[dict[str, str]] = []
     operator_route_counts: Counter[str] = Counter()
     route_uid_by_key: dict[tuple[str, str, str], str] = {}
@@ -201,7 +209,14 @@ def load_kmb_lwb_to_sqlite(
             )
             continue
 
-        agency_id, gtfs_id = gtfs_lookup[code]
+        agency_id, canonical_gtfs_id = gtfs_lookup[code]
+        gtfs_id = _match_variant_gtfs_id(
+            canonical_gtfs_id,
+            svc_type,
+            str(r.get("orig_en", "")),
+            str(r.get("dest_en", "")),
+            gtfs_candidates.get(code, []),
+        )
         is_joint = 1 if agency_id in JOINT_AGENCIES else 0
         # Canonical route_uid matches td_gtfs.py. svc_type != "1" creates a separate
         # route row sharing gtfs_id (GTFS calendar/frequency/first_last stay on svc_type="1").

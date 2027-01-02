@@ -38,6 +38,23 @@ double toblerSlopeFactor(double gradient, {bool isElderly = false}) {
   return raw.clamp(1.0, cap);
 }
 
+/// Progressive super-linear discomfort penalty (seconds-equivalent for generalized
+/// routing cost) as total uphill elevation gain increases (Issue #12).
+///
+/// At a fixed gradient (e.g. 10 deg), climbing higher (`elevationGainM` larger)
+/// incurs a strictly higher penalty per meter (`k * Δh^1.5`), capturing fatigue
+/// without distorting the displayed physical walk clock.
+int elevationClimbDiscomfortPenaltySec(
+  double elevationGainMeters, {
+  bool isElderly = false,
+}) {
+  if (!elevationGainMeters.isFinite || elevationGainMeters <= 5.0) return 0;
+  final effectiveGain = elevationGainMeters - 5.0;
+  final k = isElderly ? 1.8 : 0.9;
+  final raw = k * math.pow(effectiveGain, 1.5);
+  return raw.round().clamp(0, isElderly ? 2400 : 1200);
+}
+
 /// Direction-aware walk calculator and cache.
 ///
 /// Cache keys include `(fromId, toId, isUrban, badWeather, slopeBucket, speedBucket, pen, elderly)`

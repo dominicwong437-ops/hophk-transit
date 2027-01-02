@@ -46,6 +46,8 @@ class AppPreferencesController extends ChangeNotifier {
   double _walkSpeedMps;
   bool _notificationsEnabled = true;
   bool _autoUpdateData = true;
+  int? _lastDbCheckMs;
+  int? _lastGeometryCheckMs;
   bool _gpsEnabled = true;
   double _fontScale = 1.0;
   ThemeMode _themeMode = ThemeMode.light;
@@ -60,6 +62,8 @@ class AppPreferencesController extends ChangeNotifier {
   double get walkSpeedMps => _walkSpeedMps;
   bool get notificationsEnabled => _notificationsEnabled;
   bool get autoUpdateData => _autoUpdateData;
+  int? get lastDbCheckMs => _lastDbCheckMs;
+  int? get lastGeometryCheckMs => _lastGeometryCheckMs;
   bool get gpsEnabled => _gpsEnabled;
   double get fontScale => _fontScale;
   ThemeMode get themeMode => _themeMode;
@@ -74,6 +78,16 @@ class AppPreferencesController extends ChangeNotifier {
   bool get isLoaded => _loaded;
   List<FavouriteStop> get favouriteStops => List.unmodifiable(_favouriteStops);
   List<FavouriteRoute> get favouriteRoutes => List.unmodifiable(_favouriteRoutes);
+
+  Future<void> recordDbCheckMs(int epochMs) async {
+    _lastDbCheckMs = epochMs;
+    await _persist();
+  }
+
+  Future<void> recordGeometryCheckMs(int epochMs) async {
+    _lastGeometryCheckMs = epochMs;
+    await _persist();
+  }
 
   static ThemeMode _parseThemeMode(Object? raw) {
     switch (raw) {
@@ -125,6 +139,9 @@ class AppPreferencesController extends ChangeNotifier {
           'walkSpeedMps': _walkSpeedMps,
           'notificationsEnabled': _notificationsEnabled,
           'autoUpdateData': _autoUpdateData,
+          if (_lastDbCheckMs != null) 'lastDbCheckMs': _lastDbCheckMs,
+          if (_lastGeometryCheckMs != null)
+            'lastGeometryCheckMs': _lastGeometryCheckMs,
           'gpsEnabled': _gpsEnabled,
           'fontScale': _fontScale,
           'themeMode': _themeModeName(_themeMode),
@@ -166,6 +183,14 @@ class AppPreferencesController extends ChangeNotifier {
           final autoUpd = decoded['autoUpdateData'];
           if (autoUpd is bool) {
             _autoUpdateData = autoUpd;
+          }
+          final lastDb = decoded['lastDbCheckMs'];
+          if (lastDb is int) {
+            _lastDbCheckMs = lastDb;
+          }
+          final lastGeo = decoded['lastGeometryCheckMs'];
+          if (lastGeo is int) {
+            _lastGeometryCheckMs = lastGeo;
           }
           final gps = decoded['gpsEnabled'];
           if (gps is bool) {

@@ -1936,6 +1936,113 @@ def build_database(
                     f"[build_db] ERROR: waypoints_shape gate failed: {waypoints_gate_status['error']}",
                     file=sys.stderr,
                 )
+
+        # Isolated OSM (ODbL 1.0) route_shape supplement (Issue #3):
+        # overlays ONLY remaining schematic/missing rows (never overwrites csdi/waypoints).
+        osm_shape_seed = REPO_ROOT / "pipeline" / "data" / "osm_route_shape_seed.json"
+        if osm_shape_seed.is_file():
+            try:
+                osm_payload = json.loads(osm_shape_seed.read_text(encoding="utf-8"))
+                osm_rows = osm_payload.get("rows") if isinstance(osm_payload, dict) else None
+                if isinstance(osm_rows, list):
+                    active_uids = {
+                        row[0] for row in conn.execute("SELECT route_uid FROM route WHERE active = 1").fetchall()
+                    }
+                    osm_applied = 0
+                    for item in osm_rows:
+                        if not isinstance(item, dict):
+                            continue
+                        uid = item.get("route_uid")
+                        if not uid or uid not in active_uids:
+                            continue
+                        cur_st = conn.execute(
+                            "SELECT source_type FROM route_shape WHERE route_uid = ?",
+                            (uid,),
+                        ).fetchone()
+                        if cur_st is not None and cur_st[0] in ("csdi", "waypoints"):
+                            continue
+                        conn.execute(
+                            """
+                            INSERT OR REPLACE INTO route_shape (route_uid, polyline, source_type, point_count, length_m)
+                            VALUES (?, ?, 'osm', ?, ?)
+                            """,
+                            (
+                                uid,
+                                item["polyline"],
+                                int(item["point_count"]),
+                                float(item["length_m"]) if item.get("length_m") is not None else None,
+                            ),
+                        )
+                        osm_applied += 1
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+                        VALUES (?, ?, ?, ?, 0)
+                        """,
+                        ("osm_route_shape", dv, built_at, osm_applied),
+                    )
+            except Exception as exc:
+                print(
+                    f"[build_db] WARNING: osm_route_shape supplement degraded: {exc}",
+                    file=sys.stderr,
+                )
+
+        # Isolated OSM (ODbL 1.0) multi-entrance venue supplement (Issue #18):
+        # universities, major estates, and shopping malls.
+        osm_venue_seed = REPO_ROOT / "pipeline" / "data" / "osm_venue_entrances_seed.json"
+        if osm_venue_seed.is_file():
+            try:
+                v_payload = json.loads(osm_venue_seed.read_text(encoding="utf-8"))
+                v_rows = v_payload.get("venues") if isinstance(v_payload, dict) else None
+                if isinstance(v_rows, list):
+                    ve_tuples: list[tuple[Any, ...]] = []
+                    for venue in v_rows:
+                        if not isinstance(venue, dict):
+                            continue
+                        vkey = str(venue.get("venue_key") or "").strip()
+                        n_zh = str(venue.get("name_zh") or "").strip()
+                        n_en = str(venue.get("name_en") or "").strip()
+                        cat = str(venue.get("category") or "venue").strip()
+                        ents = venue.get("entrances") or []
+                        if not vkey or not n_zh or not isinstance(ents, list):
+                            continue
+                        for ent in ents:
+                            if not isinstance(ent, dict):
+                                continue
+                            eid = str(ent.get("entrance_id") or "").strip()
+                            lbl = str(ent.get("label_zh") or "").strip() or None
+                            try:
+                                lat = float(ent["lat"])
+                                lon = float(ent["lon"])
+                            except (KeyError, TypeError, ValueError):
+                                continue
+                            if eid and 22.10 <= lat <= 22.62 and 113.78 <= lon <= 114.50:
+                                ve_tuples.append(
+                                    (vkey, n_zh, n_en, cat, eid, lbl, lat, lon, "osm_venue_entrances")
+                                )
+                    if ve_tuples:
+                        conn.executemany(
+                            """
+                            INSERT OR REPLACE INTO venue_entrance (
+                                venue_key, name_zh, name_en, category,
+                                entrance_id, label_zh, lat, lon, source_id
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            ve_tuples,
+                        )
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO build_meta (module, build_id, fetched_at, row_count, is_lkg)
+                        VALUES (?, ?, ?, ?, 0)
+                        """,
+                        ("venue_entrance", dv, built_at, len(ve_tuples)),
+                    )
+            except Exception as exc:
+                print(
+                    f"[build_db] WARNING: venue_entrance supplement degraded: {exc}",
+                    file=sys.stderr,
+                )
+
         rebuild_search_and_spatial_indexes(conn)
         conn.execute("PRAGMA journal_mode = DELETE;")
         conn.commit()

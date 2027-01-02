@@ -159,12 +159,26 @@ String _normalizeTerminusStem(String zh, String en) {
   return normalizeBlockPhaseSuffix(simplifyTransitDisplayName(base));
 }
 
+/// Strips `HKI-`, `KLN-`, `NT-` region prefix from GMB route codes for matching/sorting.
+String stripGmbRegionPrefixCode(String operatorCode, String routeCode) {
+  final trimmed = routeCode.trim();
+  if (operatorCode.trim().toUpperCase() == 'GMB') {
+    final m = RegExp(r'^(?:HKI|KLN|NT)-(.+)$', caseSensitive: false)
+        .firstMatch(trimmed);
+    if (m != null) return m.group(1)!.trim();
+  }
+  return trimmed;
+}
+
+String _cleanRouteCodeUp(TransitRoute route) =>
+    stripGmbRegionPrefixCode(route.operatorCode, route.routeCode).toUpperCase();
+
 String _matchTierKey(TransitRoute route, String query) {
   final q = query.trim().toUpperCase();
   if (q.isEmpty) return '0';
-  final codeUp = route.routeCode.trim().toUpperCase();
-  if (codeUp == q) return '0:$codeUp';
-  if (codeUp.startsWith(q)) return '1:$codeUp';
+  final codeUp = _cleanRouteCodeUp(route);
+  if (codeUp == q) return '0';
+  if (codeUp.startsWith(q)) return '1';
   return '2';
 }
 
@@ -262,7 +276,7 @@ List<RouteSearchEntry> buildRouteSearchEntries({
     );
   }
 
-  // 3. Final sort: match tier -> (GPS proximity when enabled & same tier/code)
+  // 3. Final sort: match tier -> (GPS proximity when enabled & same tier)
   //    -> natural alphanumeric route code -> svc_type '1' first -> operator.
   final q = query.trim().toUpperCase();
   entries.sort((a, b) {
@@ -270,17 +284,18 @@ List<RouteSearchEntry> buildRouteSearchEntries({
     final tb = _matchTierKey(b.primary, q);
 
     if (q.isNotEmpty) {
-      final aExact = a.primary.routeCode.trim().toUpperCase() == q;
-      final bExact = b.primary.routeCode.trim().toUpperCase() == q;
+      final aCode = _cleanRouteCodeUp(a.primary);
+      final bCode = _cleanRouteCodeUp(b.primary);
+      final aExact = aCode == q;
+      final bExact = bCode == q;
       if (aExact != bExact) return aExact ? -1 : 1;
 
-      final aPrefix = a.primary.routeCode.trim().toUpperCase().startsWith(q);
-      final bPrefix = b.primary.routeCode.trim().toUpperCase().startsWith(q);
+      final aPrefix = aCode.startsWith(q);
+      final bPrefix = bCode.startsWith(q);
       if (aPrefix != bPrefix) return aPrefix ? -1 : 1;
     }
 
-    // Within the same exact/prefix route code (e.g. GMB 95M vs KMB 95M) or
-    // same query tier when GPS is enabled, closer route ranks first.
+    // Within the same match tier when GPS is enabled, closer route ranks first.
     if (gpsEnabled && ta == tb) {
       final da = a.nearestDistanceMeters;
       final db = b.nearestDistanceMeters;
@@ -291,7 +306,10 @@ List<RouteSearchEntry> buildRouteSearchEntries({
       if (da == null && db != null) return 1;
     }
 
-    final codeCmp = compareRouteCodesNatural(a.primary.routeCode, b.primary.routeCode);
+    final codeCmp = compareRouteCodesNatural(
+      _cleanRouteCodeUp(a.primary),
+      _cleanRouteCodeUp(b.primary),
+    );
     if (codeCmp != 0) return codeCmp;
 
     final sa = a.primary.svcType == '1' ? 0 : 1;

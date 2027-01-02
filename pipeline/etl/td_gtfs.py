@@ -84,6 +84,117 @@ def _mode_for_agency(agency_id: str) -> str:
     return AGENCY_TO_MODE.get(agency_id, "BUS")
 
 
+def _numeric_route_id_key(route_id: str) -> tuple[int, str]:
+    s = route_id.strip()
+    if s.isdigit():
+        return (int(s), s)
+    return (10**12, s)
+
+
+def load_gtfs_canonical_route_lookup(
+    gtfs_en_dir: Path,
+    allowed_agencies: frozenset[str],
+) -> tuple[dict[str, tuple[str, str]], set[str], dict[str, list[dict[str, Any]]]]:
+    """Deterministically resolve `route_short_name -> (agency_id, canonical_gtfs_id)`.
+
+    Fixes the last-row-wins overwrite bug where a single-bound short-working / peak
+    GTFS `route_id` (e.g. KMB 67M `1000742` or KMB 40 `8328`) clobbered the canonical
+    two-way main `route_id` (e.g. `1207`).
+
+    Scoring preference per `(agency_id, route_short_name)`:
+      1. Serves BOTH bounds (`1` and `2`) in `trips.txt` / `fare_rules.txt`
+      2. Higher distinct bound count in `fare_rules.txt`
+      3. Higher distinct bound count in `trips.txt`
+      4. Higher trip count in `trips.txt`
+      5. Lowest numeric `route_id` (canonical TD GTFS base route ID)
+    """
+    routes_path = gtfs_en_dir / "routes.txt"
+    if not routes_path.exists():
+        return {}, set(), {}
+
+    candidates_by_code: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    valid_rids: set[str] = set()
+    with routes_path.open("r", encoding="utf-8-sig", newline="") as f:
+        for row in csv.DictReader(f):
+            agency_id = (row.get("agency_id") or "").strip()
+            if agency_id not in allowed_agencies:
+                continue
+            code = (row.get("route_short_name") or "").strip().upper()
+            gtfs_id = (row.get("route_id") or "").strip()
+            if not code or not gtfs_id:
+                continue
+            valid_rids.add(gtfs_id)
+            candidates_by_code[code][agency_id].append(
+                {
+                    "route_id": gtfs_id,
+                    "agency_id": agency_id,
+                    "route_long_name": (row.get("route_long_name") or "").strip(),
+                }
+            )
+
+    # Gather bound & trip counts only for candidate route_ids.
+    trip_bounds: dict[str, set[str]] = defaultdict(set)
+    trip_counts: Counter[str] = Counter()
+    trips_path = gtfs_en_dir / "trips.txt"
+    if trips_path.exists() and valid_rids:
+        with trips_path.open("r", encoding="utf-8-sig", newline="") as f:
+            for row in csv.DictReader(f):
+                rid = (row.get("route_id") or "").strip()
+                if rid not in valid_rids:
+                    continue
+                trip_counts[rid] += 1
+                did = (row.get("direction_id") or "").strip()
+                if did in ("0", "1"):
+                    trip_bounds[rid].add("1" if did == "0" else "2")
+                else:
+                    tid = (row.get("trip_id") or "").strip()
+                    parts = tid.split("-")
+                    if len(parts) >= 2 and parts[0] == rid and parts[1] in ("1", "2"):
+                        trip_bounds[rid].add(parts[1])
+
+    fare_bounds: dict[str, set[str]] = defaultdict(set)
+    fr_path = gtfs_en_dir / "fare_rules.txt"
+    if fr_path.exists() and valid_rids:
+        with fr_path.open("r", encoding="utf-8-sig", newline="") as f:
+            for row in csv.DictReader(f):
+                fid = (row.get("fare_id") or "").strip()
+                parts = fid.split("-")
+                if len(parts) == 4 and parts[0] in valid_rids and parts[1] in ("1", "2"):
+                    fare_bounds[parts[0]].add(parts[1])
+
+    def _rank_key(item: dict[str, Any]) -> tuple[int, int, int, int, int, tuple[int, str]]:
+        rid = item["route_id"]
+        tb = len(trip_bounds.get(rid, ()))
+        fb = len(fare_bounds.get(rid, ()))
+        both_trips = 1 if tb >= 2 else 0
+        both_fares = 1 if fb >= 2 else 0
+        # Sort descending on counts, ascending on numeric route_id.
+        return (-both_trips, -both_fares, -fb, -tb, -trip_counts.get(rid, 0), _numeric_route_id_key(rid))
+
+    lookup: dict[str, tuple[str, str]] = {}
+    collisions: set[str] = set()
+    all_candidates: dict[str, list[dict[str, Any]]] = {}
+    for code, agency_map in candidates_by_code.items():
+        if len(agency_map) > 1:
+            collisions.add(code)
+            continue
+        agency_id, items = next(iter(agency_map.items()))
+        # Deduplicate route_id preserving metadata
+        dedup: dict[str, dict[str, Any]] = {}
+        for it in items:
+            dedup.setdefault(it["route_id"], it)
+        ranked = sorted(dedup.values(), key=_rank_key)
+        for it in ranked:
+            it["trip_bounds"] = sorted(trip_bounds.get(it["route_id"], ()))
+            it["fare_bounds"] = sorted(fare_bounds.get(it["route_id"], ()))
+            it["trip_count"] = trip_counts.get(it["route_id"], 0)
+        lookup[code] = (agency_id, ranked[0]["route_id"])
+        all_candidates[code] = ranked
+    return lookup, collisions, all_candidates
+
+
 def load_gtfs_to_sqlite(
     conn: sqlite3.Connection,
     gtfs_en_dir: Path = DEFAULT_EN_DIR,
@@ -173,6 +284,40 @@ def load_gtfs_to_sqlite(
             return "O" if parts[1] == "1" else "I"
         return None
 
+    # Pre-score candidate route_ids per (agency_id, route_code) so secondary peak/short-working
+    # GTFS route_ids never clobber the canonical two-way main route_uid's gtfs_id or frequencies.
+    _rid_bounds: dict[str, set[str]] = defaultdict(set)
+    _rid_trips: Counter[str] = Counter()
+    for t in trips_rows:
+        rid = t["route_id"].strip()
+        if rid not in accepted_routes:
+            continue
+        b = _resolve_gtfs_bound(rid, t["trip_id"].strip(), (t.get("direction_id") or "").strip())
+        if b is not None:
+            _rid_bounds[rid].add(b)
+            _rid_trips[rid] += 1
+
+    _canonical_rid_for_uid: dict[str, str] = {}
+    for t in trips_rows:
+        rid = t["route_id"].strip()
+        if rid not in accepted_routes:
+            continue
+        b = _resolve_gtfs_bound(rid, t["trip_id"].strip(), (t.get("direction_id") or "").strip())
+        if b is None:
+            continue
+        meta = accepted_routes[rid]
+        svc_type = str(rid) if meta["agency_id"] == "GMB" else "1"
+        ruid = f"{meta['agency_id']}:{meta['route_code']}:{b}:{svc_type}"
+        prev = _canonical_rid_for_uid.get(ruid)
+        if prev is None:
+            _canonical_rid_for_uid[ruid] = rid
+        elif prev != rid:
+            # Prefer route_id serving both bounds, then higher trip count, then lower numeric ID.
+            prev_key = (-(1 if len(_rid_bounds[prev]) >= 2 else 0), -len(_rid_bounds[prev]), -_rid_trips[prev], _numeric_route_id_key(prev))
+            curr_key = (-(1 if len(_rid_bounds[rid]) >= 2 else 0), -len(_rid_bounds[rid]), -_rid_trips[rid], _numeric_route_id_key(rid))
+            if curr_key < prev_key:
+                _canonical_rid_for_uid[ruid] = rid
+
     for t in trips_rows:
         route_id = t["route_id"].strip()
         trip_id = t["trip_id"].strip()
@@ -198,6 +343,9 @@ def load_gtfs_to_sqlite(
         # to match GMB API route_id 1:1; other agencies use svc_type="1").
         svc_type = str(route_id) if meta["agency_id"] == "GMB" else "1"
         route_uid = f"{meta['agency_id']}:{meta['route_code']}:{bound}:{svc_type}"
+        # Skip secondary non-canonical GTFS route_ids colliding on the same svc_type="1" route_uid.
+        if _canonical_rid_for_uid.get(route_uid) != route_id:
+            continue
         trip_info[trip_id] = {
             "route_id": route_id,
             "route_uid": route_uid,

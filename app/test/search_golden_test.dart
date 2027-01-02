@@ -165,7 +165,7 @@ void main() {
       await settleWithRealAsync(tester);
 
       expect(find.text('搜尋路線'), findsOneWidget);
-      expect(find.textContaining('DB: seed-fixture-v3'), findsOneWidget);
+      expect(find.textContaining('DB: '), findsNothing);
 
       await expectLater(
         find.byType(RouteSearchScreen),

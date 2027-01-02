@@ -6,6 +6,7 @@ import '../map/route_shape.dart' as route_shape;
 import '../places/smart_search_utils.dart';
 import '../routing/bbi_query.dart';
 import '../routing/walk_model.dart';
+import '../service/service_calendar.dart';
 import 'database_manager.dart';
 import 'models.dart';
 import 'route_search_utils.dart';
@@ -158,7 +159,7 @@ class TransitRepository {
   Future<List<TransitRoute>> searchRoutes({
     String query = '',
     String? operatorFilter,
-    int limit = 60,
+    int limit = 200,
   }) async {
     final trimmed = query.trim();
     final opCodes = operatorsForSearchFilter(operatorFilter);
@@ -210,7 +211,8 @@ class TransitRepository {
       }
     }
 
-    // 1. Direct route code, origin, and destination match.
+    // 1. Direct route code (including GMB codes stripped of HKI-/KLN-/NT- prefix),
+    //    origin, and destination match.
     final directRows = await _db.rawQuery(
       '''
       SELECT route_uid, operator, mode, route_code, bound, svc_type,
@@ -222,6 +224,14 @@ class TransitRepository {
         AND (
           UPPER(route_code) = ?
           OR UPPER(route_code) LIKE ?
+          OR (UPPER(operator) = 'GMB' AND (
+            UPPER(route_code) = 'HKI-' || ?
+            OR UPPER(route_code) = 'KLN-' || ?
+            OR UPPER(route_code) = 'NT-' || ?
+            OR UPPER(route_code) LIKE 'HKI-' || ?
+            OR UPPER(route_code) LIKE 'KLN-' || ?
+            OR UPPER(route_code) LIKE 'NT-' || ?
+          ))
           OR LOWER(orig_en) LIKE ?
           OR LOWER(dest_en) LIKE ?
           OR orig_zh LIKE ?
@@ -229,8 +239,14 @@ class TransitRepository {
         )
       ORDER BY
         CASE
-          WHEN UPPER(route_code) = ? THEN 0
-          WHEN UPPER(route_code) LIKE ? THEN 1
+          WHEN UPPER(route_code) = ?
+            OR (UPPER(operator) = 'GMB' AND UPPER(route_code) IN ('HKI-' || ?, 'KLN-' || ?, 'NT-' || ?)) THEN 0
+          WHEN UPPER(route_code) LIKE ?
+            OR (UPPER(operator) = 'GMB' AND (
+              UPPER(route_code) LIKE 'HKI-' || ?
+              OR UPPER(route_code) LIKE 'KLN-' || ?
+              OR UPPER(route_code) LIKE 'NT-' || ?
+            )) THEN 1
           ELSE 2
         END,
         route_code, bound
@@ -240,18 +256,31 @@ class TransitRepository {
         ...opCodes,
         upper,
         '$upper%',
+        upper,
+        upper,
+        upper,
+        '$upper%',
+        '$upper%',
+        '$upper%',
         likeContains,
         likeContains,
         '%$trimmed%',
         '%$trimmed%',
         upper,
+        upper,
+        upper,
+        upper,
+        '$upper%',
+        '$upper%',
+        '$upper%',
         '$upper%',
         limit,
       ],
     );
     for (final row in directRows) {
       final route = TransitRoute.fromRow(row);
-      final codeUp = route.routeCode.toUpperCase();
+      final codeUp =
+          stripGmbRegionPrefixCode(route.operatorCode, route.routeCode).toUpperCase();
       final score = codeUp == upper
           ? 0
           : (codeUp.startsWith(upper) ? 10 : 20);
@@ -727,25 +756,71 @@ class TransitRepository {
 
     int? minFare;
     int? maxFare;
-    final fareRows = await _db.rawQuery(
+    final activeDayType = resolveDayTypeForDate(DateTime.now());
+    final dayPriority = switch (activeDayType) {
+      'SUN_PH' => const ['SUN_PH', 'HOLIDAY', 'SUN', 'SAT_SUN', 'SAT_SUN_PH', 'ALL', 'DAILY', 'WEEKDAY'],
+      'SAT' => const ['SAT', 'SATURDAY', 'SAT_SUN', 'SAT_SUN_PH', 'ALL', 'DAILY', 'WEEKDAY'],
+      _ => const ['WEEKDAY', 'WK', 'MF', 'MON_FRI', 'ALL', 'DAILY', 'SAT', 'SUN_PH', 'HOLIDAY'],
+    };
+    int dayRank(String? dt) {
+      final up = (dt ?? '').trim().toUpperCase();
+      if (up.isEmpty) return dayPriority.indexOf('ALL');
+      final idx = dayPriority.indexOf(up);
+      return idx >= 0 ? idx : 99;
+    }
+
+    List<Map<String, Object?>> pickBestDayRows(List<Map<String, Object?>> rows) {
+      if (rows.isEmpty) return const [];
+      var best = 999;
+      for (final r in rows) {
+        final rank = dayRank(r['day_type'] as String?);
+        if (rank < best) best = rank;
+      }
+      return rows.where((r) => dayRank(r['day_type'] as String?) == best).toList(growable: false);
+    }
+
+    var rawFareRows = await _db.rawQuery(
       '''
-      SELECT MIN(fare_full_cents) AS min_c, MAX(fare_full_cents) AS max_c
+      SELECT from_seq, to_seq, day_type, fare_full_cents
       FROM fare_stage
-      WHERE route_uid = ? AND fare_full_cents IS NOT NULL AND fare_full_cents > 0;
+      WHERE route_uid = ? AND fare_full_cents IS NOT NULL AND fare_full_cents > 0
+      ORDER BY from_seq ASC, fare_full_cents DESC;
       ''',
       [routeUid],
     );
-    if (fareRows.isNotEmpty) {
-      minFare = (fareRows.first['min_c'] as num?)?.toInt();
-      maxFare = (fareRows.first['max_c'] as num?)?.toInt();
-    }
-    if (minFare == null && maxFare == null) {
-      // Root-cause fix (Item 7): some joint-op or inbound routes (e.g. 101)
-      // lack direct fare_stage rows on their exact route_uid; fall back to
-      // sibling bound or same route_code joint-op/component operator rows.
-      final fallbackFareRows = await _db.rawQuery(
+    var fareFromOppositeBound = false;
+    if (rawFareRows.isEmpty) {
+      // Same-bound joint-op/sibling fallback first (keeps from_seq aligned!).
+      rawFareRows = await _db.rawQuery(
         '''
-        SELECT MIN(fs.fare_full_cents) AS min_c, MAX(fs.fare_full_cents) AS max_c
+        SELECT fs.from_seq, fs.to_seq, fs.day_type, fs.fare_full_cents
+        FROM fare_stage fs
+        INNER JOIN route r ON r.route_uid = fs.route_uid
+        WHERE r.route_code = ?
+          AND UPPER(r.bound) = ?
+          AND fs.fare_full_cents IS NOT NULL
+          AND fs.fare_full_cents > 0
+          AND (
+            r.operator = ?
+            OR ? LIKE '%' || r.operator || '%'
+            OR r.operator LIKE '%' || ? || '%'
+          )
+        ORDER BY fs.from_seq ASC, fs.fare_full_cents DESC;
+        ''',
+        [
+          route.routeCode,
+          route.bound.toUpperCase(),
+          route.operatorCode,
+          route.operatorCode,
+          route.operatorCode,
+        ],
+      );
+    }
+    if (rawFareRows.isEmpty) {
+      // Header min/max range only (NEVER copy opposite-bound from_seq into sectionFares!).
+      final oppFareRows = await _db.rawQuery(
+        '''
+        SELECT fs.from_seq, fs.to_seq, fs.day_type, fs.fare_full_cents
         FROM fare_stage fs
         INNER JOIN route r ON r.route_uid = fs.route_uid
         WHERE r.route_code = ?
@@ -755,13 +830,51 @@ class TransitRepository {
             r.operator = ?
             OR ? LIKE '%' || r.operator || '%'
             OR r.operator LIKE '%' || ? || '%'
-          );
+          )
+        ORDER BY fs.from_seq ASC, fs.fare_full_cents DESC;
         ''',
         [route.routeCode, route.operatorCode, route.operatorCode, route.operatorCode],
       );
-      if (fallbackFareRows.isNotEmpty) {
-        minFare = (fallbackFareRows.first['min_c'] as num?)?.toInt();
-        maxFare = (fallbackFareRows.first['max_c'] as num?)?.toInt();
+      if (oppFareRows.isNotEmpty) {
+        rawFareRows = oppFareRows;
+        fareFromOppositeBound = true;
+      }
+    }
+
+    final activeFareRows = pickBestDayRows(rawFareRows);
+    for (final r in activeFareRows) {
+      final c = (r['fare_full_cents'] as num?)?.toInt();
+      if (c == null || c <= 0) continue;
+      if (minFare == null || c < minFare) minFare = c;
+      if (maxFare == null || c > maxFare) maxFare = c;
+    }
+
+    // Rail (MTR / AEL / LRT): derive min-max fare range from fare_matrix when fare_stage is absent (#7).
+    final opUp = route.operatorCode.toUpperCase();
+    if (minFare == null &&
+        (opUp == 'MTR' || opUp == 'AEL' || opUp == 'LRT') &&
+        stops.length >= 2) {
+      try {
+        final stopUids = stops.map((s) => s.stop.stopUid).toList(growable: false);
+        final ph = List.filled(stopUids.length, '?').join(',');
+        final fmRows = await _db.rawQuery(
+          '''
+          SELECT MIN(fare_full_cents) AS min_c, MAX(fare_full_cents) AS max_c
+          FROM fare_matrix
+          WHERE operator = ?
+            AND from_stop_uid IN ($ph)
+            AND to_stop_uid IN ($ph)
+            AND fare_full_cents IS NOT NULL
+            AND fare_full_cents > 0;
+          ''',
+          [route.operatorCode, ...stopUids, ...stopUids],
+        );
+        if (fmRows.isNotEmpty) {
+          minFare = (fmRows.first['min_c'] as num?)?.toInt();
+          maxFare = (fmRows.first['max_c'] as num?)?.toInt();
+        }
+      } catch (_) {
+        // Optional fare_matrix table — degrade cleanly.
       }
     }
 
@@ -930,51 +1043,26 @@ class TransitRepository {
       }
     }
 
-    var sectionRows = await _db.rawQuery(
-      '''
-      SELECT from_seq, to_seq, day_type, fare_full_cents
-      FROM fare_stage
-      WHERE route_uid = ? AND fare_full_cents IS NOT NULL AND fare_full_cents > 0
-      ORDER BY from_seq ASC, fare_full_cents DESC;
-      ''',
-      [routeUid],
-    );
-    if (sectionRows.isEmpty) {
-      sectionRows = await _db.rawQuery(
-        '''
-        SELECT fs.from_seq, fs.to_seq, fs.day_type, fs.fare_full_cents
-        FROM fare_stage fs
-        INNER JOIN route r ON r.route_uid = fs.route_uid
-        WHERE r.route_code = ?
-          AND fs.fare_full_cents IS NOT NULL
-          AND fs.fare_full_cents > 0
-          AND (
-            r.operator = ?
-            OR ? LIKE '%' || r.operator || '%'
-            OR r.operator LIKE '%' || ? || '%'
-          )
-        ORDER BY fs.from_seq ASC, fs.fare_full_cents DESC;
-        ''',
-        [route.routeCode, route.operatorCode, route.operatorCode, route.operatorCode],
-      );
-    }
+    // Build sectionFares strictly from active-day same-bound fare_stage rows (Issue #7).
     final seenFrom = <int>{};
     final sectionFares = <SectionFareInfo>[];
-    for (final r in sectionRows) {
-      final fromSeq = (r['from_seq'] as num?)?.toInt() ?? 0;
-      if (fromSeq <= 0 || !seenFrom.add(fromSeq)) continue;
-      sectionFares.add(
-        SectionFareInfo(
-          fromSeq: fromSeq,
-          toSeq: (r['to_seq'] as num?)?.toInt() ?? fromSeq,
-          dayType: (r['day_type'] as String?) ?? 'WEEKDAY',
-          fareFullCents: (r['fare_full_cents'] as num?)?.toInt() ?? 0,
-        ),
-      );
+    if (!fareFromOppositeBound) {
+      for (final r in activeFareRows) {
+        final fromSeq = (r['from_seq'] as num?)?.toInt() ?? 0;
+        if (fromSeq <= 0 || !seenFrom.add(fromSeq)) continue;
+        sectionFares.add(
+          SectionFareInfo(
+            fromSeq: fromSeq,
+            toSeq: (r['to_seq'] as num?)?.toInt() ?? fromSeq,
+            dayType: (r['day_type'] as String?) ?? activeDayType,
+            fareFullCents: (r['fare_full_cents'] as num?)?.toInt() ?? 0,
+          ),
+        );
+      }
     }
 
     final ferryVariants = <FerryVariantInfo>[];
-    if (route.operatorCode.toUpperCase() == 'FERRY') {
+    if (opUp == 'FERRY') {
       try {
         final tbl = await _db.rawQuery(
           "SELECT name FROM sqlite_master WHERE type='table' AND name='ferry_variant' LIMIT 1",
@@ -1003,10 +1091,50 @@ class TransitRepository {
               ),
             );
           }
+          if (minFare == null && ferryVariants.isNotEmpty) {
+            for (final fv in ferryVariants) {
+              final c = fv.fareFullCents;
+              if (c == null || c <= 0) continue;
+              if (minFare == null || c < minFare) minFare = c;
+              if (maxFare == null || c > maxFare) maxFare = c;
+            }
+          }
         }
       } catch (_) {
         // Optional table — degrade cleanly on older DBs.
       }
+    }
+
+    // Load optional fixed-clock departures from additive route_departure table (#4).
+    final departures = <RouteDepartureInfo>[];
+    try {
+      final depTbl = await _db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='route_departure' LIMIT 1",
+      );
+      if (depTbl.isNotEmpty) {
+        final depRows = await _db.rawQuery(
+          '''
+          SELECT day_type, dep_time, notes
+          FROM route_departure
+          WHERE route_uid = ?
+          ORDER BY day_type, dep_time;
+          ''',
+          [routeUid],
+        );
+        for (final r in depRows) {
+          final t = (r['dep_time'] as String?)?.trim() ?? '';
+          if (t.isEmpty) continue;
+          departures.add(
+            RouteDepartureInfo(
+              dayType: (r['day_type'] as String?) ?? 'ALL',
+              depTime: t,
+              notes: r['notes'] as String?,
+            ),
+          );
+        }
+      }
+    } catch (_) {
+      // Optional table — degrade cleanly on older DBs.
     }
 
     return RouteDetail(
@@ -1019,7 +1147,153 @@ class TransitRepository {
       frequencies: frequencies,
       sectionFares: sectionFares,
       ferryVariants: ferryVariants,
+      departures: departures,
     );
+  }
+
+  /// Batch-loads displayable full fare / fare ranges (`minCents`, `maxCents`) for
+  /// route search cards using active day-type `fare_stage` rows + `fare_matrix`
+  /// fallback for rail + `ferry_variant` fallback for ferries (Issue #6).
+  Future<Map<String, ({int minCents, int maxCents})>> getFareRangesForRoutes(
+    Iterable<TransitRoute> routes,
+  ) async {
+    final routeList = routes.toList(growable: false);
+    if (routeList.isEmpty) return const {};
+
+    final activeDayType = resolveDayTypeForDate(DateTime.now());
+    final dayPriority = switch (activeDayType) {
+      'SUN_PH' => const ['SUN_PH', 'HOLIDAY', 'SUN', 'SAT_SUN', 'SAT_SUN_PH', 'ALL', 'DAILY', 'WEEKDAY'],
+      'SAT' => const ['SAT', 'SATURDAY', 'SAT_SUN', 'SAT_SUN_PH', 'ALL', 'DAILY', 'WEEKDAY'],
+      _ => const ['WEEKDAY', 'WK', 'MF', 'MON_FRI', 'ALL', 'DAILY', 'SAT', 'SUN_PH', 'HOLIDAY'],
+    };
+    int dayRank(String? dt) {
+      final up = (dt ?? '').trim().toUpperCase();
+      if (up.isEmpty) return dayPriority.indexOf('ALL');
+      final idx = dayPriority.indexOf(up);
+      return idx >= 0 ? idx : 99;
+    }
+
+    final uids = routeList.map((r) => r.routeUid).toSet().toList(growable: false);
+    final byUid = <String, List<(int rank, int cents)>>{};
+    const chunkSize = 200;
+    for (var i = 0; i < uids.length; i += chunkSize) {
+      final chunk = uids.sublist(i, math.min(i + chunkSize, uids.length));
+      final ph = List.filled(chunk.length, '?').join(',');
+      final rows = await _db.rawQuery(
+        '''
+        SELECT route_uid, day_type, fare_full_cents
+        FROM fare_stage
+        WHERE route_uid IN ($ph)
+          AND fare_full_cents IS NOT NULL
+          AND fare_full_cents > 0;
+        ''',
+        chunk,
+      );
+      for (final r in rows) {
+        final uid = r['route_uid'] as String?;
+        final cents = (r['fare_full_cents'] as num?)?.toInt();
+        if (uid == null || cents == null || cents <= 0) continue;
+        byUid.putIfAbsent(uid, () => []).add((dayRank(r['day_type'] as String?), cents));
+      }
+    }
+
+    final result = <String, ({int minCents, int maxCents})>{};
+    for (final entry in byUid.entries) {
+      var bestRank = 999;
+      for (final pair in entry.value) {
+        if (pair.$1 < bestRank) bestRank = pair.$1;
+      }
+      int? minC;
+      int? maxC;
+      for (final pair in entry.value) {
+        if (pair.$1 != bestRank) continue;
+        if (minC == null || pair.$2 < minC) minC = pair.$2;
+        if (maxC == null || pair.$2 > maxC) maxC = pair.$2;
+      }
+      if (minC != null && maxC != null) {
+        result[entry.key] = (minCents: minC, maxCents: maxC);
+      }
+    }
+
+    // Fallback for missing routes: ferry_variant for FERRY, fare_matrix for MTR/AEL/LRT.
+    final missingFerry = routeList
+        .where((r) => !result.containsKey(r.routeUid) && r.operatorCode.toUpperCase() == 'FERRY')
+        .toList(growable: false);
+    if (missingFerry.isNotEmpty) {
+      try {
+        final tbl = await _db.rawQuery(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name='ferry_variant' LIMIT 1",
+        );
+        if (tbl.isNotEmpty) {
+          final codes = missingFerry.map((r) => r.routeCode).toSet().toList(growable: false);
+          final ph = List.filled(codes.length, '?').join(',');
+          final fvRows = await _db.rawQuery(
+            '''
+            SELECT route_code, MIN(fare_full_cents) AS min_c, MAX(fare_full_cents) AS max_c
+            FROM ferry_variant
+            WHERE route_code IN ($ph)
+              AND fare_full_cents IS NOT NULL
+              AND fare_full_cents > 0
+            GROUP BY route_code;
+            ''',
+            codes,
+          );
+          final byCode = <String, ({int minCents, int maxCents})>{};
+          for (final r in fvRows) {
+            final c = r['route_code'] as String?;
+            final mn = (r['min_c'] as num?)?.toInt();
+            final mx = (r['max_c'] as num?)?.toInt();
+            if (c != null && mn != null && mx != null && mn > 0) {
+              byCode[c] = (minCents: mn, maxCents: mx);
+            }
+          }
+          for (final route in missingFerry) {
+            final hit = byCode[route.routeCode];
+            if (hit != null) result[route.routeUid] = hit;
+          }
+        }
+      } catch (_) {}
+    }
+
+    final missingRail = routeList
+        .where((r) {
+          final op = r.operatorCode.toUpperCase();
+          return !result.containsKey(r.routeUid) &&
+              (op == 'MTR' || op == 'AEL' || op == 'LRT');
+        })
+        .toList(growable: false);
+    if (missingRail.isNotEmpty) {
+      try {
+        final ops = missingRail.map((r) => r.operatorCode).toSet().toList(growable: false);
+        final ph = List.filled(ops.length, '?').join(',');
+        final fmRows = await _db.rawQuery(
+          '''
+          SELECT operator, MIN(fare_full_cents) AS min_c, MAX(fare_full_cents) AS max_c
+          FROM fare_matrix
+          WHERE operator IN ($ph)
+            AND fare_full_cents IS NOT NULL
+            AND fare_full_cents > 0
+          GROUP BY operator;
+          ''',
+          ops,
+        );
+        final byOp = <String, ({int minCents, int maxCents})>{};
+        for (final r in fmRows) {
+          final op = r['operator'] as String?;
+          final mn = (r['min_c'] as num?)?.toInt();
+          final mx = (r['max_c'] as num?)?.toInt();
+          if (op != null && mn != null && mx != null && mn > 0) {
+            byOp[op] = (minCents: mn, maxCents: mx);
+          }
+        }
+        for (final route in missingRail) {
+          final hit = byOp[route.operatorCode];
+          if (hit != null) result[route.routeUid] = hit;
+        }
+      } catch (_) {}
+    }
+
+    return result;
   }
 
   static bool _isValidLatLon(double lat, double lon) {
@@ -1327,26 +1601,39 @@ class TransitRepository {
       });
     }
 
-    final repUids =
-        selectedGroups.map((g) => g.first.$1.stopUid).toList(growable: false);
+    final allGroupStopUids = <String>{
+      for (final g in selectedGroups)
+        for (final entry in g) entry.$1.stopUid,
+    }.toList(growable: false);
     final routesByStop = includeRoutes
         ? await getServingRoutesForStops(
-            repUids,
+            allGroupStopUids,
             excludeTerminating: excludeTerminating,
           )
         : const <String, List<TransitRoute>>{};
 
-    return selectedGroups
-        .map(
-          (g) => NearbyStopInfo(
-            stop: g.first.$1,
-            distanceMeters: g.first.$2,
-            group: groups[g.first.$1.stopUid],
-            servingRoutes: routesByStop[g.first.$1.stopUid] ?? const [],
-            groupStopUids: g.map((e) => e.$1.stopUid).toList(growable: false),
-          ),
-        )
-        .toList(growable: false);
+    return selectedGroups.map((g) {
+      final aggregatedRoutes = <TransitRoute>[];
+      final servingStopByRouteUid = <String, TransitStop>{};
+      final seenRouteUids = <String>{};
+      for (final (memberStop, _) in g) {
+        final memberRoutes = routesByStop[memberStop.stopUid] ?? const [];
+        for (final r in memberRoutes) {
+          if (seenRouteUids.add(r.routeUid)) {
+            aggregatedRoutes.add(r);
+            servingStopByRouteUid[r.routeUid] = memberStop;
+          }
+        }
+      }
+      return NearbyStopInfo(
+        stop: g.first.$1,
+        distanceMeters: g.first.$2,
+        group: groups[g.first.$1.stopUid],
+        servingRoutes: aggregatedRoutes,
+        groupStopUids: g.map((e) => e.$1.stopUid).toList(growable: false),
+        servingStopByRouteUid: servingStopByRouteUid,
+      );
+    }).toList(growable: false);
   }
 
   /// Looks up `stop_group` metadata for each `stop_uid` via `physical_stop_group`.

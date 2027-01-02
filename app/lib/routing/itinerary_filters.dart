@@ -112,14 +112,19 @@ List<JourneyItinerary> suppressShortWalkTransfers(
   return [...walkOnly, ...rest];
 }
 
-/// 4. Detour guard: threshold = min(1.8 x best, best + 30 min). If >= 3 itineraries are within
+/// 4. Detour guard: threshold = min(1.8 x best, best + 30 min). If >= [minKeep] itineraries are within
 /// the threshold, drop the rest; otherwise keep them but tag [ItineraryTag.detour].
-List<JourneyItinerary> guardDetours(List<JourneyItinerary> items) {
+List<JourneyItinerary> guardDetours(
+  List<JourneyItinerary> items, {
+  int minKeep = 3,
+}) {
   if (items.isEmpty) return items;
   final best = items.map((i) => i.totalTimeSec).reduce(math.min);
   final threshold = math.min((1.8 * best).round(), best + 1800);
   final within = items.where((i) => i.totalTimeSec <= threshold).length;
-  if (within >= 3) return [for (final i in items) if (i.totalTimeSec <= threshold) i];
+  if (within >= minKeep) {
+    return [for (final i in items) if (i.totalTimeSec <= threshold) i];
+  }
   return [
     for (final i in items)
       i.totalTimeSec <= threshold ? i : i.copyWith(tags: {...i.tags, ItineraryTag.detour}),

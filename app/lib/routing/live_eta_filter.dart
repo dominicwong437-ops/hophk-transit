@@ -167,15 +167,20 @@ Map<String, LegEtaEvaluation> evaluateItineraryEtas({
   var cursorUtc = departureTime.toUtc();
   var transitIdx = 0;
 
+  var prevWasTransit = false;
   for (final leg in itinerary.legs) {
     if (leg is WalkLeg) {
       cursorUtc = cursorUtc.add(Duration(seconds: leg.durationSec));
+      prevWasTransit = false;
       continue;
     }
     final tLeg = leg as TransitLeg;
     final key = etaKeyFor(tLeg);
     final rawEta = legEtas[key];
-    final earliestBoardUtc = cursorUtc.add(Duration(seconds: boardingBufferSec));
+    // Add boarding buffer (plus transfer buffer when consecutive transit legs have no explicit walk leg).
+    final effectiveBufferSec =
+        prevWasTransit ? (boardingBufferSec + 30) : boardingBufferSec;
+    final earliestBoardUtc = cursorUtc.add(Duration(seconds: effectiveBufferSec));
     final hktBoard = toHktWallClock(earliestBoardUtc);
     final boardDate = DateTime.utc(hktBoard.year, hktBoard.month, hktBoard.day);
     final boardSec = hktBoard.hour * 3600 + hktBoard.minute * 60 + hktBoard.second;
@@ -190,6 +195,7 @@ Map<String, LegEtaEvaluation> evaluateItineraryEtas({
     final hasLiveCandidates = rawEta != null &&
         rawEta.entries.isNotEmpty &&
         (rawEta.status == EtaStatus.live ||
+            rawEta.status == EtaStatus.scheduled ||
             rawEta.status == EtaStatus.stale);
 
     final catchable = <EtaEntry>[];
@@ -307,6 +313,7 @@ Map<String, LegEtaEvaluation> evaluateItineraryEtas({
     );
 
     cursorUtc = estArrivalUtc;
+    prevWasTransit = true;
     transitIdx++;
   }
 

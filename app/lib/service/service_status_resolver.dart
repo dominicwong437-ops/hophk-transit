@@ -122,6 +122,7 @@ class ServiceStatusResolver {
     bool isTerminusBoarding = false,
     bool isPlanEntry = false,
     bool etaMatchesRoute = true,
+    bool hasActiveLiveEta = false,
     List<TrafficIncident> incidents = const [],
     ServiceStatusTone? explicitDisruptionTone,
     String? specialArrangementLabel,
@@ -222,8 +223,13 @@ class ServiceStatusResolver {
         evidence = ServiceStatusEvidence.etaOnly;
       }
     } else if (firstSec == null && lastSec == null && matchedMin == null) {
-      phase = ServicePhase.noSchedule;
-      evidence = ServiceStatusEvidence.none;
+      if (hasActiveLiveEta) {
+        phase = ServicePhase.running;
+        evidence = ServiceStatusEvidence.etaOnly;
+      } else {
+        phase = ServicePhase.noSchedule;
+        evidence = ServiceStatusEvidence.none;
+      }
     } else {
       phase = ServicePhase.running;
       evidence = (firstSec != null || lastSec != null || matchedMin != null)

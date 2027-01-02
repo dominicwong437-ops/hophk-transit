@@ -19,12 +19,14 @@ class RouteTimetableView extends StatefulWidget {
     this.selectedDayType,
     this.onDayTypeChanged,
     this.ferryVariants = const [],
+    this.departures = const [],
   });
 
   final List<FrequencyInfo> frequencies;
   final List<FirstLastInfo> firstLast;
   final DateTime referenceTime;
   final List<FerryVariantInfo> ferryVariants;
+  final List<RouteDepartureInfo> departures;
 
   /// Optional controlled day-type key (`WEEKDAY`, `SAT`, `SUN_PH`) so parent
   /// screens preserve the selected tab across direction toggles.
@@ -97,6 +99,20 @@ class _RouteTimetableViewState extends State<RouteTimetableView> {
     return null;
   }
 
+  List<RouteDepartureInfo> _departuresForSection(String dayType) {
+    if (widget.departures.isEmpty) return const [];
+    final keys = switch (dayType) {
+      'SAT' => const ['SAT', 'SATURDAY', 'SAT_SUN', 'SAT_SUN_PH', 'ALL', 'DAILY'],
+      'SUN_PH' => const ['SUN_PH', 'HOLIDAY', 'SUN', 'SAT_SUN', 'SAT_SUN_PH', 'ALL', 'DAILY'],
+      _ => const ['WEEKDAY', 'WK', 'MF', 'MON_FRI', 'ALL', 'DAILY'],
+    };
+    final matched = widget.departures.where((d) {
+      final dt = d.dayType.trim().toUpperCase();
+      return dt.isEmpty || keys.contains(dt);
+    }).toList(growable: false);
+    return matched;
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = HopHkColors.of(context);
@@ -110,8 +126,9 @@ class _RouteTimetableViewState extends State<RouteTimetableView> {
       (r) => r.firstTime.trim().isNotEmpty && r.lastTime.trim().isNotEmpty,
     );
     final hasAnyVariants = widget.ferryVariants.isNotEmpty;
+    final hasAnyDeps = widget.departures.isNotEmpty;
 
-    if (!hasAnyFreq && !hasAnyFl && !hasAnyVariants) {
+    if (!hasAnyFreq && !hasAnyFl && !hasAnyVariants && !hasAnyDeps) {
       return Container(
         key: const Key('route_timetable_empty'),
         padding: const EdgeInsets.all(20),
@@ -134,8 +151,10 @@ class _RouteTimetableViewState extends State<RouteTimetableView> {
     }
 
     final selectedBands = grouped[selected] ?? const [];
+    final displayBands = collapseDisplayFrequencyBands(selectedBands);
     final selectedActiveBand = _activeBandForTab(selected, selectedBands);
     final dayVariants = _variantsForSection(selected);
+    final dayDepartures = _departuresForSection(selected);
 
     return Column(
       key: const Key('route_timetable_view'),
@@ -167,7 +186,8 @@ class _RouteTimetableViewState extends State<RouteTimetableView> {
         _buildDaySection(
           colors: colors,
           dayType: selected,
-          bands: selectedBands,
+          bands: displayBands,
+          departures: dayDepartures,
           fl: _firstLastForSection(selected),
           isActiveDay: selected == activeDayType,
           activeBand: selectedActiveBand,
@@ -303,12 +323,24 @@ class _RouteTimetableViewState extends State<RouteTimetableView> {
   Widget _buildDaySection({
     required HopHkColors colors,
     required String dayType,
-    required List<FrequencyInfo> bands,
+    required List<DisplayFrequencyBand> bands,
+    required List<RouteDepartureInfo> departures,
     required FirstLastInfo? fl,
     required bool isActiveDay,
     required FrequencyInfo? activeBand,
   }) {
     final title = dayTypeLabelZh(dayType);
+    final refSec = isActiveDay ? dateTimeToServiceSec(widget.referenceTime) : null;
+    int? nextDepIdx;
+    if (refSec != null && departures.isNotEmpty) {
+      for (var i = 0; i < departures.length; i++) {
+        final s = parseServiceTimeSec(departures[i].depTime);
+        if (s != null && s >= refSec) {
+          nextDepIdx = i;
+          break;
+        }
+      }
+    }
     return Container(
       key: Key('route_timetable_section_$dayType'),
       margin: const EdgeInsets.only(bottom: 10),
@@ -363,8 +395,44 @@ class _RouteTimetableViewState extends State<RouteTimetableView> {
                 dayType: dayType,
                 index: i,
                 band: bands[i],
-                isActive: _isSameBand(bands[i], activeBand),
+                isActive: activeBand != null &&
+                    bands[i].sourceBands.any((s) => _isSameBand(s, activeBand)),
               )
+          else if (departures.isNotEmpty)
+            Wrap(
+              key: Key('route_timetable_departures_$dayType'),
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (var i = 0; i < departures.length; i++)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: i == nextDepIdx
+                          ? colors.accentTeal.withValues(alpha: 0.16)
+                          : colors.surfaceBg,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: i == nextDepIdx
+                            ? colors.accentTeal
+                            : colors.cardBorder,
+                      ),
+                    ),
+                    child: Text(
+                      formatShortHhMm(departures[i].depTime),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight:
+                            i == nextDepIdx ? FontWeight.w700 : FontWeight.w500,
+                        color: i == nextDepIdx
+                            ? colors.accentTeal
+                            : colors.textPrimary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+              ],
+            )
           else if (fl != null)
             Container(
               key: Key('route_timetable_first_last_only_$dayType'),
@@ -413,12 +481,11 @@ class _RouteTimetableViewState extends State<RouteTimetableView> {
     required HopHkColors colors,
     required String dayType,
     required int index,
-    required FrequencyInfo band,
+    required DisplayFrequencyBand band,
     required bool isActive,
   }) {
     final start = formatShortHhMm(band.startTime);
     final end = formatShortHhMm(band.endTime);
-    final min = (band.headwaySec / 60.0).round().clamp(1, 240);
     return Container(
       key: Key(
         isActive
@@ -467,7 +534,7 @@ class _RouteTimetableViewState extends State<RouteTimetableView> {
           ],
           const Spacer(),
           Text(
-            '約 $min 分鐘一班',
+            band.headwayLabelZh,
             style: TextStyle(
               fontSize: 13,
               fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,

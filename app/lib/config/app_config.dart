@@ -54,11 +54,11 @@ class AppConfig {
       'Offline map · 離線地圖（僅顯示車站）';
   static const int offlineMapDefaultMaxBytes = 40 * 1000 * 1000; // 40 MB
 
-  /// Opt-in offline HK CSDI pedestrian footpath graph (`HPED` v1) config (UI-S4i).
+  /// Opt-in offline HK CSDI pedestrian footpath graph (`HPED` v2 with v1 fallback).
   static const String offlinePedGraphManifestUrl =
-      'https://github.com/dominicwong437-ops/hophk-transit/releases/download/ped-latest/offline_ped_graph_manifest.json';
+      'https://github.com/dominicwong437-ops/hophk-transit/releases/download/ped-v2-latest/offline_ped_graph_manifest.json';
   static const String offlinePedGraphFallbackManifestUrl =
-      'https://github.com/dominicwong437-ops/hophk-transit/releases/download/ped-v1/offline_ped_graph_manifest.json';
+      'https://github.com/dominicwong437-ops/hophk-transit/releases/download/ped-latest/offline_ped_graph_manifest.json';
   static const String offlinePedGraphAttributionLabel =
       '© HKSAR Lands Department (CSDI)';
   static const int offlinePedGraphMaxBytes = 15 * 1000 * 1000; // 15 MB

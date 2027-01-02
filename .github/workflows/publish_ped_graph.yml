@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Immutable GitHub Release tag for the HK pedestrian graph pack"
+        description: "Immutable GitHub Release tag prefix for the HK pedestrian graph pack (blank = ped-YYYYMMDD)"
         type: string
-        required: true
-        default: "ped-v1"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   publish_ped_graph:
-    name: Build, Verify (<15 MB Cap) & Release HK Pedestrian Graph (HPED v1)
+    name: Build, Verify (<15 MB Cap) & Release HK Pedestrian Graph (HPED v1 + v2)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -39,10 +39,13 @@ jobs:
           set -euo pipefail
           if [ "${EVENT_NAME}" = "schedule" ]; then
             TAG="ped-$(date -u +%Y%m)"
+          elif [ -z "${INPUT_TAG}" ]; then
+            TAG="ped-$(date -u +%Y%m%d)"
           else
             TAG="${INPUT_TAG}"
           fi
-          if ! [[ "${TAG}" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+          TAG_V2="${TAG}-v2"
+          if ! [[ "${TAG}" =~ ^[A-Za-z0-9._-]{1,56}$ ]]; then
             echo "ERROR: Invalid release_tag format: ${TAG}" >&2
             exit 1
           fi
@@ -50,7 +53,12 @@ jobs:
             echo "ERROR: Immutable release ${TAG} already exists; refusing to overwrite." >&2
             exit 1
           fi
+          if gh release view "${TAG_V2}" >/dev/null 2>&1; then
+            echo "ERROR: Immutable release ${TAG_V2} already exists; refusing to overwrite." >&2
+            exit 1
+          fi
           echo "release_tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "release_tag_v2=${TAG_V2}" >> "${GITHUB_OUTPUT}"
 
       - name: Run pedestrian graph offline unit tests
         shell: bash
@@ -59,22 +67,30 @@ jobs:
           python3 -m pip install --quiet pytest
           PYTHONPATH=. python3 -m pytest pipeline/tests/test_pedestrian_graph.py -q
 
-      - name: Build HK pedestrian graph into /tmp/hophk_ped_build (hard <15 MB cap)
+      - name: Build HK pedestrian graph v1 and v2 (hard <15 MB cap each)
         env:
           RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          RELEASE_TAG_V2: ${{ steps.meta.outputs.release_tag_v2 }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
-          rm -rf /tmp/hophk_ped_build
-          mkdir -p /tmp/hophk_ped_build
+          rm -rf /tmp/hophk_ped_build_v1 /tmp/hophk_ped_build_v2
+          mkdir -p /tmp/hophk_ped_build_v1 /tmp/hophk_ped_build_v2
           PYTHONPATH=. python3 -m pipeline.map.build_pedestrian_graph \
-            --out-dir /tmp/hophk_ped_build \
+            --out-dir /tmp/hophk_ped_build_v1 \
             --release-tag "${RELEASE_TAG}" \
             --github-repository "${GITHUB_REPOSITORY}" \
+            --hped-version 1 \
+            --max-bytes 15000000
+          PYTHONPATH=. python3 -m pipeline.map.build_pedestrian_graph \
+            --out-dir /tmp/hophk_ped_build_v2 \
+            --release-tag "${RELEASE_TAG_V2}" \
+            --github-repository "${GITHUB_REPOSITORY}" \
+            --hped-version 2 \
             --max-bytes 15000000
 
-      - name: Enforce hard size cap (<15 MB), SHA-256, and HPED graph sanity check
+      - name: Enforce hard size cap (<15 MB), SHA-256, and HPED v1+v2 sanity checks
         shell: bash
         run: |
           set -euo pipefail
@@ -84,91 +100,112 @@ jobs:
           from pipeline.map.build_pedestrian_graph import verify_hped_gz
 
           MAX_BYTES = 15_000_000
-          out_dir = Path("/tmp/hophk_ped_build")
-          gz_path = out_dir / "hk_pedestrian_graph.bin.gz"
-          mf_path = out_dir / "offline_ped_graph_manifest.json"
-          mf = json.loads(mf_path.read_text(encoding="utf-8"))
-          check = verify_hped_gz(gz_path, max_bytes=MAX_BYTES)
-          if check["bytes"] != mf["bytes"] or check["sha256"] != mf["sha256"]:
-              raise SystemExit("ERROR: Manifest bytes/sha256 mismatch against built HPED archive")
-          if check["node_count"] != mf["node_count"] or check["edge_count"] != mf["edge_count"]:
-              raise SystemExit("ERROR: Manifest node/edge counts mismatch")
-          for key in ("pack_id", "version", "bytes", "sha256", "node_count", "edge_count", "url", "attribution", "licence"):
-              if not mf.get(key):
-                  raise SystemExit(f"ERROR: Manifest missing required field '{key}'")
-          print(f"PASS: {gz_path.name} bytes={check['bytes']} (< {MAX_BYTES}) nodes={check['node_count']} edges={check['edge_count']} sha256={check['sha256']}")
+          for ver, d in ((1, "/tmp/hophk_ped_build_v1"), (2, "/tmp/hophk_ped_build_v2")):
+              out_dir = Path(d)
+              gz_path = out_dir / "hk_pedestrian_graph.bin.gz"
+              mf_path = out_dir / "offline_ped_graph_manifest.json"
+              mf = json.loads(mf_path.read_text(encoding="utf-8"))
+              check = verify_hped_gz(gz_path, max_bytes=MAX_BYTES)
+              if check["version"] != ver:
+                  raise SystemExit(f"ERROR: Expected HPED v{ver}, got v{check['version']}")
+              if check["bytes"] != mf["bytes"] or check["sha256"] != mf["sha256"]:
+                  raise SystemExit(f"ERROR: Manifest bytes/sha256 mismatch for v{ver}")
+              if check["node_count"] != mf["node_count"] or check["edge_count"] != mf["edge_count"]:
+                  raise SystemExit(f"ERROR: Manifest node/edge counts mismatch for v{ver}")
+              for key in ("pack_id", "version", "bytes", "sha256", "node_count", "edge_count", "url", "attribution", "licence"):
+                  if not mf.get(key):
+                      raise SystemExit(f"ERROR: Manifest v{ver} missing required field '{key}'")
+              print(f"PASS v{ver}: {gz_path.name} bytes={check['bytes']} (< {MAX_BYTES}) nodes={check['node_count']} edges={check['edge_count']} sha256={check['sha256']}")
           PY
 
-      - name: Create immutable GitHub Release with pedestrian graph & manifest
+      - name: Create immutable GitHub Releases for HPED v1 and v2
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          RELEASE_TAG_V2: ${{ steps.meta.outputs.release_tag_v2 }}
         shell: bash
         run: |
           set -euo pipefail
           gh release create "${RELEASE_TAG}" \
-            /tmp/hophk_ped_build/hk_pedestrian_graph.bin.gz \
-            /tmp/hophk_ped_build/offline_ped_graph_manifest.json \
+            /tmp/hophk_ped_build_v1/hk_pedestrian_graph.bin.gz \
+            /tmp/hophk_ped_build_v1/offline_ped_graph_manifest.json \
             --target "${GITHUB_SHA}" \
             --title "HopHK Offline Pedestrian Graph ${RELEASE_TAG} (HPED v1)" \
-            --notes "Immutable offline CSDI pedestrian footpath graph (${RELEASE_TAG}). © HKSAR Lands Department (CSDI)."
+            --notes "Immutable offline CSDI pedestrian footpath graph (${RELEASE_TAG}, HPED v1). © HKSAR Lands Department (CSDI)."
+          gh release create "${RELEASE_TAG_V2}" \
+            /tmp/hophk_ped_build_v2/hk_pedestrian_graph.bin.gz \
+            /tmp/hophk_ped_build_v2/offline_ped_graph_manifest.json \
+            --target "${GITHUB_SHA}" \
+            --title "HopHK Offline Pedestrian Graph ${RELEASE_TAG_V2} (HPED v2 3D Elevation)" \
+            --notes "Immutable offline CSDI 3D pedestrian footpath graph (${RELEASE_TAG_V2}, HPED v2 with Z elevation). © HKSAR Lands Department (CSDI)."
 
       - name: Verify live Release assets (HTTP 200 + exact bytes + SHA-256)
         env:
           RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          RELEASE_TAG_V2: ${{ steps.meta.outputs.release_tag_v2 }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p /tmp/hophk_ped_verify
-          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
-          curl -fSL -o /tmp/hophk_ped_verify/offline_ped_graph_manifest.json "${BASE}/offline_ped_graph_manifest.json"
-          curl -fSL -o /tmp/hophk_ped_verify/hk_pedestrian_graph.bin.gz "${BASE}/hk_pedestrian_graph.bin.gz"
-          python3 - <<'PY'
-          import hashlib, json
-          from pathlib import Path
-          mf = json.loads(Path("/tmp/hophk_ped_verify/offline_ped_graph_manifest.json").read_text(encoding="utf-8"))
-          gz = Path("/tmp/hophk_ped_verify/hk_pedestrian_graph.bin.gz").read_bytes()
-          sha = hashlib.sha256(gz).hexdigest()
-          if len(gz) != mf["bytes"]:
-              raise SystemExit(f"ERROR: Live size mismatch: {len(gz)} != {mf['bytes']}")
-          if sha != mf["sha256"]:
-              raise SystemExit(f"ERROR: Live SHA-256 mismatch: {sha} != {mf['sha256']}")
-          print(f"VERIFIED LIVE: bytes={len(gz)} sha256={sha}")
-          PY
+          for tag in "${RELEASE_TAG}" "${RELEASE_TAG_V2}"; do
+            rm -rf /tmp/hophk_ped_verify
+            mkdir -p /tmp/hophk_ped_verify
+            BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}"
+            curl -fSL -o /tmp/hophk_ped_verify/offline_ped_graph_manifest.json "${BASE}/offline_ped_graph_manifest.json"
+            curl -fSL -o /tmp/hophk_ped_verify/hk_pedestrian_graph.bin.gz "${BASE}/hk_pedestrian_graph.bin.gz"
+            python3 - <<'PY'
+            import hashlib, json
+            from pathlib import Path
+            mf = json.loads(Path("/tmp/hophk_ped_verify/offline_ped_graph_manifest.json").read_text(encoding="utf-8"))
+            gz = Path("/tmp/hophk_ped_verify/hk_pedestrian_graph.bin.gz").read_bytes()
+            sha = hashlib.sha256(gz).hexdigest()
+            if len(gz) != mf["bytes"]:
+                raise SystemExit(f"ERROR: Live size mismatch: {len(gz)} != {mf['bytes']}")
+            if sha != mf["sha256"]:
+                raise SystemExit(f"ERROR: Live SHA-256 mismatch: {sha} != {mf['sha256']}")
+            print(f"VERIFIED LIVE: bytes={len(gz)} sha256={sha}")
+            PY
+          done
 
-      - name: Update ped-latest pointer release (manifest only)
+      - name: Update ped-latest (v1) and ped-v2-latest (v2) pointer releases
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          RELEASE_TAG_V2: ${{ steps.meta.outputs.release_tag_v2 }}
         shell: bash
         run: |
           set -euo pipefail
-          if gh release view ped-latest --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release upload ped-latest \
-              /tmp/hophk_ped_build/offline_ped_graph_manifest.json \
-              --repo "${GITHUB_REPOSITORY}" \
-              --clobber
-          else
-            gh release create ped-latest \
-              /tmp/hophk_ped_build/offline_ped_graph_manifest.json \
-              --repo "${GITHUB_REPOSITORY}" \
-              --target "${GITHUB_SHA}" \
-              --title "HopHK Offline Pedestrian Graph Latest Manifest Pointer" \
-              --notes "Lightweight pointer to immutable ${RELEASE_TAG} (offline_ped_graph_manifest.json only)."
-          fi
+          update_ptr() {
+            local PTR="$1"
+            local SRC="$2"
+            local TARGET_TAG="$3"
+            local TITLE="$4"
+            if gh release view "${PTR}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+              gh release upload "${PTR}" "${SRC}" --repo "${GITHUB_REPOSITORY}" --clobber
+            else
+              gh release create "${PTR}" "${SRC}" \
+                --repo "${GITHUB_REPOSITORY}" \
+                --target "${GITHUB_SHA}" \
+                --title "${TITLE}" \
+                --notes "Lightweight pointer to immutable ${TARGET_TAG} (offline_ped_graph_manifest.json only)."
+            fi
+          }
+          update_ptr "ped-latest" "/tmp/hophk_ped_build_v1/offline_ped_graph_manifest.json" "${RELEASE_TAG}" "HopHK Offline Pedestrian Graph Latest Manifest Pointer (HPED v1)"
+          update_ptr "ped-v2-latest" "/tmp/hophk_ped_build_v2/offline_ped_graph_manifest.json" "${RELEASE_TAG_V2}" "HopHK Offline Pedestrian Graph Latest Manifest Pointer (HPED v2)"
 
-      - name: Prune old ped-* releases (retain 2 newest immutable + ped-latest)
+      - name: Prune old ped-* releases (retain 2 newest v1 + 2 newest v2 + pointers)
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
-          OLD_TAGS=$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 50 --json tagName,publishedAt \
-            --jq 'map(select((.tagName | startswith("ped-")) and .tagName != "ped-latest")) | sort_by(.publishedAt) | reverse | .[2:] | .[].tagName')
-          for tag in ${OLD_TAGS}; do
+          OLD_V1=$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 50 --json tagName,publishedAt \
+            --jq 'map(select((.tagName | startswith("ped-")) and (.tagName | endswith("-v2") | not) and .tagName != "ped-latest" and .tagName != "ped-v2-latest")) | sort_by(.publishedAt) | reverse | .[2:] | .[].tagName')
+          OLD_V2=$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 50 --json tagName,publishedAt \
+            --jq 'map(select((.tagName | startswith("ped-")) and (.tagName | endswith("-v2")) and .tagName != "ped-latest" and .tagName != "ped-v2-latest")) | sort_by(.publishedAt) | reverse | .[2:] | .[].tagName')
+          for tag in ${OLD_V1} ${OLD_V2}; do
             echo "Pruning old ped release: ${tag}"
             gh release delete "${tag}" --repo "${GITHUB_REPOSITORY}" --yes --cleanup-tag
           done

@@ -471,6 +471,28 @@
   http_status: 200
   notes: "Curated HK MTR/AEL (97 stations) + LRT (68 stops) coordinate snapshot from OpenStreetMap Overpass (ODbL 1.0). Attribution: © OpenStreetMap contributors (ODbL 1.0). Stored in pipeline/data/osm_rail_stations.json; NOT fetched live in publish_data.yml."
 
+- source_id: osm_route_shape
+  operator: OSM
+  data_type: static
+  url: https://overpass.openstreetmap.fr/api/interpreter
+  method: POST
+  licence_tier: A
+  licence_url: https://opendatacommons.org/licenses/odbl/1-0/
+  checked_at: "2027-01-02T07:15:00Z"
+  http_status: 200
+  notes: "Isolated HK OpenStreetMap (ODbL 1.0) route geometry snapshot for TRAM, MTR_BUS, LRTFeeder, NLB, and remaining FERRY routes lacking CSDI/waypoints shapes. Attribution: © OpenStreetMap contributors (ODbL 1.0). Stored in pipeline/data/osm_route_shape_seed.json."
+
+- source_id: osm_venue_entrances
+  operator: OSM
+  data_type: static
+  url: https://overpass.openstreetmap.fr/api/interpreter
+  method: POST
+  licence_tier: A
+  licence_url: https://opendatacommons.org/licenses/odbl/1-0/
+  checked_at: "2027-01-02T07:15:00Z"
+  http_status: 200
+  notes: "Isolated HK OpenStreetMap (ODbL 1.0) multi-entrance venue snapshot for universities, major estates, and shopping malls. Attribution: © OpenStreetMap contributors (ODbL 1.0). Stored in pipeline/data/osm_venue_entrances_seed.json."
+
 - source_id: dpo_als_lookup
   operator: DPO
   data_type: place_search

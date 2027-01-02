@@ -30,6 +30,7 @@ import '../routing/hk_public_holidays.dart';
 import '../routing/mtr_exit_recommender.dart';
 import '../routing/routing.dart';
 import '../routing/sqlite_routing_loader.dart';
+import '../routing/venue_entrance_loader.dart';
 import '../routing/walk_penalty.dart';
 import 'itinerary_presenter.dart';
 import 'route_detail_screen.dart';
@@ -139,6 +140,8 @@ class JourneyPlannerScreen extends StatefulWidget {
     this.offlinePedGraphManager,
     this.walkEstimator,
     this.isPublicHoliday,
+    this.onOpenSettings,
+    this.dbRevision = 0,
   });
 
   final DatabaseManager databaseManager;
@@ -147,6 +150,8 @@ class JourneyPlannerScreen extends StatefulWidget {
   final OfflineMapManager? offlineMapManager;
   final OfflinePedGraphManager? offlinePedGraphManager;
   final WalkEstimator? walkEstimator;
+  final VoidCallback? onOpenSettings;
+  final int dbRevision;
 
   /// Optional override for HK public holiday timetable mode.
   /// When null, automatically computed from departure date via
@@ -223,12 +228,18 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   FareProfile _fareProfile = FareProfile.adult;
   bool _userOverrodeFareProfile = false;
   bool _lastLargeTextMode = false;
+  int _lastPlannerResetSeq = -1;
 
   RoutingGraph? _cachedGraph;
   String? _cachedVersion;
   Map<String, List<MtrExitPoint>> _mtrExitsByStation = const {};
+  List<VenueRecord> _venueEntrances = const [];
   Map<String, WalkPenaltyProfile> _walkPenalties = const {};
   Map<String, double> _stopElevations = const {};
+  VenueAnchor? _plannedOriginAnchor;
+  VenueAnchor? _plannedDestAnchor;
+  String? _plannedOriginLabel;
+  String? _plannedDestLabel;
   bool _planning = false;
   String? _error;
   RoutingResult? _result;
@@ -247,6 +258,11 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     if (mounted) setState(() {});
   }
 
+  void _onPedGraphChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
@@ -260,6 +276,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
           nowFn: widget.nowFn,
         );
     _reminderController.addListener(_onReminderChanged);
+    widget.offlinePedGraphManager?.addListener(_onPedGraphChanged);
     _origin = widget.externalOrigin ?? widget.initialOrigin;
     _originPlace = widget.externalOrigin == null ? widget.externalOriginPlace : null;
     if (widget.typhoonWarningService != null) {
@@ -333,6 +350,25 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     final prefs = AppPreferencesScope.maybeOf(context);
     if (prefs != null && _walkSpeedMps != prefs.walkSpeedMps) {
       _walkSpeedMps = prefs.walkSpeedMps;
+    }
+    if (prefs != null && _lastPlannerResetSeq != prefs.plannerResetSeq) {
+      final isFirstInit = _lastPlannerResetSeq == -1;
+      _lastPlannerResetSeq = prefs.plannerResetSeq;
+      if (!isFirstInit) {
+        _origin = null;
+        _destination = null;
+        _originPlace = null;
+        _destinationPlace = null;
+        _plannedOriginAnchor = null;
+        _plannedDestAnchor = null;
+        _plannedOriginLabel = null;
+        _plannedDestLabel = null;
+        _result = null;
+        _legEtas.clear();
+        _expandedSignatures.clear();
+        _autoExpandedFirstSig = null;
+        _error = null;
+      }
     }
     if (!_restoredPlannerState && prefs != null) {
       _restoredPlannerState = true;
@@ -442,6 +478,11 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 kWaypointsAttributionZh,
                 key: Key('planner_waypoints_attribution'),
               ),
+              SizedBox(height: 6),
+              Text(
+                kOsmRouteShapeAttributionZh,
+                key: Key('planner_osm_attribution'),
+              ),
               SizedBox(height: 12),
               Text(
                 '步行路線',
@@ -487,6 +528,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   void dispose() {
     _stopEtaRefreshTimer();
     _reminderController.removeListener(_onReminderChanged);
+    widget.offlinePedGraphManager?.removeListener(_onPedGraphChanged);
     if (widget.reminderController == null) {
       _reminderController.dispose();
     }
@@ -500,6 +542,14 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   @override
   void didUpdateWidget(covariant JourneyPlannerScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.dbRevision != widget.dbRevision) {
+      _cachedGraph = null;
+      _cachedVersion = null;
+    }
+    if (oldWidget.offlinePedGraphManager != widget.offlinePedGraphManager) {
+      oldWidget.offlinePedGraphManager?.removeListener(_onPedGraphChanged);
+      widget.offlinePedGraphManager?.addListener(_onPedGraphChanged);
+    }
     if (widget.externalEndpointSeq != oldWidget.externalEndpointSeq) {
       setState(() {
         if (widget.externalOrigin != null) {
@@ -516,6 +566,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
           _destination = null;
           _destinationPlace = widget.externalDestinationPlace;
         }
+        _result = null;
+        _legEtas.clear();
+        _expandedSignatures.clear();
+        _autoExpandedFirstSig = null;
         _error = null;
       });
     }
@@ -526,12 +580,15 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     if (_cachedGraph != null && (_cachedVersion == version || widget.initialGraph != null)) {
       return _cachedGraph!;
     }
-    final loaded = await loadRoutingGraphFromDb(widget.databaseManager.database);
-    final exits = await loadMtrExitsSafely(widget.databaseManager.database);
-    final penalties = await loadWalkPenaltiesSafely(widget.databaseManager.database);
-    final elevations = await loadStopElevationsSafely(widget.databaseManager.database);
+    final db = widget.databaseManager.database;
+    final loaded = await loadRoutingGraphFromDb(db);
+    final exits = await loadMtrExitsSafely(db);
+    final venues = await loadVenueEntrancesSafely(db);
+    final penalties = await loadWalkPenaltiesSafely(db);
+    final elevations = await loadStopElevationsSafely(db);
     _cachedGraph = loaded;
     _mtrExitsByStation = exits;
+    _venueEntrances = venues;
     _walkPenalties = penalties;
     _stopElevations = elevations;
     _cachedVersion = version;
@@ -539,6 +596,29 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   }
 
   VenueAnchor _stopToAnchor(TransitStop stop, String role) {
+    final op = stop.operatorCode.trim().toUpperCase();
+    if ((op == 'MTR' || op == 'AEL') && _mtrExitsByStation.isNotEmpty) {
+      final stCode = stop.stopCode.trim().toUpperCase();
+      final exits = _mtrExitsByStation[stCode];
+      if (exits != null && exits.isNotEmpty) {
+        return VenueAnchor(
+          id: '$role:${stop.stopUid}',
+          nameEn: stop.nameEn.isNotEmpty ? stop.nameEn : stop.stopUid,
+          nameZh: stop.nameZh.isNotEmpty ? stop.nameZh : null,
+          entrances: [
+            for (final e in exits)
+              EntrancePoint(
+                id: '$role:${stop.stopUid}:exit:${e.exitCode}',
+                lat: e.lat,
+                lon: e.lon,
+                labelEn: '${stop.nameEn} Exit ${e.exitCode}',
+                labelZh: '${stop.nameZh.isNotEmpty ? stop.nameZh : stop.nameEn} ${e.exitCode}出口',
+              ),
+          ],
+          isCentroidFallback: false,
+        );
+      }
+    }
     return VenueAnchor.centroid(
       id: '$role:${stop.stopUid}',
       nameEn: stop.nameEn.isNotEmpty ? stop.nameEn : stop.stopUid,
@@ -640,6 +720,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     setState(() {
       _applyPlannerEndpoint(entry.origin, isOrigin: true);
       _applyPlannerEndpoint(entry.dest, isOrigin: false);
+      _result = null;
+      _legEtas.clear();
       _error = null;
     });
     unawaited(_planJourney());
@@ -650,8 +732,31 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     final place = isOrigin ? _originPlace : _destinationPlace;
     final role = isOrigin ? 'orig' : 'dest';
     if (stop != null) return _stopToAnchor(stop, role);
-    if (place != null) return place.toVenueAnchor(role);
+    if (place != null) {
+      final matched = matchVenueAnchor(
+        role: role,
+        placeId: place.id,
+        nameZh: place.nameZh,
+        nameEn: place.nameEn,
+        lat: place.lat,
+        lon: place.lon,
+        venues: _venueEntrances,
+      );
+      if (matched != null) return matched;
+      return place.toVenueAnchor(role);
+    }
     return null;
+  }
+
+  void _clearPlannedResults() {
+    _result = null;
+    _legEtas.clear();
+    _expandedSignatures.clear();
+    _autoExpandedFirstSig = null;
+    _plannedOriginAnchor = null;
+    _plannedDestAnchor = null;
+    _plannedOriginLabel = null;
+    _plannedDestLabel = null;
   }
 
   void _swapEndpoints() {
@@ -662,6 +767,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       _originPlace = _destinationPlace;
       _destination = tmpStop;
       _destinationPlace = tmpPlace;
+      _clearPlannedResults();
+      _error = null;
     });
   }
 
@@ -693,6 +800,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
             _destinationPlace = place;
           }
       }
+      _clearPlannedResults();
       _error = null;
     });
   }
@@ -740,18 +848,25 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
   }
 
   Future<void> _planJourney() async {
-    final origAnchor = _resolveEndpointAnchor(isOrigin: true);
-    final destAnchor = _resolveEndpointAnchor(isOrigin: false);
-    if (origAnchor == null || destAnchor == null) {
+    final hasOrigin = _origin != null || _originPlace != null;
+    final hasDest = _destination != null || _destinationPlace != null;
+    if (!hasOrigin || !hasDest) {
       setState(() => _error = '請先選擇起點及目的地。');
       return;
     }
 
     final gen = ++_planGen;
+    final effectiveDepart = _useCustomDeparture ? _departureTime : _now();
     setState(() {
+      if (!_useCustomDeparture) {
+        _departureTime = effectiveDepart;
+      }
       _planning = true;
       _error = null;
+      _result = null;
       _legEtas.clear();
+      _expandedSignatures.clear();
+      _autoExpandedFirstSig = null;
       _enrichingEta = false;
     });
 
@@ -771,10 +886,25 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
       final graph = results[0] as RoutingGraph;
       final snap = results[1] as DisruptionSnapshot?;
       final pf = results[3] as PedestrianPathfinder?;
+      final origAnchor = _resolveEndpointAnchor(isOrigin: true);
+      final destAnchor = _resolveEndpointAnchor(isOrigin: false);
+      if (origAnchor == null || destAnchor == null) {
+        setState(() {
+          _planning = false;
+          _error = '請先選擇起點及目的地。';
+        });
+        return;
+      }
+      final snapOrigLabel = _origin?.nameZh.isNotEmpty == true
+          ? _origin!.nameZh
+          : (_origin?.nameEn ?? _originPlace?.displayName);
+      final snapDestLabel = _destination?.nameZh.isNotEmpty == true
+          ? _destination!.nameZh
+          : (_destination?.nameEn ?? _destinationPlace?.displayName);
       final query = RoutingQuery(
         origin: origAnchor,
         destination: destAnchor,
-        departureTime: _departureTime,
+        departureTime: effectiveDepart,
         isPublicHoliday: _effectiveIsPublicHoliday,
         fareProfile: _fareProfile,
         disruptionOverlay: _effectiveOverlay(snap),
@@ -802,6 +932,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
 
       if (!mounted || gen != _planGen) return;
       setState(() {
+        _plannedOriginAnchor = origAnchor;
+        _plannedDestAnchor = destAnchor;
+        _plannedOriginLabel = snapOrigLabel;
+        _plannedDestLabel = snapDestLabel;
         _result = res;
         _planning = false;
       });
@@ -830,7 +964,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     }
   }
 
-  String _etaKey(TransitLeg leg) => '${leg.routeUid}@${leg.fromStopUid}';
+  String _etaKey(TransitLeg leg) => '${leg.routeUid}|${leg.fromStopUid}';
 
   Future<void> _enrichTopItineraries(
     List<JourneyItinerary> itineraries,
@@ -1061,6 +1195,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         _error = null;
         _destination = stop;
         _destinationPlace = null;
+        _clearPlannedResults();
       });
     }
 
@@ -1181,18 +1316,19 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
             key: const Key('planner_settings_button'),
             tooltip: '設定',
             icon: const Icon(Icons.settings_outlined),
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => SettingsScreen(
-                    databaseManager: widget.databaseManager,
-                    offlineMapManager: widget.offlineMapManager,
-                    offlinePedGraphManager: widget.offlinePedGraphManager,
-                    reminderController: _reminderController,
-                  ),
-                ),
-              );
-            },
+            onPressed: widget.onOpenSettings ??
+                () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => SettingsScreen(
+                        databaseManager: widget.databaseManager,
+                        offlineMapManager: widget.offlineMapManager,
+                        offlinePedGraphManager: widget.offlinePedGraphManager,
+                        reminderController: _reminderController,
+                      ),
+                    ),
+                  );
+                },
           ),
         ],
       ),
@@ -1376,87 +1512,7 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                           : a.itin.totalTimeSec.compareTo(b.itin.totalTimeSec);
                   }
                 });
-                final remSt = _reminderController.state;
                 return [
-                  if (remSt.isActive || remSt.status == ReminderStatus.triggered)
-                    Builder(
-                      builder: (ctx) {
-                        final dark = Theme.of(ctx).brightness == Brightness.dark;
-                        final triggered = remSt.status == ReminderStatus.triggered;
-                        return Container(
-                          key: const Key('active_reminder_banner'),
-                          width: double.infinity,
-                          margin: const EdgeInsets.only(bottom: 10),
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: triggered
-                                ? (dark ? const Color(0xFF14532D) : const Color(0xFFDCFCE7))
-                                : (dark ? const Color(0xFF1E3A8A) : const Color(0xFFEFF6FF)),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: triggered
-                                  ? (dark ? const Color(0xFF22C55E) : const Color(0xFF86EFAC))
-                                  : (dark ? const Color(0xFF3B82F6) : const Color(0xFF93C5FD)),
-                            ),
-                          ),
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            alignment: WrapAlignment.spaceBetween,
-                            children: [
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    remSt.bannerMessage ??
-                                        remSt.statusLabel ??
-                                        '提醒已開啟',
-                                    key: const Key('active_reminder_banner_text'),
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      color: dark
-                                          ? HopHkDarkTokens.textPrimary
-                                          : HopHkTheme.primaryInk,
-                                    ),
-                                  ),
-                                  if (remSt.transferCountdown != null)
-                                    Text(
-                                      remSt.transferCountdown!,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: dark
-                                            ? HopHkDarkTokens.textSecondary
-                                            : const Color(0xFF334155),
-                                      ),
-                                    ),
-                                  if (remSt.leaveByPlan != null)
-                                    Text(
-                                      '${remSt.leaveByPlan!.formattedCountdown(_now())}'
-                                      ' (${remSt.leaveByPlan!.sourceLabel})',
-                                      key: const Key('active_leave_by_text'),
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: dark
-                                            ? HopHkDarkTokens.textSecondary
-                                            : const Color(0xFF334155),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                              TextButton.icon(
-                                key: const Key('reminder_cancel_button'),
-                                onPressed: () => _reminderController.cancel(),
-                                icon: const Icon(Icons.close, size: 16),
-                                label: const Text('取消'),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
                   ...() {
                     final resolved = entries.map((e) {
                       final rawVariants =
@@ -1629,6 +1685,10 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                 ),
               ),
             ),
+            if (prefs != null && prefs.plannerState.history.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              _buildHistoryCard(prefs),
+            ],
           ],
         ],
             ),
@@ -1647,18 +1707,49 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
     if (stop != null) {
       return LatLng(stop.lat, stop.lon);
     }
-    if (_origin != null && _origin!.stopUid == nodeId) {
+    LatLng? matchAnchor(VenueAnchor? anchor) {
+      if (anchor == null) return null;
+      for (final e in anchor.entrances) {
+        if (e.id == nodeId) return LatLng(e.lat, e.lon);
+      }
+      if (nodeId == anchor.id || nodeId.startsWith('${anchor.id}:')) {
+        final first = anchor.entrances.first;
+        return LatLng(first.lat, first.lon);
+      }
+      return null;
+    }
+
+    final fromSnapOrig = matchAnchor(_plannedOriginAnchor);
+    if (fromSnapOrig != null) return fromSnapOrig;
+    final fromSnapDest = matchAnchor(_plannedDestAnchor);
+    if (fromSnapDest != null) return fromSnapDest;
+    final fromCurOrig = matchAnchor(_resolveEndpointAnchor(isOrigin: true));
+    if (fromCurOrig != null) return fromCurOrig;
+    final fromCurDest = matchAnchor(_resolveEndpointAnchor(isOrigin: false));
+    if (fromCurDest != null) return fromCurDest;
+
+    if (_origin != null &&
+        (_origin!.stopUid == nodeId ||
+            nodeId == 'orig:${_origin!.stopUid}' ||
+            nodeId == 'orig:${_origin!.stopUid}:centroid')) {
       return LatLng(_origin!.lat, _origin!.lon);
     }
-    if (_destination != null && _destination!.stopUid == nodeId) {
+    if (_destination != null &&
+        (_destination!.stopUid == nodeId ||
+            nodeId == 'dest:${_destination!.stopUid}' ||
+            nodeId == 'dest:${_destination!.stopUid}:centroid')) {
       return LatLng(_destination!.lat, _destination!.lon);
     }
     if (_originPlace != null &&
-        (nodeId == 'origin' || _originPlace!.id == nodeId)) {
+        (nodeId == 'origin' ||
+            _originPlace!.id == nodeId ||
+            nodeId.startsWith('place:orig:'))) {
       return LatLng(_originPlace!.lat, _originPlace!.lon);
     }
     if (_destinationPlace != null &&
-        (nodeId == 'destination' || _destinationPlace!.id == nodeId)) {
+        (nodeId == 'destination' ||
+            _destinationPlace!.id == nodeId ||
+            nodeId.startsWith('place:dest:'))) {
       return LatLng(_destinationPlace!.lat, _destinationPlace!.lon);
     }
     return null;
@@ -1696,25 +1787,61 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         .where((l) => l.concessionExcluded || l.deluxeConcessionExcluded)
         .toList(growable: false);
 
+    // Evaluate cumulative catchable ETAs (access walk + ride + transfer walk + buffer + Leg-1 cascade)
+    // so any uncatchable departure is strictly hidden from the timeline (#ETA-Hide).
+    final evals = evaluateItineraryEtas(
+      itinerary: itinerary,
+      legEtas: _legEtas,
+      etaKeyFor: _etaKey,
+      departureTime: departNow ? now : _departureTime,
+      isPublicHoliday: _effectiveIsPublicHoliday,
+      isDepartNow: departNow,
+      graph: activeGraph,
+      config: RoutingConfig(
+        walkSpeedMps: _walkSpeedMps,
+        badWeather: _effectiveBadWeather,
+      ),
+    );
     final legEtaSnapshots = <String, LegEtaSnapshot>{};
     for (final tLeg in itinerary.transitLegs) {
       final k = _etaKey(tLeg);
       final etaRes = _legEtas[k];
-      if (etaRes == null) continue;
+      final eval = evals[k];
+      if (etaRes == null || eval == null) continue;
+      final catchableTimes = <DateTime>[];
+      if (eval.usingLiveEta) {
+        for (final entry in eval.catchableEntries) {
+          final dt = entry.etaTime ??
+              (entry.minutes != null
+                  ? etaRes.fetchedAt.add(Duration(minutes: entry.minutes!))
+                  : null);
+          if (dt != null) catchableTimes.add(dt);
+        }
+      }
+      final platform = eval.catchableEntries.isNotEmpty
+          ? eval.catchableEntries.first.platform
+          : (etaRes.entries.isNotEmpty ? etaRes.entries.first.platform : null);
       legEtaSnapshots[k] = LegEtaSnapshot(
-        etaTimes: etaRes.entries.map((e) => e.etaTime).whereType<DateTime>().toList(growable: false),
+        etaTimes: catchableTimes,
         isLive: etaRes.status == EtaStatus.live,
         checked: true,
-        platform: etaRes.entries.isNotEmpty ? etaRes.entries.first.platform : null,
+        platform: platform,
+        earliestBoardTime: eval.earliestBoardTimeUtc.toLocal(),
+        estBoardTime: eval.usingLiveEta ? eval.estBoardTimeUtc.toLocal() : null,
+        estArrivalTime:
+            eval.usingLiveEta ? eval.estArrivalTimeUtc.toLocal() : null,
+        isTight: eval.usingLiveEta ? eval.isTight : null,
       );
     }
 
-    final originLabel = _origin?.nameZh.isNotEmpty == true
-        ? _origin!.nameZh
-        : (_origin?.nameEn ?? _originPlace?.displayName);
-    final destLabel = _destination?.nameZh.isNotEmpty == true
-        ? _destination!.nameZh
-        : (_destination?.nameEn ?? _destinationPlace?.displayName);
+    final originLabel = _plannedOriginLabel ??
+        (_origin?.nameZh.isNotEmpty == true
+            ? _origin!.nameZh
+            : (_origin?.nameEn ?? _originPlace?.displayName));
+    final destLabel = _plannedDestLabel ??
+        (_destination?.nameZh.isNotEmpty == true
+            ? _destination!.nameZh
+            : (_destination?.nameEn ?? _destinationPlace?.displayName));
 
     final vm = const ItineraryPresenter().present(
       itinerary,
@@ -1731,6 +1858,11 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         isCheapest: isCheapest,
         isTyphoonDemoted: typhoonAdvisory?.isDemoted ?? false,
         walkPenalties: _walkPenalties,
+        mtrExitsByStation: _mtrExitsByStation,
+        resolveCoord: (nodeId) {
+          final ll = _resolveWalkEndpoint(nodeId, activeGraph);
+          return ll == null ? null : (lat: ll.latitude, lon: ll.longitude);
+        },
       ),
     );
     final fareLabel = vm.fareLabel;
@@ -1965,7 +2097,14 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
                                 children: [
                                   Flexible(
                                     child: Text(
-                                      '${tLeg.operatorCode} ${stripGmbRegionPrefix(tLeg.operatorCode, tLeg.routeCode)}',
+                                      modeStyles[resolveTransitMode(
+                                        tLeg.operatorCode,
+                                        tLeg.mode,
+                                      )]!
+                                          .labelFor(
+                                        tLeg.operatorCode,
+                                        tLeg.routeCode,
+                                      ),
                                       key: Key('leg_est_arrival_${tLeg.routeCode}'),
                                       style: const TextStyle(fontSize: 12),
                                     ),
@@ -2130,6 +2269,8 @@ class _JourneyPlannerScreenState extends State<JourneyPlannerScreen>
         sourceId: 'gps',
         sourceLabel: 'GPS',
       );
+      _clearPlannedResults();
+      _error = null;
     });
   }
 

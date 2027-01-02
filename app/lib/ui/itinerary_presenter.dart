@@ -10,6 +10,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../routing/ferry_variant_logic.dart';
+import '../routing/mtr_exit_recommender.dart';
 import '../routing/routing_models.dart';
 import '../routing/schedule_and_fare.dart';
 import '../routing/walk_penalty.dart';
@@ -154,12 +155,20 @@ class LegEtaSnapshot {
     this.isLive = false,
     this.checked = false,
     this.platform,
+    this.earliestBoardTime,
+    this.estBoardTime,
+    this.estArrivalTime,
+    this.isTight,
   });
 
   final List<DateTime> etaTimes;
   final bool isLive;
   final bool checked;
   final String? platform;
+  final DateTime? earliestBoardTime;
+  final DateTime? estBoardTime;
+  final DateTime? estArrivalTime;
+  final bool? isTight;
 }
 
 class PresentationContext {
@@ -176,6 +185,8 @@ class PresentationContext {
     this.isCheapest = false,
     this.isTyphoonDemoted = false,
     this.walkPenalties = const {},
+    this.mtrExitsByStation = const {},
+    this.resolveCoord,
   });
 
   final DateTime departTime;
@@ -192,6 +203,8 @@ class PresentationContext {
   final bool isCheapest;
   final bool isTyphoonDemoted;
   final Map<String, WalkPenaltyProfile> walkPenalties;
+  final Map<String, List<MtrExitPoint>> mtrExitsByStation;
+  final ({double lat, double lon})? Function(String nodeId)? resolveCoord;
 }
 
 class ItinerarySegmentViewModel {
@@ -358,6 +371,13 @@ List<WalkFacilityTag> _walkTagsFor(
   return tags;
 }
 
+bool _isSectionFareLeg(TransitLeg l) {
+  if (l.fareSource == 'section') return true;
+  if (l.fareSource.startsWith('fare_stage:two_way:')) return true;
+  if (l.fareSource.startsWith('fare_stage:one_way:') && l.fromSeq > 1) return true;
+  return false;
+}
+
 class ItineraryPresenter {
   const ItineraryPresenter();
 
@@ -365,10 +385,20 @@ class ItineraryPresenter {
     final totalMinutes = (it.totalTimeSec / 60).round().clamp(1, 999);
     final arrTime = ctx.departTime.add(Duration(seconds: it.totalTimeSec));
     final isJoyYou = it.fareProfile == FareProfile.joyYou;
-    final fareLabel = it.totalFareCents != null
-        ? '${isJoyYou ? '長者優惠 ' : ''}${formatFare(it.totalFareCents)}'
-        : '--';
-    final hasSectionFare = it.transitLegs.any((l) => l.fareSource == 'section');
+    final String fareLabel;
+    if (it.totalFareCents != null) {
+      fareLabel = '${isJoyYou ? '長者優惠 ' : ''}${formatFare(it.totalFareCents)}';
+    } else if (it.fareStatus == FareStatus.partial) {
+      final knownSum = it.transitLegs
+          .where((l) => l.fareKnown && l.fareCents != null)
+          .fold<int>(0, (s, l) => s + l.fareCents!);
+      fareLabel = knownSum > 0
+          ? '${isJoyYou ? '長者優惠 ' : ''}${formatFare(knownSum)}+'
+          : '--';
+    } else {
+      fareLabel = '--';
+    }
+    final hasSectionFare = it.transitLegs.any(_isSectionFareLeg);
     final totalBbiCents = it.transitLegs.fold<int>(0, (sum, l) {
       if (l.bbiAppliedCents <= 0) return sum;
       if (isJoyYou &&
@@ -429,9 +459,12 @@ class ItineraryPresenter {
           ? firstTransit.boardClock!.subtract(Duration(seconds: firstTransit.waitSec))
           : ctx.departTime.add(Duration(seconds: firstWalk?.durationSec ?? 0));
       final firstEta = ctx.legEtas[_etaKey(firstTransit)];
-      final threshold = firstArrive.subtract(const Duration(seconds: 30));
+      final firstCutoff = firstEta?.earliestBoardTime ??
+          (firstWalk != null
+              ? firstArrive.add(const Duration(seconds: 30))
+              : firstArrive);
       final catchable = (!ctx.isCustomDeparture && firstEta != null)
-          ? firstEta.etaTimes.where((t) => !t.isBefore(threshold)).toList(growable: false)
+          ? firstEta.etaTimes.where((t) => !t.isBefore(firstCutoff)).toList(growable: false)
           : const <DateTime>[];
       final waitMin = (firstTransit.waitSec / 60).round();
       if (catchable.isNotEmpty) {
@@ -526,7 +559,8 @@ class ItineraryPresenter {
               toStopName: ctx.stopNameZh(tLeg.fromStopUid, tLeg.fromStopName),
               badgeLabel: transferLabel,
               directionLabel: '',
-              durationLabel: formatLegDuration(isMtrTransfer ? tLeg.waitSec : 60),
+              // Do not fabricate '1 分' on zero-second same-stop transfer rows (Issue #20).
+              durationLabel: isMtrTransfer ? formatLegDuration(tLeg.waitSec) : '',
               fareLabel: '',
               transferLabel: transferLabel,
               isTight: isTightTransferWait(tLeg.waitSec),
@@ -535,11 +569,19 @@ class ItineraryPresenter {
           );
         }
 
-        // Consume pre-evaluated clocks directly (zero recomputation).
+        final eta = ctx.legEtas[_etaKey(tLeg)];
+        // Consume pre-evaluated clocks directly (or cascaded live-ETA clocks when available).
         final DateTime boardClock;
         final DateTime alightClock;
         final DateTime arriveStopClock;
-        if (tLeg.boardClock != null && tLeg.alightClock != null) {
+        if (!ctx.isCustomDeparture &&
+            eta != null &&
+            eta.estBoardTime != null &&
+            eta.estArrivalTime != null) {
+          arriveStopClock = cursor;
+          boardClock = eta.estBoardTime!;
+          alightClock = eta.estArrivalTime!;
+        } else if (tLeg.boardClock != null && tLeg.alightClock != null) {
           boardClock = tLeg.boardClock!;
           alightClock = tLeg.alightClock!;
           arriveStopClock = boardClock.subtract(Duration(seconds: tLeg.waitSec));
@@ -550,10 +592,14 @@ class ItineraryPresenter {
         }
         cursor = alightClock;
 
-        final eta = ctx.legEtas[_etaKey(tLeg)];
-        final threshold = arriveStopClock.subtract(const Duration(seconds: 30));
+        // Strictly hide any ETA that arrives before earliest catchable board time (#ETA-Hide).
+        final hasPriorLeg = i > 0;
+        final cutoff = eta?.earliestBoardTime ??
+            (hasPriorLeg
+                ? arriveStopClock.add(const Duration(seconds: 30))
+                : arriveStopClock);
         final catchableTimes = (!ctx.isCustomDeparture && eta != null)
-            ? eta.etaTimes.where((t) => !t.isBefore(threshold)).toList(growable: false)
+            ? eta.etaTimes.where((t) => !t.isBefore(cutoff)).toList(growable: false)
             : const <DateTime>[];
         final catchableMins = catchableTimes
             .map((t) => (t.difference(ctx.now).inSeconds / 60).round().clamp(0, 180))
@@ -563,7 +609,7 @@ class ItineraryPresenter {
         final DepartureSource depSource;
         final String depLabel;
         if (catchableMins.isNotEmpty) {
-          depSource = DepartureSource.live;
+          depSource = eta!.isLive ? DepartureSource.live : DepartureSource.timetable;
           depLabel = formatDepartures(catchableMins);
         } else if (it.effectiveTags.contains(ItineraryTag.waitUnknown) ||
             (tLeg.waitSec == 0 && tLeg.headwaySec == null && !tLeg.headwayEstimated)) {
@@ -571,7 +617,7 @@ class ItineraryPresenter {
           depLabel = '班次未提供';
         } else if (tLeg.headwaySec != null && tLeg.headwaySec! > 0) {
           depSource = style.defaultDepartureSource;
-          depLabel = '約 ${(tLeg.headwaySec! / 60).round().clamp(1, 180)} 分';
+          depLabel = '每 ${(tLeg.headwaySec! / 60).round().clamp(1, 180)} 分鐘一班';
         } else {
           depSource = DepartureSource.unknown;
           depLabel = '班次未提供';
@@ -589,7 +635,7 @@ class ItineraryPresenter {
             : (tLeg.disruptionWarnings.isNotEmpty || tLeg.disruptionDelaySec > 0
                 ? ServiceStatusTone.amber
                 : ServiceStatusTone.normal);
-        final sectionNote = tLeg.fareSource == 'section'
+        final sectionNote = _isSectionFareLeg(tLeg)
             ? formatSectionFareNote(
                 legFareCents: tLeg.fareCents,
                 fullRouteFareCents: tLeg.adultFareCents != null &&
@@ -599,7 +645,41 @@ class ItineraryPresenter {
                     : null,
               )
             : null;
-        final extraSlot = style.extraSlotBuilder?.call(tLeg, ctx.selectedFerryVariant);
+        String? extraSlot =
+            style.extraSlotBuilder?.call(tLeg, ctx.selectedFerryVariant);
+        if ((tMode == TransitMode.mtr || tMode == TransitMode.ael) &&
+            ctx.mtrExitsByStation.isNotEmpty &&
+            ctx.resolveCoord != null) {
+          final nextLeg = i + 1 < it.legs.length ? it.legs[i + 1] : null;
+          if (nextLeg is WalkLeg &&
+              !nextLeg.isMtrInterchange &&
+              nextLeg.fromId != nextLeg.toId) {
+            final stationCode = tLeg.toStopUid.split(':').last.toUpperCase();
+            final exits = ctx.mtrExitsByStation[stationCode];
+            final stationCoord = ctx.resolveCoord!(tLeg.toStopUid);
+            final targetCoord = ctx.resolveCoord!(nextLeg.toId);
+            if (exits != null &&
+                exits.isNotEmpty &&
+                stationCoord != null &&
+                targetCoord != null) {
+              final rec = recommendMtrExit(
+                targetLat: targetCoord.lat,
+                targetLon: targetCoord.lon,
+                centroidLat: stationCoord.lat,
+                centroidLon: stationCoord.lon,
+                exits: exits,
+              );
+              if (!rec.isEstimated &&
+                  rec.exitCode != null &&
+                  rec.exitCode!.isNotEmpty) {
+                final exitChip = '建議 ${rec.exitCode} 出口';
+                extraSlot = extraSlot == null || extraSlot.isEmpty
+                    ? exitChip
+                    : '$extraSlot · $exitChip';
+              }
+            }
+          }
+        }
 
         legs.add(
           LegViewModel(
@@ -627,7 +707,8 @@ class ItineraryPresenter {
             departureLabel: depLabel,
             extraSlotText: extraSlot,
             sectionFareNote: sectionNote,
-            isTight: transitIdx > 0 && isTightTransferWait(tLeg.waitSec),
+            isTight: (eta?.isTight ?? false) ||
+                (transitIdx > 0 && isTightTransferWait(tLeg.waitSec)),
             statusTone: legTone,
             transitLegIndex: transitIdx,
             sourceLegIndex: i,

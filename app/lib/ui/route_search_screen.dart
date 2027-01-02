@@ -104,6 +104,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
   late final TextEditingController _searchController;
   late String _selectedOperator;
   List<RouteSearchEntry> _entries = const [];
+  Map<String, ({int minCents, int maxCents})> _fareByRouteUid = const {};
   final Map<String, String> _preferredBoundByKey = {};
   final Map<String, List<RouteSearchEntry>> _searchCache = {};
   Timer? _debounceTimer;
@@ -210,6 +211,14 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
           distances = const {};
         }
       }
+      Map<String, ({int minCents, int maxCents})> fares = const {};
+      if (results.isNotEmpty) {
+        try {
+          fares = await widget.repository.getFareRangesForRoutes(results);
+        } catch (_) {
+          fares = const {};
+        }
+      }
       if (!mounted || seq != _searchSeq) return;
       final built = buildRouteSearchEntries(
         routes: results,
@@ -220,6 +229,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
       _searchCache[key] = built;
       setState(() {
         _entries = built;
+        _fareByRouteUid = {..._fareByRouteUid, ...fares};
         _loading = false;
       });
     } catch (e) {
@@ -299,43 +309,6 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
           ],
         ),
         actions: [
-          if (AppPreferencesScope.maybeOf(context) case final prefs?)
-            IconButton(
-              key: const Key('toggle_large_text_button'),
-              tooltip: prefs.largeTextMode
-                  ? 'Disable Large Text Mode'
-                  : '啟用大字體模式',
-              onPressed: prefs.toggleLargeTextMode,
-              icon: Icon(
-                prefs.largeTextMode
-                    ? Icons.format_size
-                    : Icons.text_fields,
-                color: prefs.largeTextMode
-                    ? colors.etaSchedFg
-                    : colors.textPrimary,
-              ),
-            ),
-          if (ver.hasLastKnownGood)
-            IconButton(
-              tooltip: 'Rollback to last-known-good DB',
-              onPressed: _updating ? null : _rollbackLkg,
-              icon: const Icon(Icons.history),
-            ),
-          IconButton(
-            key: const Key('check_update_button'),
-            tooltip: 'Check for signed DB update',
-            onPressed: _updating ? null : _checkForUpdates,
-            icon: _updating
-                ? SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: colors.textPrimary,
-                    ),
-                  )
-                : const Icon(Icons.system_update_alt),
-          ),
           IconButton(
             key: const Key('open_settings_button'),
             tooltip: 'Settings & reminder permissions',
@@ -590,26 +563,8 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                 ),
                 const SizedBox(height: 8),
                 Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    Icon(
-                      ver.isSeed ? Icons.storage_outlined : Icons.verified_user,
-                      size: 14,
-                      color: colors.textMuted,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        'DB: ${ver.dataVersion}${ver.isSeed ? ' (bundled seed)' : ' (verified)'}',
-                        maxLines: HopHkTheme.isLargeText(context) ? null : 1,
-                        overflow: HopHkTheme.isLargeText(context)
-                            ? null
-                            : TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: colors.textSecondary,
-                        ),
-                      ),
-                    ),
                     Text(
                       '${_entries.length} 條路線',
                       style: TextStyle(
@@ -659,8 +614,7 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                     child: HopHkEmptyView(
                       icon: Icons.search_off_outlined,
                       title: '找不到相符的路線或車站',
-                      subtitle:
-                          '可嘗試簡化關鍵字或更新路線資料（目前版本：${ver.dataVersion}${ver.isSeed || ver.dataVersion == AppConfig.seedDataVersion ? ' (sample/fixture DB)' : ''}）',
+                      subtitle: '可嘗試簡化關鍵字或更新路線資料',
                       action: FilledButton.icon(
                         key: const Key('empty_search_update_button'),
                         onPressed: _updating ? null : _checkForUpdates,
@@ -860,7 +814,23 @@ class _RouteSearchScreenState extends State<RouteSearchScreen> {
                   compact: true,
                 ),
               );
-              const fareText = '車費未提供';
+              final fareRange = _fareByRouteUid[route.routeUid] ??
+                  (entry.opposite != null
+                      ? _fareByRouteUid[entry.opposite!.routeUid]
+                      : null);
+              final String fareText;
+              if (fareRange != null) {
+                final maxStr = '\$${(fareRange.maxCents / 100).toStringAsFixed(1)}';
+                final minStr = '\$${(fareRange.minCents / 100).toStringAsFixed(1)}';
+                final isRail = route.operatorCode.toUpperCase() == 'MTR' ||
+                    route.operatorCode.toUpperCase() == 'AEL' ||
+                    route.operatorCode.toUpperCase() == 'LRT';
+                fareText = (isRail && fareRange.minCents != fareRange.maxCents)
+                    ? '$minStr–$maxStr'
+                    : maxStr;
+              } else {
+                fareText = '車費未提供';
+              }
               final etaChip = EtaStatusChip(
                 status: route.supportsLiveEta
                     ? EtaStatus.live

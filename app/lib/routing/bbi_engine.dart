@@ -311,6 +311,28 @@ bool matchesBbiInterchange({
     return false;
   }
 
+  bool matchesSameGroupAs(String targetUid, RoutingStop stop) {
+    final targetGroups = groupsByStop[targetUid];
+    final stopGroups = groupsByStop[stop.stopUid];
+    if (targetGroups == null || stopGroups == null) return false;
+    for (final g in targetGroups) {
+      if (stopGroups.contains(g)) return true;
+    }
+    return false;
+  }
+
+  bool matchesRuleGroup(String? gid) {
+    if (gid == null || gid.isEmpty) return false;
+    if ((groupsByStop[nextBoardStop.stopUid] ?? const []).contains(gid)) {
+      return true;
+    }
+    if (prevAlightStop != null &&
+        (groupsByStop[prevAlightStop.stopUid] ?? const []).contains(gid)) {
+      return true;
+    }
+    return false;
+  }
+
   switch (rule.matchMethod) {
     case BbiMatchMethod.anyStop:
       return true;
@@ -318,23 +340,21 @@ bool matchesBbiInterchange({
     case BbiMatchMethod.routeNameMatch:
     case BbiMatchMethod.legacyCodeMap:
       final target = rule.interchangeStopUid;
-      if (target == null || target.isEmpty) return false;
-      if (matchesStopUid(target, nextBoardStop)) return true;
-      if (prevAlightStop != null && matchesStopUid(target, prevAlightStop)) {
-        return true;
+      if (target != null && target.isNotEmpty) {
+        if (matchesStopUid(target, nextBoardStop)) return true;
+        if (prevAlightStop != null && matchesStopUid(target, prevAlightStop)) {
+          return true;
+        }
+        // Fallback: allow same stop_group interchange across bays (e.g. Shing Mun Tunnel / BBI plaza).
+        if (matchesSameGroupAs(target, nextBoardStop)) return true;
+        if (prevAlightStop != null && matchesSameGroupAs(target, prevAlightStop)) {
+          return true;
+        }
       }
+      if (matchesRuleGroup(rule.interchangeGroupId)) return true;
       return false;
     case BbiMatchMethod.stopGroup:
-      final gid = rule.interchangeGroupId;
-      if (gid == null || gid.isEmpty) return false;
-      if ((groupsByStop[nextBoardStop.stopUid] ?? const []).contains(gid)) {
-        return true;
-      }
-      if (prevAlightStop != null &&
-          (groupsByStop[prevAlightStop.stopUid] ?? const []).contains(gid)) {
-        return true;
-      }
-      return false;
+      return matchesRuleGroup(rule.interchangeGroupId);
     case BbiMatchMethod.nameMatch:
       final targetUid = rule.interchangeStopUid;
       if (targetUid != null && targetUid.isNotEmpty) {
@@ -342,7 +362,12 @@ bool matchesBbiInterchange({
         if (prevAlightStop != null && matchesStopUid(targetUid, prevAlightStop)) {
           return true;
         }
+        if (matchesSameGroupAs(targetUid, nextBoardStop)) return true;
+        if (prevAlightStop != null && matchesSameGroupAs(targetUid, prevAlightStop)) {
+          return true;
+        }
       }
+      if (matchesRuleGroup(rule.interchangeGroupId)) return true;
       final icName = rule.interchangeName;
       if (icName != null && icName.isNotEmpty) {
         final norm = _normStopName(icName);
@@ -513,14 +538,24 @@ BbiFareEvaluation? selectBestBbiRule({
   final toRoute = nextRoute.routeCode.trim().toUpperCase();
   final toBound = nextRoute.bound.trim().toUpperCase();
 
-  final candidates = rulesByFromKey['$fromOp|$fromRoute'];
-  if (candidates == null || candidates.isEmpty) return null;
+  final exactCandidates = rulesByFromKey['$fromOp|$fromRoute'];
+  final wildCandidates = rulesByFromKey['$fromOp|*'];
+  if ((exactCandidates == null || exactCandidates.isEmpty) &&
+      (wildCandidates == null || wildCandidates.isEmpty)) {
+    return null;
+  }
+  final candidates = <BbiRule>[
+    if (exactCandidates != null) ...exactCandidates,
+    if (wildCandidates != null) ...wildCandidates,
+  ];
 
   final isSameRoute = fromOp == toOp && fromRoute == toRoute;
 
   final matched = <BbiFareEvaluation>[];
   for (final rule in candidates) {
-    if (rule.toOp != toOp || rule.toRoute != toRoute) continue;
+    if (rule.toOp != toOp || (rule.toRoute != toRoute && rule.toRoute != '*')) {
+      continue;
+    }
     if (!isBbiRuleActive(rule, nowUtc: nowUtc)) continue;
 
     // Max successive BBI: respect BOTH per-rule cap and global cap of 3.

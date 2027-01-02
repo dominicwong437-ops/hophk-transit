@@ -26,6 +26,9 @@ class WalkResult {
     this.badWeatherApplied = false,
     this.crossingPenaltySec = 0,
     this.verticalPenaltySec = 0,
+    this.elevationGainM = 0.0,
+    this.climbPenaltySec = 0,
+    this.isUnreachable = false,
   });
 
   final int distanceM;
@@ -37,6 +40,9 @@ class WalkResult {
   final bool badWeatherApplied;
   final int crossingPenaltySec;
   final int verticalPenaltySec;
+  final double elevationGainM;
+  final int climbPenaltySec;
+  final bool isUnreachable;
 
   WalkResult copyWith({
     int? distanceM,
@@ -48,6 +54,9 @@ class WalkResult {
     bool? badWeatherApplied,
     int? crossingPenaltySec,
     int? verticalPenaltySec,
+    double? elevationGainM,
+    int? climbPenaltySec,
+    bool? isUnreachable,
   }) {
     return WalkResult(
       distanceM: distanceM ?? this.distanceM,
@@ -59,6 +68,9 @@ class WalkResult {
       badWeatherApplied: badWeatherApplied ?? this.badWeatherApplied,
       crossingPenaltySec: crossingPenaltySec ?? this.crossingPenaltySec,
       verticalPenaltySec: verticalPenaltySec ?? this.verticalPenaltySec,
+      elevationGainM: elevationGainM ?? this.elevationGainM,
+      climbPenaltySec: climbPenaltySec ?? this.climbPenaltySec,
+      isUnreachable: isUnreachable ?? this.isUnreachable,
     );
   }
 }
@@ -73,6 +85,8 @@ class WalkContext {
     this.gradient,
     this.fromElevationM,
     this.toElevationM,
+    this.cumulativeClimbM,
+    this.cumulativeDescentM,
     this.isElderly = false,
     this.applyFacilityPenalty = true,
     this.hardSlope = false,
@@ -88,6 +102,8 @@ class WalkContext {
   final double? gradient;
   final double? fromElevationM;
   final double? toElevationM;
+  final double? cumulativeClimbM;
+  final double? cumulativeDescentM;
   final bool isElderly;
   final bool applyFacilityPenalty;
   final bool hardSlope;
@@ -107,13 +123,39 @@ WalkResult computeWalkResultForDistance({
   required WalkContext ctx,
   required List<LatLng>? polyline,
   required WalkSource source,
+  bool isUnreachable = false,
 }) {
   final zFrom = ctx.fromElevationM ?? ctx.stopElevations[ctx.fromId];
   final zTo = ctx.toElevationM ?? ctx.stopElevations[ctx.toId];
-  final double? effectiveGradient = ctx.gradient ??
-      ((ctx.slopeFactor == null && runMeters >= 20.0 && zFrom != null && zTo != null)
-          ? (zTo - zFrom) / runMeters
-          : null);
+  final double elevationGainM;
+  if (ctx.cumulativeClimbM != null && ctx.cumulativeClimbM! >= 0) {
+    elevationGainM = ctx.cumulativeClimbM!;
+  } else if (zFrom != null && zTo != null && zTo > zFrom) {
+    elevationGainM = zTo - zFrom;
+  } else {
+    elevationGainM = 0.0;
+  }
+
+  final double? effectiveGradient;
+  if (ctx.gradient != null) {
+    effectiveGradient = ctx.gradient;
+  } else if (ctx.slopeFactor == null && runMeters >= 20.0) {
+    if (ctx.cumulativeClimbM != null &&
+        ctx.cumulativeDescentM != null &&
+        (ctx.cumulativeClimbM! > 0 || ctx.cumulativeDescentM! > 0)) {
+      // Use total vertical activity over real path length so hill crests don't cancel out.
+      effectiveGradient = ctx.cumulativeClimbM! >= ctx.cumulativeDescentM!
+          ? (ctx.cumulativeClimbM! / runMeters)
+          : -(ctx.cumulativeDescentM! / runMeters);
+    } else if (zFrom != null && zTo != null) {
+      effectiveGradient = (zTo - zFrom) / runMeters;
+    } else {
+      effectiveGradient = null;
+    }
+  } else {
+    effectiveGradient = null;
+  }
+
   final slope = ctx.slopeFactor ??
       (effectiveGradient != null
           ? toblerSlopeFactor(effectiveGradient, isElderly: ctx.isElderly)
@@ -143,6 +185,10 @@ WalkResult computeWalkResultForDistance({
   final rawSec = (effectiveMeters / speed) * slope * weatherFactor;
   final baseSec = math.max(0, rawSec.ceil());
   final durationSec = baseSec + pen.crossingPenaltySec + effectiveVerticalPenaltySec;
+  final climbPenaltySec = elevationClimbDiscomfortPenaltySec(
+    elevationGainM,
+    isElderly: ctx.isElderly,
+  );
 
   final tags = <String>{};
   if (pen.crossingPenaltySec > 0 ||
@@ -157,7 +203,7 @@ WalkResult computeWalkResultForDistance({
               combined.subway > 0))) {
     tags.add('stairs');
   }
-  if (ctx.hardSlope || slope >= 1.15) {
+  if (ctx.hardSlope || slope >= 1.15 || elevationGainM >= 15.0) {
     tags.add('slope');
   }
 
@@ -171,6 +217,9 @@ WalkResult computeWalkResultForDistance({
     badWeatherApplied: ctx.config.badWeather,
     crossingPenaltySec: pen.crossingPenaltySec,
     verticalPenaltySec: effectiveVerticalPenaltySec,
+    elevationGainM: elevationGainM,
+    climbPenaltySec: climbPenaltySec,
+    isUnreachable: isUnreachable,
   );
 }
 
@@ -244,8 +293,14 @@ class HaversineWalkEstimator implements WalkEstimator {
   }
 }
 
-/// Offline CSDI `HPED` pedestrian-graph estimator with direction-aware cache
-/// and clean fallback to [HaversineWalkEstimator] when graph is absent/disconnected.
+/// Offline CSDI `HPED` pedestrian-graph estimator with direction-aware cache.
+///
+/// Only falls back to [HaversineWalkEstimator] when graph coverage is absent
+/// (`pf == null` or `failureReason == WalkPathFailureReason.unsnapped`).
+/// When BOTH endpoints snap inside the pedestrian graph but no path exists within
+/// the detour budget (`disconnected` / `detourExceeded`), returns an honest
+/// `isUnreachable: true` high-distance result instead of an optimistic straight line
+/// (fixes Issue #15 hill/cliff shortcut hallucination).
 class PedGraphWalkEstimator implements WalkEstimator {
   PedGraphWalkEstimator({
     this.pathfinder,
@@ -284,16 +339,64 @@ class PedGraphWalkEstimator implements WalkEstimator {
     if (!path.isActualFootpath ||
         !path.distanceMeters.isFinite ||
         path.distanceMeters <= 0) {
+      if (path.snappedBothEnds &&
+          (path.failureReason == WalkPathFailureReason.disconnected ||
+              path.failureReason == WalkPathFailureReason.detourExceeded)) {
+        final barrierDist = math.max(
+          4500.0,
+          path.distanceMeters.isFinite ? path.distanceMeters : 4500.0,
+        );
+        final blocked = computeWalkResultForDistance(
+          effectiveMeters: barrierDist,
+          runMeters: barrierDist,
+          ctx: ctx,
+          polyline: List<LatLng>.unmodifiable([from, to]),
+          source: WalkSource.pedGraph,
+          isUnreachable: true,
+        );
+        _cache[key] = blocked;
+        return blocked;
+      }
       final fb = fallback.estimate(from, to, ctx);
       _cache[key] = fb;
       return fb;
     }
 
     final effectiveMeters = math.max(1.0, path.distanceMeters);
+    final straight = haversineMeters(
+      from.latitude,
+      from.longitude,
+      to.latitude,
+      to.longitude,
+    );
+    final effCtx = path.hasElevationProfile
+        ? WalkContext(
+            config: ctx.config,
+            fromId: ctx.fromId,
+            toId: ctx.toId,
+            isUrban: ctx.isUrban,
+            slopeFactor: ctx.slopeFactor,
+            gradient: ctx.gradient,
+            fromElevationM: ctx.fromElevationM,
+            toElevationM: ctx.toElevationM,
+            cumulativeClimbM: path.cumulativeClimbMeters,
+            cumulativeDescentM: path.cumulativeDescentMeters,
+            isElderly: ctx.isElderly,
+            applyFacilityPenalty: ctx.applyFacilityPenalty,
+            hardSlope: ctx.hardSlope,
+            walkPenalties: ctx.walkPenalties,
+            stopElevations: ctx.stopElevations,
+          )
+        : ctx;
+    // When HPED v1 lacks per-node Z, use straight runMeters for endpoint-only gradient
+    // so winding switchbacks don't artificially dilute slope severity.
+    final runForGradient = path.hasElevationProfile
+        ? effectiveMeters
+        : math.max(20.0, straight);
     final result = computeWalkResultForDistance(
       effectiveMeters: effectiveMeters,
-      runMeters: effectiveMeters,
-      ctx: ctx,
+      runMeters: runForGradient,
+      ctx: effCtx,
       polyline: List<LatLng>.unmodifiable(path.points),
       source: WalkSource.pedGraph,
     );

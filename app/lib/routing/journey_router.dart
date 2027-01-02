@@ -83,7 +83,7 @@ class JourneyRouter {
   final int globalExpansionBudget;
 
   static const int defaultGlobalExpansionBudget = 1200;
-  static const int _maxTransfersPerStop = 4;
+  static const int _maxTransfersPerStop = 10;
 
   RoutingResult plan(RoutingQuery query) {
     final sw = Stopwatch()..start();
@@ -113,9 +113,21 @@ class JourneyRouter {
       return best;
     }
 
-    // Check whether query endpoints are likely on the same side of Victoria Harbour.
-    final origRef = query.origin.entrances.first;
-    final destRef = query.destination.entrances.first;
+    // Check whether query endpoints are likely on the same side of Victoria Harbour,
+    // using the closest entrance pair across multi-entrance venues (Issue #18).
+    var origRef = query.origin.entrances.first;
+    var destRef = query.destination.entrances.first;
+    var minPairDist = double.infinity;
+    for (final oe in query.origin.entrances) {
+      for (final de in query.destination.entrances) {
+        final d = haversineMeters(oe.lat, oe.lon, de.lat, de.lon);
+        if (d < minPairDist) {
+          minPairDist = d;
+          origRef = oe;
+          destRef = de;
+        }
+      }
+    }
     final sameSide = areSameSideOfHarbour(origRef.lat, origRef.lon, destRef.lat, destRef.lon);
 
     // Precompute active service_ids + first_last eligibility lazily per route.
@@ -443,7 +455,7 @@ class JourneyRouter {
 
       // C) Spatial walk transfer within maxTransferWalkMeters (exact pole-to-pole, graph-cached).
       final rawCap = cfg.maxTransferWalkMeters / math.min(cfg.urbanDetourFactor, cfg.flatDetourFactor);
-      final nearby = graph.nearbyTransferCandidates(fromStop, rawCap + 40.0, limit: 12);
+      final nearby = graph.nearbyTransferCandidates(fromStop, rawCap + 40.0, limit: 24);
       for (var ni = 0; ni < nearby.length; ni++) {
         final target = nearby[ni];
         if (target.stopUid == fromStop.stopUid) continue;
@@ -493,31 +505,78 @@ class JourneyRouter {
           if (dc != 0) return dc;
           return a.$1.stopUid.compareTo(b.$1.stopUid);
         });
-      final capped = result.length > _maxTransfersPerStop
-          ? result.sublist(0, _maxTransfersPerStop)
-          : result;
+      List<(RoutingStop, WalkLeg)> capped;
+      if (result.length <= _maxTransfersPerStop) {
+        capped = result;
+      } else {
+        // Reserve one slot for the closest transfer target of each distinct transit mode
+        // so dense bus bays never crowd out adjacent MTR/LRT/GMB/Ferry hubs (Issue #11).
+        String modeBucket(RoutingStop s) {
+          final op = s.operatorCode.trim().toUpperCase();
+          final m = s.mode.trim().toLowerCase();
+          if (op == 'MTR' || op == 'AEL' || m == 'mtr' || m == 'rail') return 'MTR';
+          if (op == 'LRT' || m == 'lrt') return 'LRT';
+          if (op == 'GMB' || m == 'gmb' || m == 'minibus') return 'GMB';
+          if (op == 'FERRY' || m == 'ferry') return 'FERRY';
+          if (op == 'TRAM' || m == 'tram') return 'TRAM';
+          return 'BUS';
+        }
+
+        final picked = <(RoutingStop, WalkLeg)>[];
+        final pickedIds = <String>{};
+        final seenModes = <String>{};
+        for (final item in result) {
+          final mb = modeBucket(item.$1);
+          if (seenModes.add(mb)) {
+            picked.add(item);
+            pickedIds.add(item.$1.stopUid);
+            if (picked.length >= _maxTransfersPerStop) break;
+          }
+        }
+        for (final item in result) {
+          if (picked.length >= _maxTransfersPerStop) break;
+          if (pickedIds.add(item.$1.stopUid)) {
+            picked.add(item);
+          }
+        }
+        capped = picked;
+      }
       transferCache[fromStop.stopUid] = capped;
       return capped;
     }
 
     // 3. Round-based expansion up to cfg.maxLegs transit legs.
-    const maxPlausibleSpeedMps = 85.0 / 3.6; // AEL cruise speed (admissible heuristic).
+    // Calibrated A* heuristic (~42.5 km/h effective transit speed) pulls major transfer
+    // hubs ahead of short local hops without starving cross-district transfers (Issue #11).
+    const effectiveHeuristicSpeedMps = 42.5 / 3.6;
     TruncationInfo? truncation;
     var globalExpanded = 0;
+    final useCustomGlobalBudget =
+        globalExpansionBudget != defaultGlobalExpansionBudget;
+    int roundBudgetFor(int round) {
+      if (round == 1) return 1200;
+      if (round == 2) return 1500;
+      if (round == 3) return 1500;
+      return 800;
+    }
+
     double frontierHeuristicSec(_SearchState st) {
       final stop = graph.stops[st.currentStopUid];
       if (stop == null) return 0.0;
-      return bestDistToDest(stop.lat, stop.lon) / maxPlausibleSpeedMps;
+      return bestDistToDest(stop.lat, stop.lon) / effectiveHeuristicSpeedMps;
     }
 
     for (var round = 1; round <= cfg.maxLegs && frontier.isNotEmpty; round++) {
-      if (globalExpanded >= globalExpansionBudget) {
+      if (useCustomGlobalBudget && globalExpanded >= globalExpansionBudget) {
         truncation = TruncationInfo(reason: 'expansion_budget', reachedRound: round);
         break;
       }
+      var roundExpanded = 0;
+      final roundCap = roundBudgetFor(round);
+      final round1RouteUses = round == 1 ? <String, int>{} : null;
       final nextBuckets = <String, List<_SearchState>>{};
 
-      // Precompute admissible A* f-score (g = generalizedCostSec, h = 1.0x straight-line bound).
+      // Precompute calibrated A* f-score (g = generalizedCostSec, h = remaining distance / 42.5 km/h).
       final scoredFrontier = List<(double, _SearchState)>.generate(
         frontier.length,
         (i) {
@@ -542,7 +601,8 @@ class JourneyRouter {
       );
 
       for (final state in frontier) {
-        if (globalExpanded >= globalExpansionBudget) {
+        if ((useCustomGlobalBudget && globalExpanded >= globalExpansionBudget) ||
+            (!useCustomGlobalBudget && roundExpanded >= roundCap)) {
           truncation = TruncationInfo(reason: 'expansion_budget', reachedRound: round);
           break;
         }
@@ -587,6 +647,10 @@ class JourneyRouter {
             if (state.usedRoutes.contains(srv.routeUid)) continue;
             final route = graph.routes[srv.routeUid];
             if (route == null) continue;
+            if (round1RouteUses != null) {
+              final used = round1RouteUses[srv.routeUid] ?? 0;
+              if (used >= 2) continue;
+            }
             final routeKey =
                 '${route.operatorCode.toUpperCase()}:${route.routeCode.toUpperCase()}';
             // PLAN-12 Item 1: Ban reboarding the same (operator, route_code) in any bound.
@@ -603,23 +667,32 @@ class JourneyRouter {
             final routeStops = graph.routeStopsByRoute[srv.routeUid];
             if (routeStops == null || routeStops.length < 2) continue;
 
-            // PLAN-12 Item 2: Reverse-direction access guard.
+            // PLAN-12 Item 2 (softened for estate/PTI exit loops, Issue #11):
             // On Round 1, if another bound of the same (operator, route_code) is reachable
-            // within access walk range and this bound's first hop heads away from destination,
-            // skip boarding the wrong-direction stop.
+            // within access walk range, look ahead up to 3 hops and only prune if ALL
+            // lookahead stops head away from destination (cos < -0.15).
             if (state.transitLegCount == 0) {
               final bounds = accessRouteBounds[routeKey];
               if (bounds != null && bounds.length > 1) {
                 final nextIdx = routeStops.indexWhere((rs) => rs.seq > srv.seq);
                 if (nextIdx >= 0) {
-                  final nextStop = graph.stops[routeStops[nextIdx].stopUid];
-                  if (nextStop != null) {
-                    final firstCos =
-                        _directionCosineToAnchor(fromStop, nextStop, query.destination);
-                    if (firstCos < -0.15) {
-                      prunedBacktrack++;
-                      continue;
+                  final maxLookIdx = math.min(nextIdx + 2, routeStops.length - 1);
+                  var checkedAny = false;
+                  var anyForwardOrSide = false;
+                  for (var li = nextIdx; li <= maxLookIdx; li++) {
+                    final lookStop = graph.stops[routeStops[li].stopUid];
+                    if (lookStop == null) continue;
+                    checkedAny = true;
+                    final cos =
+                        _directionCosineToAnchor(fromStop, lookStop, query.destination);
+                    if (cos >= -0.15) {
+                      anyForwardOrSide = true;
+                      break;
                     }
+                  }
+                  if (checkedAny && !anyForwardOrSide) {
+                    prunedBacktrack++;
+                    continue;
                   }
                 }
               }
@@ -789,6 +862,11 @@ class JourneyRouter {
             }
             scanStopForCorridors(fromStop);
             globalExpanded++;
+            roundExpanded++;
+            if (round1RouteUses != null) {
+              round1RouteUses[srv.routeUid] =
+                  (round1RouteUses[srv.routeUid] ?? 0) + 1;
+            }
 
             var nonCircTargetIdx = startIdx;
             for (final targetRs in legTargets) {
@@ -1410,7 +1488,12 @@ class JourneyRouter {
     // only on a tight candidate shortlist (~10-30 PedGraph queries).
     var filtered = dedupeByRouteSequence(evaluated);
     final beforeDomCount = filtered.length;
-    filtered = dropMarginalTransfers(filtered);
+    if (filtered.length > cfg.maxResults) {
+      final pruned = dropMarginalTransfers(filtered);
+      if (pruned.length >= cfg.maxResults) {
+        filtered = pruned;
+      }
+    }
 
     int? effectiveDirectWalkSec = bestDirectWalk?.durationSec;
     double? effectiveDirectWalkMeters = bestDirectWalk?.effectiveMeters;
@@ -1434,7 +1517,7 @@ class JourneyRouter {
       var nonDisruptedAdded = 0;
       for (final it in sortedForRefine) {
         if (!it.effectiveTags.contains(ItineraryTag.disrupted) &&
-            nonDisruptedAdded < 12) {
+            nonDisruptedAdded < 20) {
           final before = shortlist.length;
           addToShortlist(it);
           if (shortlist.length > before) nonDisruptedAdded++;
@@ -1442,13 +1525,15 @@ class JourneyRouter {
       }
       var extraAdded = 0;
       for (final it in sortedForRefine) {
-        if (extraAdded >= 4) break;
+        if (extraAdded >= 6) break;
         final before = shortlist.length;
         addToShortlist(it);
         if (shortlist.length > before) extraAdded++;
       }
 
       final refinedBySig = <String, JourneyItinerary>{};
+      final rejectedSigs = <String>{};
+      final oversizedDirectSigs = <String>{};
       for (final it in shortlist) {
         final sig = legSig(it.legs);
         final draftEntry = draftsBySig[sig];
@@ -1456,6 +1541,8 @@ class JourneyRouter {
         final origDrafts = draftEntry.$2;
         final refinedDrafts = <LegDraft>[];
         var changed = false;
+        var rejected = false;
+        var oversizedDirect = false;
 
         for (var i = 0; i < origDrafts.length; i++) {
           final d = origDrafts[i];
@@ -1502,6 +1589,30 @@ class JourneyRouter {
             distM = math.max(1, distM);
             dur = math.max(cfg.sameGroupMinTransferSec, dur);
           }
+
+          // Enforce PedGraph reachability & walk-distance caps so straight-line
+          // hill shortcuts (e.g. Lai Ping Rd -> CUHK) are pruned after Stage 2 (Issue #15).
+          if (res.isUnreachable) {
+            rejected = true;
+            break;
+          }
+          if (it.transitLegCount > 0) {
+            final double capMeters;
+            if (leg.isTransfer) {
+              capMeters = cfg.maxTransferWalkMeters;
+            } else if (i == 0) {
+              capMeters = cfg.maxAccessWalkMeters;
+            } else {
+              capMeters = cfg.maxEgressWalkMeters;
+            }
+            if (distM > capMeters) {
+              rejected = true;
+              break;
+            }
+          } else if (distM > cfg.maxAccessWalkMeters) {
+            oversizedDirect = true;
+          }
+
           final aligned = res.copyWith(distanceM: distM, durationSec: dur);
           refinedDrafts.add(
             WalkDraft(
@@ -1520,6 +1631,13 @@ class JourneyRouter {
           changed = true;
         }
 
+        if (rejected) {
+          rejectedSigs.add(sig);
+          continue;
+        }
+        if (oversizedDirect) {
+          oversizedDirectSigs.add(sig);
+        }
         if (!changed) continue;
         final reEvaluated = evaluator.evaluate(refinedDrafts, evalCtx);
         if (reEvaluated != null) {
@@ -1527,10 +1645,22 @@ class JourneyRouter {
         }
       }
 
-      if (refinedBySig.isNotEmpty) {
-        filtered = [
-          for (final it in filtered) refinedBySig[legSig(it.legs)] ?? it,
-        ];
+      if (refinedBySig.isNotEmpty || rejectedSigs.isNotEmpty) {
+        final kept = <JourneyItinerary>[];
+        for (final it in filtered) {
+          final sig = legSig(it.legs);
+          if (rejectedSigs.contains(sig)) continue;
+          kept.add(refinedBySig[sig] ?? it);
+        }
+        final hasSurvivingTransit = kept.any((it) => it.transitLegCount > 0);
+        if (oversizedDirectSigs.isNotEmpty && hasSurvivingTransit) {
+          kept.removeWhere((it) => oversizedDirectSigs.contains(legSig(it.legs)));
+        }
+        if (kept.isNotEmpty) {
+          filtered = kept;
+        }
+        effectiveDirectWalkSec = null;
+        effectiveDirectWalkMeters = null;
         for (final it in filtered) {
           if (it.transitLegCount == 0) {
             effectiveDirectWalkSec = it.totalTimeSec;
@@ -1574,7 +1704,7 @@ class JourneyRouter {
               : it,
       ];
     }
-    filtered = guardDetours(filtered);
+    filtered = guardDetours(filtered, minKeep: cfg.maxResults);
     if (cfg.enforceDominance) {
       filtered = applyPremiumFareRule(
         filtered,
@@ -1583,7 +1713,15 @@ class JourneyRouter {
       );
     }
     filtered = demoteDisrupted(filtered);
-    prunedDominance += math.max(0, beforeDomCount - filtered.length);
+    final dominatedFallbackCount = filtered
+        .where(
+          (it) =>
+              it.effectiveTags.contains(ItineraryTag.higherFare) ||
+              it.effectiveTags.contains(ItineraryTag.shortWalkDominated),
+        )
+        .length;
+    prunedDominance +=
+        math.max(0, beforeDomCount - filtered.length) + dominatedFallbackCount;
 
     // 6. Isolate higherFare / disrupted / detour options into fallbackItineraries when
     // healthy non-isolated primary candidates exist (keeps T13/T14 fallback contracts clean).
@@ -1652,6 +1790,7 @@ class JourneyRouter {
       minResults: cfg.minResults,
       maxResults: cfg.maxResults,
       directWalkFirst: shortWalkActive,
+      fillToMax: true,
     ).map(attachFallbackWalkResults).toList(growable: false);
 
     final finalFallbacks = fallbackPool
@@ -1692,7 +1831,15 @@ class JourneyRouter {
     RoutingStop to,
     VenueAnchor dest,
   ) {
-    final ent = dest.entrances.first;
+    var ent = dest.entrances.first;
+    var bestD = double.infinity;
+    for (final candidate in dest.entrances) {
+      final d = haversineMeters(from.lat, from.lon, candidate.lat, candidate.lon);
+      if (d < bestD) {
+        bestD = d;
+        ent = candidate;
+      }
+    }
     final cosLat = math.cos(from.lat * math.pi / 180.0);
     final vx = (to.lon - from.lon) * cosLat;
     final vy = to.lat - from.lat;

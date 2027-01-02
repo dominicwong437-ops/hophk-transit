@@ -55,13 +55,18 @@ void main() {
     });
 
     test('anomaly guard rejects wildly divergent walk geometry', () {
-      // Expected 200m: 20m is too short, 1200m is too long, 260m is valid.
+      // Expected 200m: maxAllowed = max(200*6, 200+1200) = 1400m.
+      // 20m is too short, 1200m hilly detour is allowed, 1500m is too long, 260m is valid.
       expect(
         PedRouteService.checkAnomaly(actualMeters: 20, expectedDistanceMeters: 200),
         isNotNull,
       );
       expect(
         PedRouteService.checkAnomaly(actualMeters: 1200, expectedDistanceMeters: 200),
+        isNull,
+      );
+      expect(
+        PedRouteService.checkAnomaly(actualMeters: 1500, expectedDistanceMeters: 200),
         isNotNull,
       );
       expect(

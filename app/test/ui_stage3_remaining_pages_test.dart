@@ -284,7 +284,7 @@ void main() {
       expect(find.byType(OfflineMapDataScreen), findsOneWidget);
       expect(find.textContaining('PMTiles z10–z15'), findsOneWidget);
       expect(find.textContaining('OpenStreetMap · Protomaps'), findsOneWidget);
-      expect(find.textContaining('Schema v3'), findsOneWidget);
+      expect(find.textContaining('Schema v4'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
 

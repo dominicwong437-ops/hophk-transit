@@ -357,7 +357,9 @@ void main() {
     await tester.tap(remindBtn);
     await tester.pump();
     await tester.pump();
-    expect(find.byKey(const Key('active_reminder_banner')), findsOneWidget);
+    // Batch 2 #23: planner screen no longer shows active_reminder_banner;
+    // reminder tracking continues in background / Settings -> Reminders.
+    expect(find.byKey(const Key('active_reminder_banner')), findsNothing);
     expect(ctrl.state.status, ReminderStatus.trackingGps);
 
     // Emit fake GPS point near fallback target coords (22.2819, 114.1580) -> alert triggers
@@ -366,7 +368,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(ctrl.state.status, ReminderStatus.triggered);
     expect(notifier.immediateAlerts, hasLength(1));
-    expect(find.textContaining('Prepare to alight at Target Stop'), findsOneWidget);
 
     // Tap Set leave-by alarm -> scheduled via fake notifier
     final alarmBtn = find.byKey(const Key('itinerary_leave_by_alarm_button'));
@@ -378,12 +379,8 @@ void main() {
     expect(notifier.scheduled, hasLength(1));
     expect(ctrl.state.leaveByPlan, isNotNull);
 
-    // Tap Cancel -> clears banner
-    final cancelBtn = find.byKey(const Key('reminder_cancel_button'));
-    await tester.ensureVisible(cancelBtn);
-    await tester.pumpAndSettle();
-    await tester.tap(cancelBtn);
-    await tester.pump();
+    // Cancel via controller (as done from Settings -> Reminders)
+    await ctrl.cancel();
     await tester.pump();
     expect(ctrl.state.status, ReminderStatus.cancelled);
     expect(find.byKey(const Key('active_reminder_banner')), findsNothing);

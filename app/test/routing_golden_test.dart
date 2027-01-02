@@ -490,7 +490,7 @@ void main() {
         slowestLabel = '#$num $label';
         slowestStats = res.stats;
       }
-      expect(res.itineraries.length, lessThanOrEqualTo(5), reason: '#$num $label exceeded top-5 cap');
+      expect(res.itineraries.length, lessThanOrEqualTo(10), reason: '#$num $label exceeded top-10 cap');
       for (final it in res.itineraries) {
         expect(it.timeLabel, TimeLabel.estimated);
         expect(it.transitLegs.length, lessThanOrEqualTo(4), reason: '#$num $label exceeded maxLegs=4');

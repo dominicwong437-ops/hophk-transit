@@ -659,6 +659,7 @@ def load_tram_ferry_to_sqlite(
         if t.get("route_id", "").strip() in accepted_routes
     }
     first_last_bounds: dict[tuple[str, str], list[str]] = {}
+    ferry_departures: dict[tuple[str, str], set[str]] = defaultdict(set)
     for st in stop_times_en:
         tid = st.get("trip_id", "").strip()
         if tid not in trip_to_route_uid:
@@ -672,6 +673,7 @@ def load_tram_ferry_to_sqlite(
         seq_raw = st.get("stop_sequence", "").strip()
         if seq_raw != "1":
             continue
+        dep_hhmm = dep[:5] if len(dep) >= 5 and dep[2] == ":" else dep
         for dt in service_day_types.get(trip_service.get(tid, ""), ["ALL"]):
             key = (ruid, dt)
             if key not in first_last_bounds:
@@ -681,6 +683,8 @@ def load_tram_ferry_to_sqlite(
                     first_last_bounds[key][0] = dep
                 if dep > first_last_bounds[key][1]:
                     first_last_bounds[key][1] = dep
+            if ruid.startswith("FERRY:") and dep_hhmm:
+                ferry_departures[key].add(dep_hhmm)
 
     first_last_rows = [
         (ruid, dt, bounds[0], bounds[1])
@@ -694,6 +698,25 @@ def load_tram_ferry_to_sqlite(
             ) VALUES (?, ?, ?, ?)
             """,
             first_last_rows,
+        )
+
+    # Populate additive `route_departure` for fixed-clock FERRY routes (Issue #4).
+    has_rd_tbl = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'route_departure' LIMIT 1"
+    ).fetchone()
+    if has_rd_tbl and ferry_departures:
+        rd_rows = [
+            (ruid, dt, dep_hhmm, None)
+            for (ruid, dt), times in sorted(ferry_departures.items())
+            for dep_hhmm in sorted(times)
+        ]
+        conn.executemany(
+            """
+            INSERT OR REPLACE INTO route_departure (
+                route_uid, day_type, dep_time, notes
+            ) VALUES (?, ?, ?, ?)
+            """,
+            rd_rows,
         )
 
     conn.commit()

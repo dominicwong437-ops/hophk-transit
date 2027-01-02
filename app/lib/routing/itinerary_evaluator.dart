@@ -181,6 +181,9 @@ class ItineraryEvaluator {
           built.add(leg);
           clock = clock.add(Duration(seconds: leg.durationSec));
           walkMeters += leg.distanceMeters;
+          if (leg.walkResult != null && leg.walkResult!.climbPenaltySec > 0) {
+            penalty += leg.walkResult!.climbPenaltySec;
+          }
           if (leg.isTransfer) {
             transferWalkSec += leg.durationSec;
           } else {

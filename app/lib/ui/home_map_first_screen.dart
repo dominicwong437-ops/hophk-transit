@@ -140,6 +140,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
   bool _hasSearchedCustomArea = false;
   List<TransitStop> _nearbyStops = const [];
   Map<String, List<TransitRoute>> _servingRoutesByStopUid = const {};
+  Map<String, List<String>> _groupStopUidsByRepUid = const {};
   List<NearbyDepartureRow> _departures = const [];
   bool _loading = true;
   LocalPmTilesVectorTileProvider? _pmTilesProvider;
@@ -234,10 +235,11 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
     final mins = <int>[];
     final now = DateTime.now().toUtc();
     for (final e in result.entries) {
-      final diff = e.etaTime?.difference(now);
-      final m = diff != null
-          ? diff.inMinutes
-          : e.minutes;
+      int? m = e.minutes;
+      if (m == null && e.etaTime != null) {
+        final diffSec = e.etaTime!.toUtc().difference(now).inSeconds;
+        m = (diffSec / 60.0).round();
+      }
       if (m == null) continue;
       if (m < -1) continue;
       mins.add(m < 0 ? 0 : m);
@@ -317,9 +319,10 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
       for (final info in displayStops) {
         final dist = info.distanceMeters.round().clamp(0, 9999);
         final walkMin = math.max(1, (dist / (walkSpeed * 60.0)).ceil());
-        for (final route in info.servingRoutes.take(6)) {
+        for (final route in info.servingRoutes) {
+          final poleStop = info.servingStopByRouteUid[route.routeUid] ?? info.stop;
           final draft = NearbyDepartureRow(
-            stop: info.stop,
+            stop: poleStop,
             route: route,
             distanceMeters: dist,
             walkMinutes: walkMin,
@@ -332,7 +335,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
                   null;
           rows.add(
             NearbyDepartureRow(
-              stop: info.stop,
+              stop: poleStop,
               route: route,
               distanceMeters: dist,
               walkMinutes: walkMin,
@@ -341,9 +344,9 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
               isLive: isBound,
             ),
           );
-          if (rows.length >= 120) break;
+          if (rows.length >= 300) break;
         }
-        if (rows.length >= 120) break;
+        if (rows.length >= 300) break;
       }
       final dedupedRaw = deduplicateNearbyDepartures(rows);
       Map<String,
@@ -389,9 +392,16 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
       final routesMap = <String, List<TransitRoute>>{
         for (final info in nearby) info.stop.stopUid: info.servingRoutes,
       };
+      final groupUidsMap = <String, List<String>>{
+        for (final info in nearby)
+          info.stop.stopUid: info.groupStopUids.isNotEmpty
+              ? info.groupStopUids
+              : [info.stop.stopUid],
+      };
       setState(() {
         _nearbyStops = nearby.map((e) => e.stop).toList(growable: false);
         _servingRoutesByStopUid = routesMap;
+        _groupStopUidsByRepUid = groupUidsMap;
         _departures = dedupedRows;
         _loading = false;
       });
@@ -415,15 +425,21 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
         final idx = boundIndices[k];
         final prev = updated[idx];
         final res = results[k];
-        if (res.status == EtaStatus.live && res.entries.isNotEmpty) {
+        final hasArrivals = (res.status == EtaStatus.live ||
+                res.status == EtaStatus.scheduled) &&
+            res.entries.isNotEmpty;
+        if (hasArrivals) {
+          final nextTone = prev.statusTone == ServiceStatusTone.grey
+              ? ServiceStatusTone.normal
+              : prev.statusTone;
           updated[idx] = NearbyDepartureRow(
             stop: prev.stop,
             route: prev.route,
             distanceMeters: prev.distanceMeters,
             walkMinutes: prev.walkMinutes,
             etaLabel: _formatNearbyEtaMinutes(res),
-            statusTone: prev.statusTone,
-            isLive: true,
+            statusTone: nextTone,
+            isLive: res.status == EtaStatus.live,
           );
         } else {
           updated[idx] = NearbyDepartureRow(
@@ -469,14 +485,19 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
   }
 
   Future<void> _openStopRoutesSheet(TransitStop stop) async {
-    // Always query `route_stop` directly so the stop-dot sheet shows the
-    // complete serving-routes list across all operators and directions, never
-    // a cached subset from nearby departure rows (Batch K Item 4).
+    // Query across ALL physical poles in this stop_group (excluding terminating
+    // routes) so multi-bay hubs like Tuen Mun Station show all boarding routes (#13).
+    final queryStopUids = _groupStopUidsByRepUid[stop.stopUid] ?? [stop.stopUid];
     List<TransitRoute> routes;
     try {
-      final fetched =
-          await widget.repository.getServingRoutesForStops([stop.stopUid]);
-      routes = fetched[stop.stopUid] ?? const [];
+      final fetched = await widget.repository.getServingRoutesForStops(
+        queryStopUids,
+        excludeTerminating: true,
+      );
+      routes = [
+        for (final uid in queryStopUids)
+          ...(fetched[uid] ?? const <TransitRoute>[]),
+      ];
     } catch (_) {
       routes = _servingRoutesByStopUid[stop.stopUid] ?? const [];
     }
@@ -666,7 +687,7 @@ class _HomeMapFirstScreenState extends State<HomeMapFirstScreen> {
               MarkerLayer(
                 markers: [
                   ...declutterHomeStopDots(
-                    _nearbyStops.take(20).toList(growable: false),
+                    _nearbyStops.take(60).toList(growable: false),
                     zoom: _currentZoom,
                   ).map(
                         (s) => Marker(

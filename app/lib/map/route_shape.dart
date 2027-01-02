@@ -13,6 +13,8 @@ const String kRouteShapeAttribution =
     'Route geometry: Government of HKSAR / CSDI Portal / Transport Department';
 const String kWaypointsAttributionZh =
     '部分鐵路及渡輪路線幾何：hkbus/route-waypoints（GPL-2.0）';
+const String kOsmRouteShapeAttributionZh =
+    '部分電車、港鐵巴士及渡輪路線幾何：© OpenStreetMap contributors（ODbL 1.0）';
 const String kRouteShapeSchematicBadgeEn = 'Schematic';
 const String kRouteShapeSchematicBadgeZh = '示意路線';
 
@@ -36,6 +38,7 @@ class RouteShape {
 
   bool get isCsdi => sourceType == 'csdi';
   bool get isWaypoints => sourceType == 'waypoints';
+  bool get isOsm => sourceType == 'osm';
   bool get isSchematic => sourceType == 'schematic';
 
   factory RouteShape.fromRow(Map<String, Object?> row) {
@@ -44,6 +47,7 @@ class RouteShape {
     final rawSourceType = (row['source_type'] as String?) ?? '';
     final sourceType = (rawSourceType == 'csdi' ||
             rawSourceType == 'waypoints' ||
+            rawSourceType == 'osm' ||
             rawSourceType == 'schematic')
         ? rawSourceType
         : 'schematic';

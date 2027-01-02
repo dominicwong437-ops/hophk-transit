@@ -62,30 +62,15 @@ def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+from pipeline.etl.td_gtfs import load_gtfs_canonical_route_lookup
+
+
 def _load_gtfs_agency_lookup(
     gtfs_en_dir: Path,
 ) -> tuple[dict[str, tuple[str, str]], set[str]]:
-    candidates: dict[str, dict[str, str]] = defaultdict(dict)
-    routes_path = gtfs_en_dir / "routes.txt"
-    if routes_path.exists():
-        with routes_path.open("r", encoding="utf-8-sig", newline="") as f:
-            for row in csv.DictReader(f):
-                agency_id = row.get("agency_id", "").strip()
-                if agency_id not in CTB_FAMILY_AGENCIES:
-                    continue
-                code = row.get("route_short_name", "").strip().upper()
-                gtfs_id = row.get("route_id", "").strip()
-                if code:
-                    candidates[code][agency_id] = gtfs_id
-
-    lookup: dict[str, tuple[str, str]] = {}
-    collisions: set[str] = set()
-    for code, agency_map in candidates.items():
-        if len(agency_map) > 1:
-            collisions.add(code)
-        else:
-            agency_id, gtfs_id = next(iter(agency_map.items()))
-            lookup[code] = (agency_id, gtfs_id)
+    lookup, collisions, _ = load_gtfs_canonical_route_lookup(
+        gtfs_en_dir, CTB_FAMILY_AGENCIES
+    )
     return lookup, collisions
 
 

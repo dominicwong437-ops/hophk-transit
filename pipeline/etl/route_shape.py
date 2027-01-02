@@ -713,11 +713,14 @@ def build_route_shapes(
             continue
         r = route_by_uid[uid]
         op = r["operator"]
-        med_m, p95_m, max_m = _score_polyline_fit(stops, decode_polyline(rows[idx]["polyline"]))
-        med_m = round(med_m, 1)
-        p95_m = round(p95_m, 1)
-        max_m = round(max_m, 1)
-        if med_m <= RECOVERY_MAX_MEDIAN_M and p95_m <= RECOVERY_MAX_P95_M:
+        poly_pts = decode_polyline(rows[idx]["polyline"])
+        dists = [point_to_polyline_min_dist_m(s, poly_pts) for s in stops]
+        med_m = round(_percentile(dists, 0.50), 1)
+        p90_m = round(_percentile(dists, 0.90), 1)
+        p95_m = round(_percentile(dists, 0.95), 1)
+        max_m = round(max(dists), 1)
+        single_outlier_ok = med_m <= 50.0 and p90_m <= 120.0 and p95_m <= 450.0
+        if (med_m <= RECOVERY_MAX_MEDIAN_M and p95_m <= RECOVERY_MAX_P95_M) or single_outlier_ok:
             continue
         if med_m > RECOVERY_MAX_MEDIAN_M and p95_m > RECOVERY_MAX_P95_M:
             reason = "both_med_gt_60m_and_p95_gt_250m"
@@ -788,7 +791,7 @@ def load_route_shape_to_sqlite(
         CREATE TABLE IF NOT EXISTS route_shape (
             route_uid TEXT PRIMARY KEY,
             polyline TEXT NOT NULL,
-            source_type TEXT NOT NULL CHECK (source_type IN ('csdi', 'schematic')),
+            source_type TEXT NOT NULL CHECK (source_type IN ('csdi', 'waypoints', 'osm', 'schematic')),
             point_count INT NOT NULL CHECK (point_count >= 2),
             length_m REAL
         );
@@ -802,16 +805,19 @@ def load_route_shape_to_sqlite(
     }
     to_insert: list[tuple[str, str, str, int, float | None]] = []
     csdi_n = 0
+    osm_n = 0
     schematic_n = 0
     for item in rows:
         uid = item["route_uid"]
         if existing_uids and uid not in existing_uids:
             continue
         st = item["source_type"]
-        if st not in ("csdi", "schematic"):
+        if st not in ("csdi", "waypoints", "osm", "schematic"):
             raise ValueError(f"Invalid route_shape source_type: {st}")
         if st == "csdi":
             csdi_n += 1
+        elif st == "osm":
+            osm_n += 1
         else:
             schematic_n += 1
         to_insert.append(
@@ -833,8 +839,11 @@ def load_route_shape_to_sqlite(
         to_insert,
     )
     conn.commit()
-    return {
+    summary: dict[str, int] = {
         "row_count": len(to_insert),
         "csdi_count": csdi_n,
         "schematic_count": schematic_n,
     }
+    if osm_n > 0:
+        summary["osm_count"] = osm_n
+    return summary

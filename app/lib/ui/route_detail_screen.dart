@@ -748,6 +748,12 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
       }
     }
 
+    final hasActiveLiveEta = _stopEtas.values.any(
+      (e) =>
+          (e.status == EtaStatus.live || e.status == EtaStatus.scheduled) &&
+          e.entries.isNotEmpty,
+    );
+
     final status = computeRouteServiceStatus(
       routeUid: route.routeUid,
       entrySource: widget.entrySource,
@@ -763,6 +769,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
       boardingStopEtaCount: effectiveBoardingEtaCount,
       precedingStopsMaxEtaCount: effectivePrecedingMaxEtaCount,
       isTerminusBoarding: isTerminusBoarding,
+      hasActiveLiveEta: hasActiveLiveEta,
     );
 
     final accentColor = _routeAccentColor(route);
@@ -1124,6 +1131,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen>
                   frequencies: detail.frequencies,
                   firstLast: detail.firstLast,
                   ferryVariants: detail.ferryVariants,
+                  departures: detail.departures,
                   referenceTime: refTime,
                   selectedDayType: _selectedTimetableDayType,
                   onDayTypeChanged: (dt) =>

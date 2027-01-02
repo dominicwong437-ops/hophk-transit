@@ -856,6 +856,42 @@ def load_mtr_x4_to_sqlite(
         """,
         fare_rows,
     )
+
+    # Populate official MTR / AEL / LRT daily operating hours into `first_last`
+    # so Route Detail status dots accurately reflect daytime service vs overnight
+    # closure instead of permanently falling into `noSchedule` grey (Issue #17).
+    _RAIL_FIRST_LAST_BY_LINE: dict[tuple[str, str], tuple[str, str]] = {
+        ("AEL", "1"): ("05:50:00", "24:48:00"),
+        ("DRL", "1"): ("06:15:00", "24:45:00"),
+        ("EAL", "1"): ("05:28:00", "24:28:00"),
+        ("EAL", "LMC"): ("06:30:00", "22:55:00"),
+        ("ISL", "1"): ("05:55:00", "24:55:00"),
+        ("KTL", "1"): ("05:55:00", "24:55:00"),
+        ("SIL", "1"): ("06:00:00", "24:55:00"),
+        ("TCL", "1"): ("06:00:00", "24:50:00"),
+        ("TKL", "1"): ("05:57:00", "24:55:00"),
+        ("TKL", "LHP"): ("05:57:00", "24:50:00"),
+        ("TML", "1"): ("05:45:00", "24:50:00"),
+        ("TWL", "1"): ("05:55:00", "24:55:00"),
+    }
+    rail_fl_rows: list[tuple[str, str, str, str]] = []
+    for ruid, op, rc, svc in conn.execute(
+        "SELECT route_uid, operator, route_code, svc_type FROM route WHERE active = 1 AND operator IN ('MTR', 'AEL', 'LRT')"
+    ).fetchall():
+        if op == "LRT":
+            ft, lt = ("05:30:00", "24:50:00")
+        else:
+            ft, lt = _RAIL_FIRST_LAST_BY_LINE.get(
+                (str(rc or "").upper(), str(svc or "1").upper()),
+                ("05:55:00", "24:55:00"),
+            )
+        rail_fl_rows.append((str(ruid), "ALL", ft, lt))
+    if rail_fl_rows:
+        conn.executemany(
+            "INSERT OR IGNORE INTO first_last (route_uid, day_type, first_time, last_time) VALUES (?, ?, ?, ?)",
+            rail_fl_rows,
+        )
+
     conn.commit()
 
     table_counts = {

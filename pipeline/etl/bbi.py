@@ -1507,23 +1507,40 @@ def resolve_bbi_rules_against_db(
     ) -> tuple[str | None, str | None, str | None]:
         """Return (stop_uid, group_id, match_method) or (None, None, None)."""
         bound_key = (eff_bound if eff_bound is not None else (r.from_bound or "")).upper()
-        rs = route_stops_idx.get((r.from_op.upper(), r.from_route.upper(), bound_key))
-        if not rs:
-            rs = route_stops_idx.get((r.from_op.upper(), r.from_route.upper(), ""))
-        if not rs:
+        rs_from = route_stops_idx.get((r.from_op.upper(), r.from_route.upper(), bound_key))
+        if not rs_from:
+            rs_from = route_stops_idx.get((r.from_op.upper(), r.from_route.upper(), ""))
+        to_bound_key = (r.to_bound or "").upper()
+        rs_to = (
+            route_stops_idx.get((r.to_op.upper(), r.to_route.upper(), to_bound_key))
+            or route_stops_idx.get((r.to_op.upper(), r.to_route.upper(), ""))
+            if r.to_route != "*"
+            else None
+        )
+        if not rs_from and not rs_to:
             return None, None, None
         n_full = _norm_stop_name(clean_name)
         parts = [_norm_stop_name(p) for p in re.split(r"\s*[-–—]\s*", clean_name) if p.strip()]
         n_sub = parts[-1] if len(parts) >= 2 and len(parts[-1]) >= 2 else ""
         n_en = _norm_name(clean_name)
-        hits: set[str] = set()
-        for su, s_zh, s_en in rs:
-            if n_full and s_zh and (n_full == s_zh or n_full in s_zh or s_zh in n_full):
-                hits.add(su)
-            elif n_sub and s_zh and (n_sub == s_zh or n_sub in s_zh):
-                hits.add(su)
-            elif n_en and s_en and len(n_en) >= 4 and (n_en == s_en or n_en in s_en):
-                hits.add(su)
+
+        def _collect_hits(stops_list: list[tuple[str, str, str]] | None) -> set[str]:
+            if not stops_list:
+                return set()
+            found: set[str] = set()
+            for su, s_zh, s_en in stops_list:
+                if n_full and s_zh and (n_full == s_zh or n_full in s_zh or s_zh in n_full):
+                    found.add(su)
+                elif n_sub and s_zh and (n_sub == s_zh or n_sub in s_zh):
+                    found.add(su)
+                elif n_en and s_en and len(n_en) >= 4 and (n_en == s_en or n_en in s_en):
+                    found.add(su)
+            return found
+
+        hits = _collect_hits(rs_from)
+        if not hits:
+            # Many KMB BBI entries name the leg-2 boarding stop (e.g. 荃灣富華街 for 49X->39M).
+            hits = _collect_hits(rs_to)
         if len(hits) == 1:
             return next(iter(hits)), None, "route_name_match"
         if len(hits) > 1:

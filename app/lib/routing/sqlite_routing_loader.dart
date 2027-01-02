@@ -183,6 +183,16 @@ Future<RoutingGraph> loadRoutingGraphFromDb(
     ferryVariants.clear();
   }
 
+  final maxSeqByRoute = <String, int>{};
+  for (final r in routeStopRows) {
+    final uid = (r['route_uid'] as String?) ?? '';
+    final seq = (r['seq'] as int?) ?? 0;
+    final prev = maxSeqByRoute[uid];
+    if (prev == null || seq > prev) {
+      maxSeqByRoute[uid] = seq;
+    }
+  }
+
   return RoutingGraph(
     stops: stopRows
         .map((r) => RoutingStop(
@@ -236,18 +246,25 @@ Future<RoutingGraph> loadRoutingGraphFromDb(
             ))
         .toList(growable: false),
     fareStages: fareStageRows
-        .map((r) => RoutingFareStage(
-              routeUid: (r['route_uid'] as String?) ?? '',
-              fromSeq: (r['from_seq'] as int?) ?? 0,
-              toSeq: (r['to_seq'] as int?) ?? 0,
-              dayType: (r['day_type'] as String?) ?? 'ALL',
-              fareFullCents: r['fare_full_cents'] as int?,
-              fareHalfCents: r['fare_half_cents'] as int?,
-              concessionEligible: r['concession_eligible'] == null
-                  ? null
-                  : (r['concession_eligible'] as int) == 1,
-              bbiGroup: r['bbi_group'] as String?,
-            ))
+        .map((r) {
+          final uid = (r['route_uid'] as String?) ?? '';
+          final toSeq = (r['to_seq'] as int?) ?? 0;
+          final routeMax = maxSeqByRoute[uid];
+          final isTwoWay = routeMax != null && toSeq > 0 && toSeq < routeMax;
+          return RoutingFareStage(
+            routeUid: uid,
+            fromSeq: (r['from_seq'] as int?) ?? 0,
+            toSeq: toSeq,
+            dayType: (r['day_type'] as String?) ?? 'ALL',
+            fareFullCents: r['fare_full_cents'] as int?,
+            fareHalfCents: r['fare_half_cents'] as int?,
+            concessionEligible: r['concession_eligible'] == null
+                ? null
+                : (r['concession_eligible'] as int) == 1,
+            bbiGroup: r['bbi_group'] as String?,
+            isTwoWaySection: isTwoWay,
+          );
+        })
         .toList(growable: false),
     fareMatrix: fareMatrixRows
         .map((r) => RoutingFareMatrixEntry(

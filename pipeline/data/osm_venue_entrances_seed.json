@@ -1,0 +1,412 @@
+{
+  "source_id": "osm_venue_entrances",
+  "licence": "ODbL 1.0",
+  "attribution": "© OpenStreetMap contributors (ODbL 1.0)",
+  "generated_at": "2027-01-02T07:20:41.491289Z",
+  "venue_count": 15,
+  "entrance_count": 47,
+  "venues": [
+    {
+      "venue_key": "estate:allway_gardens",
+      "name_zh": "荃景花園",
+      "name_en": "Tsuen King Garden",
+      "category": "estate",
+      "entrances": [
+        {
+          "entrance_id": "osm_ent:tkg_p1",
+          "label_zh": "第一期（荃景圍）",
+          "lat": 22.3778,
+          "lon": 114.1086
+        },
+        {
+          "entrance_id": "osm_ent:tkg_p2",
+          "label_zh": "第二期（荃景圍天橋）",
+          "lat": 22.3761,
+          "lon": 114.10885
+        },
+        {
+          "entrance_id": "osm_ent:tkg_center",
+          "label_zh": "荃景花園商場（安逸街）",
+          "lat": 22.3792,
+          "lon": 114.1095
+        }
+      ]
+    },
+    {
+      "venue_key": "estate:city_one",
+      "name_zh": "沙田第一城",
+      "name_en": "City One Shatin",
+      "category": "estate",
+      "entrances": [
+        {
+          "entrance_id": "osm_ent:co_mtr",
+          "label_zh": "第一城站C出口",
+          "lat": 22.383,
+          "lon": 114.2039
+        },
+        {
+          "entrance_id": "osm_ent:co_pti",
+          "label_zh": "沙田第一城總站（銀城街）",
+          "lat": 22.3879,
+          "lon": 114.2022
+        },
+        {
+          "entrance_id": "osm_ent:co_plaza",
+          "label_zh": "置富第一城（大涌橋路）",
+          "lat": 22.3871,
+          "lon": 114.2041
+        }
+      ]
+    },
+    {
+      "venue_key": "estate:meifoo",
+      "name_zh": "美孚新邨",
+      "name_en": "Mei Foo Sun Chuen",
+      "category": "estate",
+      "entrances": [
+        {
+          "entrance_id": "osm_ent:mf_mtr_a",
+          "label_zh": "美孚站A／B出口",
+          "lat": 22.3379,
+          "lon": 114.1376
+        },
+        {
+          "entrance_id": "osm_ent:mf_pti",
+          "label_zh": "美孚巴士總站",
+          "lat": 22.3368,
+          "lon": 114.1394
+        },
+        {
+          "entrance_id": "osm_ent:mf_west",
+          "label_zh": "第八期（百老匯街西）",
+          "lat": 22.3388,
+          "lon": 114.1355
+        }
+      ]
+    },
+    {
+      "venue_key": "estate:sui_wo_court",
+      "name_zh": "穗禾苑",
+      "name_en": "Sui Wo Court",
+      "category": "estate",
+      "entrances": [
+        {
+          "entrance_id": "osm_ent:swc_bus",
+          "label_zh": "穗禾苑巴士總站",
+          "lat": 22.3935,
+          "lon": 114.1912
+        },
+        {
+          "entrance_id": "osm_ent:swc_plaza",
+          "label_zh": "穗禾商場（穗禾路）",
+          "lat": 22.3941,
+          "lon": 114.1924
+        },
+        {
+          "entrance_id": "osm_ent:swc_lower",
+          "label_zh": "穗禾路下行樓梯（往火炭）",
+          "lat": 22.3924,
+          "lon": 114.1939
+        }
+      ]
+    },
+    {
+      "venue_key": "estate:tai_hing_gardens",
+      "name_zh": "大興花園",
+      "name_en": "Tai Hing Gardens",
+      "category": "estate",
+      "entrances": [
+        {
+          "entrance_id": "osm_ent:thg_p1_chinhoi",
+          "label_zh": "第一期（震寰路）",
+          "lat": 22.40415,
+          "lon": 113.97185
+        },
+        {
+          "entrance_id": "osm_ent:thg_p2_hoching",
+          "label_zh": "第二期（河興街／大興總站）",
+          "lat": 22.40265,
+          "lon": 113.9715
+        },
+        {
+          "entrance_id": "osm_ent:thg_lrt",
+          "label_zh": "輕鐵蔡意橋／大興北入口",
+          "lat": 22.4052,
+          "lon": 113.9735
+        }
+      ]
+    },
+    {
+      "venue_key": "estate:taikoo_shing",
+      "name_zh": "太古城",
+      "name_en": "Taikoo Shing",
+      "category": "estate",
+      "entrances": [
+        {
+          "entrance_id": "osm_ent:tks_mtr",
+          "label_zh": "太古站D／E出口",
+          "lat": 22.2848,
+          "lon": 114.2165
+        },
+        {
+          "entrance_id": "osm_ent:tks_west",
+          "label_zh": "太古城西（英皇道）",
+          "lat": 22.2856,
+          "lon": 114.2143
+        },
+        {
+          "entrance_id": "osm_ent:tks_east",
+          "label_zh": "太古城東（太茂路）",
+          "lat": 22.2869,
+          "lon": 114.2193
+        }
+      ]
+    },
+    {
+      "venue_key": "mall:harbour_city",
+      "name_zh": "海港城",
+      "name_en": "Harbour City",
+      "category": "mall",
+      "entrances": [
+        {
+          "entrance_id": "osm_ent:hc_starferry",
+          "label_zh": "天星碼頭／海運大廈",
+          "lat": 22.2943,
+          "lon": 114.1684
+        },
+        {
+          "entrance_id": "osm_ent:hc_canton_mid",
+          "label_zh": "廣東道（港威商場）",
+          "lat": 22.2974,
+          "lon": 114.1687
+        },
+        {
+          "entrance_id": "osm_ent:hc_north",
+          "label_zh": "海港城北翼（中港城）",
+          "lat": 22.3001,
+          "lon": 114.168
+        }
+      ]
+    },
+    {
+      "venue_key": "mall:new_town_plaza",
+      "name_zh": "新城市廣場",
+      "name_en": "New Town Plaza",
+      "category": "mall",
+      "entrances": [
+        {
+          "entrance_id": "osm_ent:ntp_mtr",
+          "label_zh": "沙田站A出口",
+          "lat": 22.38262,
+          "lon": 114.18795
+        },
+        {
+          "entrance_id": "osm_ent:ntp_pti",
+          "label_zh": "沙田市中心巴士總站",
+          "lat": 22.38182,
+          "lon": 114.18815
+        },
+        {
+          "entrance_id": "osm_ent:ntp_p3",
+          "label_zh": "第三期（沙田正街）",
+          "lat": 22.38025,
+          "lon": 114.18785
+        },
+        {
+          "entrance_id": "osm_ent:ntp_pak_hok",
+          "label_zh": "白鶴汀街入口",
+          "lat": 22.3806,
+          "lon": 114.1889
+        }
+      ]
+    },
+    {
+      "venue_key": "mall:tmtp",
+      "name_zh": "屯門市廣場",
+      "name_en": "Tuen Mun Town Plaza",
+      "category": "mall",
+      "entrances": [
+        {
+          "entrance_id": "osm_ent:tmtp_pti",
+          "label_zh": "屯門市中心總站入口",
+          "lat": 22.39145,
+          "lon": 113.97595
+        },
+        {
+          "entrance_id": "osm_ent:tmtp_tunsing",
+          "label_zh": "屯盛街入口",
+          "lat": 22.3929,
+          "lon": 113.9765
+        },
+        {
+          "entrance_id": "osm_ent:tmtp_tsh",
+          "label_zh": "杯渡路天橋（屯門站）",
+          "lat": 22.3935,
+          "lon": 113.9746
+        }
+      ]
+    },
+    {
+      "venue_key": "univ:cityu",
+      "name_zh": "香港城市大學",
+      "name_en": "City University of Hong Kong",
+      "category": "university",
+      "entrances": [
+        {
+          "entrance_id": "osm_ent:cityu_tatchee",
+          "label_zh": "達之路入口",
+          "lat": 22.337,
+          "lon": 114.1726
+        },
+        {
+          "entrance_id": "osm_ent:cityu_namshan",
+          "label_zh": "南山邨道入口",
+          "lat": 22.3346,
+          "lon": 114.1722
+        },
+        {
+          "entrance_id": "osm_ent:cityu_cornwall",
+          "label_zh": "歌和老街入口",
+          "lat": 22.3388,
+          "lon": 114.1715
+        }
+      ]
+    },
+    {
+      "venue_key": "univ:cuhk",
+      "name_zh": "香港中文大學",
+      "name_en": "The Chinese University of Hong Kong",
+      "category": "university",
+      "entrances": [
+        {
+          "entrance_id": "osm_ent:cuhk_main",
+          "label_zh": "正門（大埔公路）",
+          "lat": 22.41625,
+          "lon": 114.20893
+        },
+        {
+          "entrance_id": "osm_ent:cuhk_mtr",
+          "label_zh": "大學站入口",
+          "lat": 22.41335,
+          "lon": 114.2102
+        },
+        {
+          "entrance_id": "osm_ent:cuhk_chungchi",
+          "label_zh": "崇基門",
+          "lat": 22.41488,
+          "lon": 114.20931
+        },
+        {
+          "entrance_id": "osm_ent:cuhk_east",
+          "label_zh": "東門（科學園路）",
+          "lat": 22.4234,
+          "lon": 114.2121
+        }
+      ]
+    },
+    {
+      "venue_key": "univ:hkbu",
+      "name_zh": "香港浸會大學",
+      "name_en": "Hong Kong Baptist University",
+      "category": "university",
+      "entrances": [
+        {
+          "entrance_id": "osm_ent:hkbu_waterloo",
+          "label_zh": "窩打老道（善衡校園）",
+          "lat": 22.3408,
+          "lon": 114.1798
+        },
+        {
+          "entrance_id": "osm_ent:hkbu_renfrew",
+          "label_zh": "聯福道（逸夫校園）",
+          "lat": 22.3383,
+          "lon": 114.1819
+        },
+        {
+          "entrance_id": "osm_ent:hkbu_baptist",
+          "label_zh": "浸會大學道校園",
+          "lat": 22.3413,
+          "lon": 114.1816
+        }
+      ]
+    },
+    {
+      "venue_key": "univ:hku",
+      "name_zh": "香港大學",
+      "name_en": "The University of Hong Kong",
+      "category": "university",
+      "entrances": [
+        {
+          "entrance_id": "osm_ent:hku_east",
+          "label_zh": "東閘（般咸道）",
+          "lat": 22.28397,
+          "lon": 114.13972
+        },
+        {
+          "entrance_id": "osm_ent:hku_west",
+          "label_zh": "西閘（薄扶林道）",
+          "lat": 22.28311,
+          "lon": 114.1337
+        },
+        {
+          "entrance_id": "osm_ent:hku_mtr_a",
+          "label_zh": "香港大學站A出口",
+          "lat": 22.2839,
+          "lon": 114.1356
+        },
+        {
+          "entrance_id": "osm_ent:hku_mtr_c",
+          "label_zh": "香港大學站C出口",
+          "lat": 22.28365,
+          "lon": 114.1331
+        }
+      ]
+    },
+    {
+      "venue_key": "univ:hkust",
+      "name_zh": "香港科技大學",
+      "name_en": "The Hong Kong University of Science and Technology",
+      "category": "university",
+      "entrances": [
+        {
+          "entrance_id": "osm_ent:hkust_north",
+          "label_zh": "北閘（清水灣道）",
+          "lat": 22.3379,
+          "lon": 114.2627
+        },
+        {
+          "entrance_id": "osm_ent:hkust_south",
+          "label_zh": "南閘（大學道）",
+          "lat": 22.3335,
+          "lon": 114.264
+        }
+      ]
+    },
+    {
+      "venue_key": "univ:polyu",
+      "name_zh": "香港理工大學",
+      "name_en": "The Hong Kong Polytechnic University",
+      "category": "university",
+      "entrances": [
+        {
+          "entrance_id": "osm_ent:polyu_a",
+          "label_zh": "紅磡站A出口天橋",
+          "lat": 22.30375,
+          "lon": 114.1816
+        },
+        {
+          "entrance_id": "osm_ent:polyu_chatham",
+          "label_zh": "漆咸道南入口",
+          "lat": 22.3042,
+          "lon": 114.1782
+        },
+        {
+          "entrance_id": "osm_ent:polyu_cheongwan",
+          "label_zh": "暢運道正門",
+          "lat": 22.3032,
+          "lon": 114.1795
+        }
+      ]
+    }
+  ]
+}

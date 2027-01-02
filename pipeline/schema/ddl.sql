@@ -326,7 +326,40 @@ CREATE TABLE IF NOT EXISTS walk_penalty (
 CREATE TABLE IF NOT EXISTS route_shape (
     route_uid TEXT PRIMARY KEY,
     polyline TEXT NOT NULL,
-    source_type TEXT NOT NULL CHECK (source_type IN ('csdi', 'waypoints', 'schematic')),
+    source_type TEXT NOT NULL CHECK (source_type IN ('csdi', 'waypoints', 'osm', 'schematic')),
     point_count INT NOT NULL CHECK (point_count >= 2),
     length_m REAL
 );
+
+-- Optional additive discrete departure timetable (DDL v4 additive, Issue #4).
+-- Populated from Tier-A TD GTFS stop_times.txt for fixed-clock routes (e.g. ferries)
+-- that omit frequencies.txt. v4-LKG safe via sqlite_master check.
+CREATE TABLE IF NOT EXISTS route_departure (
+    route_uid TEXT NOT NULL,
+    day_type TEXT NOT NULL,
+    dep_time TEXT NOT NULL,
+    notes TEXT,
+    PRIMARY KEY (route_uid, day_type, dep_time)
+);
+CREATE INDEX IF NOT EXISTS idx_route_departure_route_day
+    ON route_departure(route_uid, day_type);
+
+-- Optional additive multi-entrance venue layer (DDL v4 additive, Issue #18).
+-- Populated from isolated OpenStreetMap (ODbL 1.0) snapshots for HK universities,
+-- major estates, and shopping malls. Attribution: "© OpenStreetMap contributors (ODbL 1.0)".
+-- v4-LKG safe via sqlite_master check.
+CREATE TABLE IF NOT EXISTS venue_entrance (
+    venue_key TEXT NOT NULL,
+    name_zh TEXT NOT NULL,
+    name_en TEXT NOT NULL,
+    category TEXT NOT NULL,
+    entrance_id TEXT NOT NULL,
+    label_zh TEXT,
+    lat REAL NOT NULL,
+    lon REAL NOT NULL,
+    source_id TEXT NOT NULL,
+    PRIMARY KEY (venue_key, entrance_id)
+);
+CREATE INDEX IF NOT EXISTS idx_venue_entrance_name_zh ON venue_entrance(name_zh);
+CREATE INDEX IF NOT EXISTS idx_venue_entrance_coords ON venue_entrance(lat, lon);
+

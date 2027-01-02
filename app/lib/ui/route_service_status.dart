@@ -51,6 +51,7 @@ RouteServiceStatusResult computeRouteServiceStatus({
   int? boardingStopEtaCount,
   int? precedingStopsMaxEtaCount,
   bool isTerminusBoarding = false,
+  bool hasActiveLiveEta = false,
 }) {
   final etaMatchesRoute = (etaRouteUid == null || etaRouteUid == routeUid) &&
       (etaDirection == null ||
@@ -69,6 +70,7 @@ RouteServiceStatusResult computeRouteServiceStatus({
     isTerminusBoarding: isTerminusBoarding,
     isPlanEntry: entrySource == RouteDetailEntrySource.planRoute,
     etaMatchesRoute: etaMatchesRoute,
+    hasActiveLiveEta: hasActiveLiveEta,
     explicitDisruptionTone: disruptionTone,
     specialArrangementLabel: specialArrangementLabel,
   );

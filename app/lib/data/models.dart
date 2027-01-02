@@ -212,6 +212,18 @@ class FerryVariantInfo {
   }
 }
 
+class RouteDepartureInfo {
+  const RouteDepartureInfo({
+    required this.dayType,
+    required this.depTime,
+    this.notes,
+  });
+
+  final String dayType;
+  final String depTime;
+  final String? notes;
+}
+
 class RouteDetail {
   const RouteDetail({
     required this.route,
@@ -223,6 +235,7 @@ class RouteDetail {
     this.frequencies = const [],
     this.sectionFares = const [],
     this.ferryVariants = const [],
+    this.departures = const [],
   });
 
   final TransitRoute route;
@@ -234,6 +247,7 @@ class RouteDetail {
   final List<FrequencyInfo> frequencies;
   final List<SectionFareInfo> sectionFares;
   final List<FerryVariantInfo> ferryVariants;
+  final List<RouteDepartureInfo> departures;
 
   String? get formattedFareRange {
     if (minFareCents == null) return null;
@@ -304,6 +318,7 @@ class NearbyStopInfo {
     this.group,
     this.servingRoutes = const [],
     this.groupStopUids = const [],
+    this.servingStopByRouteUid = const {},
   });
 
   final TransitStop stop;
@@ -314,6 +329,9 @@ class NearbyStopInfo {
   /// Exact physical pole `stop_uid`s belonging to this nearby stop group
   /// (ordered by distance ascending) for downstream ETA binding.
   final List<String> groupStopUids;
+
+  /// Exact physical serving pole for each `routeUid` aggregated across [groupStopUids].
+  final Map<String, TransitStop> servingStopByRouteUid;
 
   /// Non-color-only disambiguator suffix to distinguish same-name physical poles.
   String get disambiguatorLabel {

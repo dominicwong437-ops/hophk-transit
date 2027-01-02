@@ -372,11 +372,11 @@ void main() {
         expect(find.byKey(const Key('empty_search_state')), findsOneWidget);
         expect(
           find.textContaining(AppConfig.seedDataVersion),
-          findsWidgets,
+          findsNothing,
         );
         expect(
           find.textContaining('sample/fixture DB'),
-          findsOneWidget,
+          findsNothing,
         );
 
         await tester.tap(find.byKey(const Key('empty_search_update_button')));

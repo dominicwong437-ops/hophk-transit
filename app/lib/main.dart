@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_common_ffi.dart';
 
 import 'data/app_preferences.dart';
@@ -13,6 +15,7 @@ import 'disruptions/typhoon_warning_service.dart';
 import 'eta/eta_coordinator.dart';
 import 'map/offline_map_manager.dart';
 import 'map/offline_ped_graph_manager.dart';
+import 'map/ped_route_service.dart';
 import 'places/place_models.dart';
 import 'places/place_search_service.dart';
 import 'reminders/journey_reminder_service.dart';
@@ -63,7 +66,10 @@ class HopHkApp extends StatefulWidget {
   State<HopHkApp> createState() => _HopHkAppState();
 }
 
-class _HopHkAppState extends State<HopHkApp> {
+class _HopHkAppState extends State<HopHkApp> with WidgetsBindingObserver {
+  static const int _dbAutoCheckIntervalMs = 24 * 60 * 60 * 1000; // 24h
+  static const int _geometryAutoCheckIntervalMs = 7 * 24 * 60 * 60 * 1000; // 7d
+
   late final DatabaseManager _dbManager;
   late final UpdateManager _updateManager;
   late final EtaCoordinator _etaCoordinator;
@@ -80,6 +86,7 @@ class _HopHkAppState extends State<HopHkApp> {
   String? _bootError;
   bool _seedAutoUpdating = false;
   String? _seedAutoUpdateError;
+  bool _geometryAutoUpdating = false;
   int _dbRevision = 0;
   int _selectedTab = 0;
   TransitStop? _plannerExternalOrigin;
@@ -91,6 +98,7 @@ class _HopHkAppState extends State<HopHkApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _dbManager = widget.databaseManager ?? DatabaseManager();
     _updateManager =
         widget.updateManager ?? UpdateManager(databaseManager: _dbManager);
@@ -113,12 +121,83 @@ class _HopHkAppState extends State<HopHkApp> {
     _bootstrap();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    if (!_ready || !_preferences.autoUpdateData || !mounted) return;
+    unawaited(_maybeRunPeriodicAutoUpdates());
+  }
+
+  Future<void> _maybeRunPeriodicAutoUpdates() async {
+    if (!mounted || !_preferences.autoUpdateData) return;
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final lastDb = _preferences.lastDbCheckMs;
+    if (lastDb == null || (nowMs - lastDb) >= _dbAutoCheckIntervalMs) {
+      unawaited(_runAutoUpdate(isFixture: false));
+    }
+    final lastGeo = _preferences.lastGeometryCheckMs;
+    final pedMissing = !_offlinePedGraphManager.state.isReady;
+    if (!_geometryAutoUpdating &&
+        (pedMissing ||
+            lastGeo == null ||
+            (nowMs - lastGeo) >= _geometryAutoCheckIntervalMs)) {
+      _geometryAutoUpdating = true;
+      try {
+        await _offlinePedGraphManager.checkAndUpdateIfNeeded(
+          allowInitialDownload: true,
+        );
+        if (_offlinePedGraphManager.state.isReady) {
+          unawaited(_offlinePedGraphManager.loadPathfinder());
+        }
+        if (_offlineMapManager.state.isReady) {
+          await _offlineMapManager.checkAndUpdateIfNeeded();
+        }
+        await _preferences.recordGeometryCheckMs(
+          DateTime.now().toUtc().millisecondsSinceEpoch,
+        );
+      } catch (_) {
+        // Retry on next resume if network was unavailable.
+      } finally {
+        _geometryAutoUpdating = false;
+      }
+    }
+  }
+
+  void _openSettings(BuildContext shellContext) {
+    Navigator.of(shellContext).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SettingsScreen(
+          permissionSource:
+              widget.permissionSource ?? const PlatformReminderNotifier(),
+          databaseManager: _dbManager,
+          updateManager: _updateManager,
+          offlineMapManager: _offlineMapManager,
+          offlinePedGraphManager: _offlinePedGraphManager,
+          reminderController: _reminderController,
+          onDataUpdated: () async {
+            if (mounted) {
+              setState(() => _dbRevision++);
+            }
+          },
+        ),
+      ),
+    );
+  }
+
   Future<void> _bootstrap() async {
     try {
       await _preferences.load();
       if (!_dbManager.isInitialized) {
         await _dbManager.initialize();
       }
+      // Configure persistent disk LRU cache for PedRouteService.shared (#16).
+      unawaited(
+        getApplicationSupportDirectory().then((dir) {
+          PedRouteService.shared.configureCacheFile(
+            File('${dir.path}${Platform.pathSeparator}ped_route_cache.json'),
+          );
+        }).catchError((_) {}),
+      );
       if (widget.offlineMapManager == null) {
         unawaited(
           _offlineMapManager.initialize().then((_) {
@@ -148,6 +227,11 @@ class _HopHkAppState extends State<HopHkApp> {
                   if (_offlinePedGraphManager.state.isReady) {
                     unawaited(_offlinePedGraphManager.loadPathfinder());
                   }
+                  unawaited(
+                    _preferences.recordGeometryCheckMs(
+                      DateTime.now().toUtc().millisecondsSinceEpoch,
+                    ),
+                  );
                 }),
               );
             }
@@ -161,6 +245,11 @@ class _HopHkAppState extends State<HopHkApp> {
             if (_offlinePedGraphManager.state.isReady) {
               unawaited(_offlinePedGraphManager.loadPathfinder());
             }
+            unawaited(
+              _preferences.recordGeometryCheckMs(
+                DateTime.now().toUtc().millisecondsSinceEpoch,
+              ),
+            );
           }),
         );
       }
@@ -191,6 +280,11 @@ class _HopHkAppState extends State<HopHkApp> {
       final res = await _updateManager.checkAndApplyUpdate();
       if (!mounted) return;
       if (res.isSuccess) {
+        unawaited(
+          _preferences.recordDbCheckMs(
+            DateTime.now().toUtc().millisecondsSinceEpoch,
+          ),
+        );
         setState(() {
           if (isFixture) {
             _seedAutoUpdating = false;
@@ -263,6 +357,7 @@ class _HopHkAppState extends State<HopHkApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _reminderController.dispose();
     if (widget.preferencesController == null) _preferences.dispose();
     if (widget.disruptionCoordinator == null) _disruptionCoordinator.dispose();
@@ -422,82 +517,48 @@ class _HopHkAppState extends State<HopHkApp> {
                               Navigator.of(shellContext)
                                   .popUntil((r) => r.isFirst);
                             },
-                            onOpenSearch: () =>
-                                Navigator.of(shellContext).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => RouteSearchScreen(
-                                  databaseManager: _dbManager,
-                                  repository: _repository,
-                                  updateManager: _updateManager,
-                                  etaCoordinator: _etaCoordinator,
-                                  dbRevision: _dbRevision,
-                                  offlineMapManager: _offlineMapManager,
-                                  disruptionCoordinator: _disruptionCoordinator,
-                                  permissionSource: widget.permissionSource ??
-                                      const PlatformReminderNotifier(),
-                                  onSetPlannerOrigin: (s) {
-                                    _setPlannerOrigin(s);
-                                    Navigator.of(shellContext)
-                                        .popUntil((r) => r.isFirst);
-                                  },
-                                  onSetPlannerDestination: (s) {
-                                    _setPlannerDestination(s);
-                                    Navigator.of(shellContext)
-                                        .popUntil((r) => r.isFirst);
-                                  },
-                                  onSetPlannerOriginPlace: (p) {
-                                    _setPlannerOriginPlace(p);
-                                    Navigator.of(shellContext)
-                                        .popUntil((r) => r.isFirst);
-                                  },
-                                  onSetPlannerDestinationPlace: (p) {
-                                    _setPlannerDestinationPlace(p);
-                                    Navigator.of(shellContext)
-                                        .popUntil((r) => r.isFirst);
-                                  },
+                            onOpenSearch: () {
+                              final center = HomeMapFirstScreen.lastViewedCenter;
+                              Navigator.of(shellContext).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => RouteSearchScreen(
+                                    databaseManager: _dbManager,
+                                    repository: _repository,
+                                    updateManager: _updateManager,
+                                    etaCoordinator: _etaCoordinator,
+                                    dbRevision: _dbRevision,
+                                    offlineMapManager: _offlineMapManager,
+                                    disruptionCoordinator: _disruptionCoordinator,
+                                    userLat: center?.latitude,
+                                    userLon: center?.longitude,
+                                    permissionSource: widget.permissionSource ??
+                                        const PlatformReminderNotifier(),
+                                    onSetPlannerOrigin: (s) {
+                                      _setPlannerOrigin(s);
+                                      Navigator.of(shellContext)
+                                          .popUntil((r) => r.isFirst);
+                                    },
+                                    onSetPlannerDestination: (s) {
+                                      _setPlannerDestination(s);
+                                      Navigator.of(shellContext)
+                                          .popUntil((r) => r.isFirst);
+                                    },
+                                    onSetPlannerOriginPlace: (p) {
+                                      _setPlannerOriginPlace(p);
+                                      Navigator.of(shellContext)
+                                          .popUntil((r) => r.isFirst);
+                                    },
+                                    onSetPlannerDestinationPlace: (p) {
+                                      _setPlannerDestinationPlace(p);
+                                      Navigator.of(shellContext)
+                                          .popUntil((r) => r.isFirst);
+                                    },
+                                  ),
                                 ),
-                              ),
-                            ),
-                            onOpenSettings: () =>
-                                Navigator.of(shellContext).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => SettingsScreen(
-                                  permissionSource: widget.permissionSource ??
-                                      const PlatformReminderNotifier(),
-                                  databaseManager: _dbManager,
-                                  updateManager: _updateManager,
-                                  offlineMapManager: _offlineMapManager,
-                                  offlinePedGraphManager:
-                                      _offlinePedGraphManager,
-                                  reminderController: _reminderController,
-                                  onDataUpdated: () async {
-                                    if (mounted) {
-                                      setState(() => _dbRevision++);
-                                    }
-                                  },
-                                ),
-                              ),
-                            ),
-                            onOpenOfflineMap: () =>
-                                Navigator.of(shellContext).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => SettingsScreen(
-                                  permissionSource: widget.permissionSource ??
-                                      const PlatformReminderNotifier(),
-                                  databaseManager: _dbManager,
-                                  updateManager: _updateManager,
-                                  offlineMapManager: _offlineMapManager,
-                                  offlinePedGraphManager:
-                                      _offlinePedGraphManager,
-                                  reminderController: _reminderController,
-                                  onDataUpdated: () async {
-                                    if (mounted) {
-                                      setState(() => _dbRevision++);
-                                    }
-                                  },
-                                ),
-                              ),
-                            ),
+                              );
+                            },
+                            onOpenSettings: () => _openSettings(shellContext),
+                            onOpenOfflineMap: () => _openSettings(shellContext),
                           ),
                           JourneyPlannerScreen(
                             databaseManager: _dbManager,
@@ -515,9 +576,12 @@ class _HopHkAppState extends State<HopHkApp> {
                             externalEndpointSeq: _plannerExternalSeq,
                             offlineMapManager: _offlineMapManager,
                             offlinePedGraphManager: _offlinePedGraphManager,
+                            dbRevision: _dbRevision,
+                            onOpenSettings: () => _openSettings(shellContext),
                           ),
                           TrafficNewsScreen(
                             disruptionCoordinator: _disruptionCoordinator,
+                            onOpenSettings: () => _openSettings(shellContext),
                           ),
                           FavouritesTabScreen(
                             repository: _repository,
@@ -525,6 +589,7 @@ class _HopHkAppState extends State<HopHkApp> {
                             disruptionCoordinator: _disruptionCoordinator,
                             onOpenPlanner: () =>
                                 setState(() => _selectedTab = 1),
+                            onOpenSettings: () => _openSettings(shellContext),
                           ),
                         ],
                       ),

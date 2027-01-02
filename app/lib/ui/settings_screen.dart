@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../config/app_config.dart';
@@ -353,7 +355,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                         ),
                         subtitle: Text(
                           ver != null
-                              ? '交通資料庫 ${ver.dataVersion} · Schema v3'
+                              ? '交通資料庫 ${ver.dataVersion} · Schema v${AppConfig.supportedSchemaVersion}'
                               : '香港離線地圖 PMTiles z10–z15 與資料庫管理',
                           style: TextStyle(
                             fontSize: 12,
@@ -386,7 +388,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                           style: TextStyle(fontWeight: FontWeight.w600),
                         ),
                         subtitle: Text(
-                          '啟動時自動檢查並下載最新香港交通資料',
+                          '啟動及返回應用程式時自動檢查並下載最新交通及行人路網資料',
                           style: TextStyle(
                             fontSize: 12,
                             color: HopHkColors.of(context).textSecondary,
@@ -395,7 +397,39 @@ class _SettingsScreenState extends State<SettingsScreen>
                         value: prefs?.autoUpdateData ?? true,
                         onChanged: prefs == null
                             ? null
-                            : (enabled) => prefs.setAutoUpdateData(enabled),
+                            : (enabled) async {
+                                await prefs.setAutoUpdateData(enabled);
+                                if (enabled) {
+                                  if (widget.updateManager != null) {
+                                    unawaited(
+                                      widget.updateManager!
+                                          .checkAndApplyUpdate()
+                                          .then((res) {
+                                        if (res.status ==
+                                                UpdateStatus.updated &&
+                                            widget.onDataUpdated != null) {
+                                          unawaited(widget.onDataUpdated!());
+                                        }
+                                      }),
+                                    );
+                                  }
+                                  if (widget.offlinePedGraphManager != null) {
+                                    unawaited(
+                                      widget.offlinePedGraphManager!
+                                          .checkAndUpdateIfNeeded(
+                                        allowInitialDownload: true,
+                                      ),
+                                    );
+                                  }
+                                  if (widget.offlineMapManager?.state.isReady ==
+                                      true) {
+                                    unawaited(
+                                      widget.offlineMapManager!
+                                          .checkAndUpdateIfNeeded(),
+                                    );
+                                  }
+                                }
+                              },
                       ),
                       const Divider(height: 1),
                       SwitchListTile(
@@ -820,6 +854,37 @@ class _OfflineMapDataScreenState extends State<OfflineMapDataScreen> {
   bool _updating = false;
   String? _statusMsg;
 
+  void _onManagerChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.offlineMapManager?.addListener(_onManagerChanged);
+    widget.offlinePedGraphManager?.addListener(_onManagerChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant OfflineMapDataScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.offlineMapManager != widget.offlineMapManager) {
+      oldWidget.offlineMapManager?.removeListener(_onManagerChanged);
+      widget.offlineMapManager?.addListener(_onManagerChanged);
+    }
+    if (oldWidget.offlinePedGraphManager != widget.offlinePedGraphManager) {
+      oldWidget.offlinePedGraphManager?.removeListener(_onManagerChanged);
+      widget.offlinePedGraphManager?.addListener(_onManagerChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.offlineMapManager?.removeListener(_onManagerChanged);
+    widget.offlinePedGraphManager?.removeListener(_onManagerChanged);
+    super.dispose();
+  }
+
   Future<void> _checkDbUpdate() async {
     final updater = widget.updateManager;
     if (updater == null) return;
@@ -1040,8 +1105,8 @@ class _OfflineMapDataScreenState extends State<OfflineMapDataScreen> {
                   const SizedBox(height: 8),
                   Text(
                     ver != null
-                        ? '版本：${ver.dataVersion} · Schema v3'
-                        : 'Schema v3 · 離線可用',
+                        ? '版本：${ver.dataVersion} · Schema v${AppConfig.supportedSchemaVersion}'
+                        : 'Schema v${AppConfig.supportedSchemaVersion} · 離線可用',
                     style: TextStyle(
                       fontSize: 13,
                       color: HopHkColors.of(context).textSecondary,
@@ -1104,7 +1169,7 @@ class AboutLicencesScreen extends StatelessWidget {
                   ),
                   SizedBox(height: 4),
                   Text(
-                    '版本 ${AppConfig.appVersion} · Schema v3',
+                    '版本 ${AppConfig.appVersion} · Schema v${AppConfig.supportedSchemaVersion}',
                     style: TextStyle(
                       fontSize: 13,
                       color: HopHkColors.of(context).textSecondary,
@@ -1129,6 +1194,8 @@ class AboutLicencesScreen extends StatelessWidget {
                   Text(kRouteShapeAttribution),
                   const SizedBox(height: 6),
                   const Text(kWaypointsAttributionZh),
+                  const SizedBox(height: 6),
+                  const Text(kOsmRouteShapeAttributionZh),
                   const SizedBox(height: 6),
                   const Text('地政總署三維行人路網'),
                   SizedBox(height: 8),

@@ -37,17 +37,25 @@ class _CacheEntry {
     required this.expiresAtMs,
     this.points = const [],
     this.distanceMeters = 0,
+    this.climbMeters = 0,
+    this.descentMeters = 0,
+    this.hasElevationProfile = false,
   });
 
   final bool isNegative;
   final int expiresAtMs;
   final List<LatLng> points;
   final double distanceMeters;
+  final double climbMeters;
+  final double descentMeters;
+  final bool hasElevationProfile;
 
   Map<String, dynamic> toJson() => {
         'neg': isNegative,
         'exp': expiresAtMs,
         'd': distanceMeters,
+        if (hasElevationProfile) 'up': climbMeters,
+        if (hasElevationProfile) 'dn': descentMeters,
         if (!isNegative)
           'pts': [
             for (final p in points) [p.latitude, p.longitude],
@@ -63,6 +71,8 @@ class _CacheEntry {
       return _CacheEntry(isNegative: true, expiresAtMs: exp);
     }
     final dist = (raw['d'] as num?)?.toDouble() ?? 0.0;
+    final up = (raw['up'] as num?)?.toDouble();
+    final dn = (raw['dn'] as num?)?.toDouble();
     final ptsRaw = raw['pts'];
     if (ptsRaw is! List || ptsRaw.length < 2) return null;
     final pts = <LatLng>[];
@@ -81,6 +91,9 @@ class _CacheEntry {
       expiresAtMs: exp,
       points: pts,
       distanceMeters: dist,
+      climbMeters: up ?? 0.0,
+      descentMeters: dn ?? 0.0,
+      hasElevationProfile: up != null || dn != null,
     );
   }
 }
@@ -109,6 +122,7 @@ class PedRouteService {
 
   final http.Client _httpClient;
   final File? cacheFile;
+  File? _runtimeCacheFile;
   final int maxCacheEntries;
   final Duration positiveTtl;
   final Duration negativeTtl;
@@ -118,6 +132,15 @@ class PedRouteService {
   final LinkedHashMap<String, _CacheEntry> _lru = LinkedHashMap<String, _CacheEntry>();
   bool _diskLoaded = false;
   Future<void> _serialTail = Future<void>.value();
+
+  File? get _effectiveCacheFile => _runtimeCacheFile ?? cacheFile;
+
+  /// Configures a persistent disk LRU cache file on [PedRouteService.shared] at app boot.
+  void configureCacheFile(File file) {
+    if (_runtimeCacheFile?.path == file.path) return;
+    _runtimeCacheFile = file;
+    _diskLoaded = false;
+  }
 
   static String buildCacheKey(LatLng start, LatLng end) {
     String q(double v) => v.toStringAsFixed(5);
@@ -187,7 +210,54 @@ class PedRouteService {
     return out.length >= 2 ? out : null;
   }
 
+  /// Extracts cumulative uphill climb & descent (meters) from ArcGIS 3D `paths` Z values.
+  static ({double climbM, double descentM, bool hasZ}) parsePedRouteElevation(
+    String body,
+  ) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is! Map) return (climbM: 0, descentM: 0, hasZ: false);
+      final routes = decoded['routes'];
+      final features = routes is Map ? routes['features'] : null;
+      if (features is! List || features.isEmpty) {
+        return (climbM: 0, descentM: 0, hasZ: false);
+      }
+      final geom = (features.first as Map?)?['geometry'];
+      final paths = geom is Map ? geom['paths'] : null;
+      if (paths is! List) return (climbM: 0, descentM: 0, hasZ: false);
+      var climb = 0.0;
+      var descent = 0.0;
+      var hasZ = false;
+      double? prevZ;
+      for (final seg in paths) {
+        if (seg is! List) continue;
+        for (final pt in seg) {
+          if (pt is List && pt.length >= 3) {
+            final z = (pt[2] as num?)?.toDouble();
+            if (z != null && z.isFinite && z >= -100.0 && z <= 1500.0) {
+              if (prevZ != null) {
+                hasZ = true;
+                final dz = z - prevZ;
+                if (dz > 0) {
+                  climb += dz;
+                } else {
+                  descent += -dz;
+                }
+              }
+              prevZ = z;
+            }
+          }
+        }
+      }
+      return (climbM: climb, descentM: descent, hasZ: hasZ);
+    } catch (_) {
+      return (climbM: 0, descentM: 0, hasZ: false);
+    }
+  }
+
   /// Rejects PedRoute geometry that diverges wildly from [expectedDistanceMeters].
+  /// Uses a 6x / +1200m upper bound so genuine hilly HK paths (e.g. Lai Ping Rd -> CUHK)
+  /// are accepted rather than falsely rejected and reverted to straight lines.
   static String? checkAnomaly({
     required double actualMeters,
     required double expectedDistanceMeters,
@@ -198,7 +268,7 @@ class PedRouteService {
     if (expectedDistanceMeters <= 0) return null;
     final minAllowed = math.max(expectedDistanceMeters * 0.35, 10.0);
     final maxAllowed =
-        math.max(expectedDistanceMeters * 2.5, expectedDistanceMeters + 350.0);
+        math.max(expectedDistanceMeters * 6.0, expectedDistanceMeters + 1200.0);
     if (actualMeters < minAllowed) {
       return 'too_short:${actualMeters.round()}<${minAllowed.round()}';
     }
@@ -242,7 +312,7 @@ class PedRouteService {
   Future<void> _ensureDiskLoaded() async {
     if (_diskLoaded) return;
     _diskLoaded = true;
-    final file = cacheFile;
+    final file = _effectiveCacheFile;
     if (file == null || !await file.exists()) return;
     try {
       final raw = jsonDecode(await file.readAsString());
@@ -270,7 +340,7 @@ class PedRouteService {
     _lru.remove(key);
     _lru[key] = entry;
     _trimLru();
-    final file = cacheFile;
+    final file = _effectiveCacheFile;
     if (file == null) return;
     try {
       await file.parent.create(recursive: true);
@@ -360,6 +430,9 @@ class PedRouteService {
             points: cached.points,
             distanceMeters: cached.distanceMeters,
             isActualFootpath: true,
+            cumulativeClimbMeters: cached.climbMeters,
+            cumulativeDescentMeters: cached.descentMeters,
+            hasElevationProfile: cached.hasElevationProfile,
           ),
           fromPedRoute: true,
           fromCache: true,
@@ -406,6 +479,7 @@ class PedRouteService {
     if (anomaly != null) {
       return negative('anomaly:$anomaly');
     }
+    final elev = parsePedRouteElevation(resp.body);
 
     await _putCache(
       key,
@@ -414,6 +488,9 @@ class PedRouteService {
         expiresAtMs: nowMs + positiveTtl.inMilliseconds,
         points: points,
         distanceMeters: lengthM,
+        climbMeters: elev.climbM,
+        descentMeters: elev.descentM,
+        hasElevationProfile: elev.hasZ,
       ),
     );
     return PedRouteLookupResult(
@@ -421,6 +498,9 @@ class PedRouteService {
         points: points,
         distanceMeters: lengthM,
         isActualFootpath: true,
+        cumulativeClimbMeters: elev.climbM,
+        cumulativeDescentMeters: elev.descentM,
+        hasElevationProfile: elev.hasZ,
       ),
       fromPedRoute: true,
     );

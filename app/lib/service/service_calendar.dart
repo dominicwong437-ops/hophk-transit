@@ -212,6 +212,147 @@ Map<String, List<FrequencyInfo>> groupTimetableByDayType(
   return result;
 }
 
+/// Collapsed timetable display row representing either a single headway band or
+/// a merged oscillating run (e.g. `06:00 – 09:00 · 約 7–15 分鐘一班`, Issue #1).
+class DisplayFrequencyBand {
+  const DisplayFrequencyBand({
+    required this.startTime,
+    required this.endTime,
+    required this.minHeadwaySec,
+    required this.maxHeadwaySec,
+    required this.sourceBands,
+  });
+
+  final String startTime;
+  final String endTime;
+  final int minHeadwaySec;
+  final int maxHeadwaySec;
+  final List<FrequencyInfo> sourceBands;
+
+  int get minMinutes => (minHeadwaySec / 60.0).round().clamp(1, 240);
+  int get maxMinutes => (maxHeadwaySec / 60.0).round().clamp(1, 240);
+
+  String get headwayLabelZh => minMinutes == maxMinutes
+      ? '約 $minMinutes 分鐘一班'
+      : '約 $minMinutes–$maxMinutes 分鐘一班';
+}
+
+/// Collapses adjacent identical-headway bands AND rapid alternating short-window
+/// GTFS oscillations (`<= 25 min` contiguous windows oscillating across `>= 3` rows)
+/// into clean human-readable headway ranges without distorting long steady bands.
+List<DisplayFrequencyBand> collapseDisplayFrequencyBands(
+  List<FrequencyInfo> bands,
+) {
+  if (bands.isEmpty) return const [];
+  final sorted = [...bands]
+    ..sort((a, b) {
+      final sa = parseServiceTimeSec(a.startTime) ?? 0;
+      final sb = parseServiceTimeSec(b.startTime) ?? 0;
+      if (sa != sb) return sa.compareTo(sb);
+      final ea = parseServiceTimeSec(a.endTime) ?? 0;
+      final eb = parseServiceTimeSec(b.endTime) ?? 0;
+      return ea.compareTo(eb);
+    });
+
+  int spanSec(FrequencyInfo f) {
+    final s = parseServiceTimeSec(f.startTime);
+    final e = parseServiceTimeSec(f.endTime);
+    if (s == null || e == null) return 0;
+    final endNorm = e < s ? e + 24 * 3600 : e;
+    return endNorm - s;
+  }
+
+  bool isContiguous(String prevEnd, String nextStart) {
+    final e = parseServiceTimeSec(prevEnd);
+    final s = parseServiceTimeSec(nextStart);
+    if (e == null || s == null) return false;
+    final diff = (s - e).abs();
+    return diff <= 120; // Allow <= 2 min boundary rounding.
+  }
+
+  // Pass 1: Merge adjacent contiguous bands with identical rounded minute headway.
+  final merged = <DisplayFrequencyBand>[];
+  for (final f in sorted) {
+    if (f.headwaySec <= 0) continue;
+    final mins = (f.headwaySec / 60.0).round().clamp(1, 240);
+    if (merged.isNotEmpty) {
+      final last = merged.last;
+      if (last.minMinutes == mins &&
+          last.maxMinutes == mins &&
+          isContiguous(last.endTime, f.startTime)) {
+        merged[merged.length - 1] = DisplayFrequencyBand(
+          startTime: last.startTime,
+          endTime: f.endTime,
+          minHeadwaySec: last.minHeadwaySec < f.headwaySec
+              ? last.minHeadwaySec
+              : f.headwaySec,
+          maxHeadwaySec: last.maxHeadwaySec > f.headwaySec
+              ? last.maxHeadwaySec
+              : f.headwaySec,
+          sourceBands: [...last.sourceBands, f],
+        );
+        continue;
+      }
+    }
+    merged.add(
+      DisplayFrequencyBand(
+        startTime: f.startTime,
+        endTime: f.endTime,
+        minHeadwaySec: f.headwaySec,
+        maxHeadwaySec: f.headwaySec,
+        sourceBands: [f],
+      ),
+    );
+  }
+
+  // Pass 2: Collapse runs of >= 3 contiguous short bands (each <= 25 min span)
+  // that oscillate between headways into a single min–max range row.
+  bool isShortBand(DisplayFrequencyBand b) {
+    final s = parseServiceTimeSec(b.startTime);
+    final e = parseServiceTimeSec(b.endTime);
+    if (s == null || e == null) return false;
+    final endNorm = e < s ? e + 24 * 3600 : e;
+    return (endNorm - s) <= 25 * 60 && spanSec(b.sourceBands.first) <= 25 * 60;
+  }
+
+  final out = <DisplayFrequencyBand>[];
+  var i = 0;
+  while (i < merged.length) {
+    if (isShortBand(merged[i])) {
+      var j = i + 1;
+      while (j < merged.length &&
+          isShortBand(merged[j]) &&
+          isContiguous(merged[j - 1].endTime, merged[j].startTime)) {
+        j++;
+      }
+      if (j - i >= 3) {
+        var minH = merged[i].minHeadwaySec;
+        var maxH = merged[i].maxHeadwaySec;
+        final srcs = <FrequencyInfo>[];
+        for (var k = i; k < j; k++) {
+          if (merged[k].minHeadwaySec < minH) minH = merged[k].minHeadwaySec;
+          if (merged[k].maxHeadwaySec > maxH) maxH = merged[k].maxHeadwaySec;
+          srcs.addAll(merged[k].sourceBands);
+        }
+        out.add(
+          DisplayFrequencyBand(
+            startTime: merged[i].startTime,
+            endTime: merged[j - 1].endTime,
+            minHeadwaySec: minH,
+            maxHeadwaySec: maxH,
+            sourceBands: srcs,
+          ),
+        );
+        i = j;
+        continue;
+      }
+    }
+    out.add(merged[i]);
+    i++;
+  }
+  return out;
+}
+
 /// Returns the exact [FrequencyInfo] band covering [referenceTime] for its operating day.
 FrequencyInfo? activeFrequencyBand(
   List<FrequencyInfo> frequencies,

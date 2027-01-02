@@ -43,8 +43,11 @@ CSDI_INDOOR_DATASET = "landsd_rcd_1742809197336_78665"
 
 HPED_MAGIC = b"HPED"
 HPED_VERSION = 1
+HPED_VERSION_V2 = 2
+HPED_UNKNOWN_ELEV_DM = -32768
 HPED_HEADER_STRUCT = struct.Struct("<4sHHII")
 HPED_NODE_STRUCT = struct.Struct("<ii")
+HPED_NODE_V2_STRUCT = struct.Struct("<iih")
 HPED_EDGE_STRUCT = struct.Struct("<IIHB")
 
 FLAG_INDOOR = 1 << 0
@@ -57,7 +60,9 @@ DEFAULT_SNAP_E6 = 10  # ~1.1m snap grid in micro-degrees
 DEFAULT_SIMPLIFY_TOLERANCE_M = 3.0
 DEFAULT_GITHUB_REPO = "dominicwong437-ops/hophk-transit"
 PACK_FILENAME = "hk_pedestrian_graph.bin.gz"
+PACK_V2_FILENAME = "hk_pedestrian_graph_v2.bin.gz"
 MANIFEST_FILENAME = "offline_ped_graph_manifest.json"
+MANIFEST_V2_FILENAME = "offline_ped_graph_v2_manifest.json"
 ATTRIBUTION = "© HKSAR Lands Department (CSDI)"
 LICENCE = "CSDI Terms of Use"
 
@@ -131,6 +136,7 @@ def fetch_csdi_ped_geojson(
     *,
     page_size: int = 3000,
     fields: str = "OBJECTID,FeatureType",
+    return_z: bool = True,
 ) -> Path:
     """Download a CSDI ArcGIS FeatureServer dataset as GeoJSON via pagination.
 
@@ -150,6 +156,7 @@ def fetch_csdi_ped_geojson(
                 "outFields": fields,
                 "f": "geojson",
                 "outSR": "4326",
+                "returnZ": "true" if return_z else "false",
                 "orderByFields": "OBJECTID",
                 "resultRecordCount": str(page_size),
                 "resultOffset": str(offset),
@@ -190,29 +197,41 @@ def _snap_key(lat: float, lon: float, snap_e6: int) -> tuple[int, int]:
     return lat_e6, lon_e6
 
 
-def build_graph_from_features(
+def _quantize_elev_dm(z: float | None) -> int:
+    if z is None or not math.isfinite(z):
+        return HPED_UNKNOWN_ELEV_DM
+    # HK elevations lie in roughly [-50m, +1000m].
+    if z < -100.0 or z > 1500.0:
+        return HPED_UNKNOWN_ELEV_DM
+    return max(-32767, min(32767, int(round(z * 10.0))))
+
+
+def build_graph_from_features_with_elev(
     outdoor_features: list[dict[str, Any]],
     indoor_features: list[dict[str, Any]],
     *,
     snap_e6: int = DEFAULT_SNAP_E6,
     simplify_tolerance_m: float = DEFAULT_SIMPLIFY_TOLERANCE_M,
-) -> tuple[list[tuple[int, int]], list[tuple[int, int, int, int]]]:
-    """Build snapped, simplified undirected graph `(nodes, edges)`.
-
-    `nodes`: list of `(lat_e6, lon_e6)`
-    `edges`: list of `(u, v, length_m, flags)` with `u < v`
-    """
+) -> tuple[list[tuple[int, int]], list[int], list[tuple[int, int, int, int]]]:
+    """Build snapped, simplified undirected graph `(nodes, node_elev_dm, edges)`."""
     node_index: dict[tuple[int, int], int] = {}
     nodes: list[tuple[int, int]] = []
+    node_elev_sum: list[float] = []
+    node_elev_cnt: list[int] = []
     edge_flags: dict[tuple[int, int], int] = {}
 
-    def get_or_add(lat: float, lon: float) -> int:
+    def get_or_add(lat: float, lon: float, z: float | None) -> int:
         key = _snap_key(lat, lon, snap_e6)
         idx = node_index.get(key)
         if idx is None:
             idx = len(nodes)
             node_index[key] = idx
             nodes.append(key)
+            node_elev_sum.append(0.0)
+            node_elev_cnt.append(0)
+        if z is not None and math.isfinite(z) and -100.0 <= z <= 1500.0:
+            node_elev_sum[idx] += z
+            node_elev_cnt[idx] += 1
         return idx
 
     def ingest(features: list[dict[str, Any]], *, is_indoor: bool) -> None:
@@ -229,15 +248,15 @@ def build_graph_from_features(
                     try:
                         lon = float(coord[0])
                         lat = float(coord[1])
+                        z = float(coord[2]) if len(coord) >= 3 and coord[2] is not None else None
                     except (TypeError, ValueError):
                         continue
                     if not (math.isfinite(lat) and math.isfinite(lon)):
                         continue
-                    # HK sanity bounds
                     if not (22.10 <= lat <= 22.62 and 113.78 <= lon <= 114.50):
                         prev_idx = None
                         continue
-                    cur_idx = get_or_add(lat, lon)
+                    cur_idx = get_or_add(lat, lon, z)
                     if prev_idx is not None and prev_idx != cur_idx:
                         u, v = (prev_idx, cur_idx) if prev_idx < cur_idx else (cur_idx, prev_idx)
                         edge_flags[(u, v)] = edge_flags.get((u, v), 0) | flags
@@ -246,7 +265,7 @@ def build_graph_from_features(
     ingest(outdoor_features, is_indoor=False)
     ingest(indoor_features, is_indoor=True)
 
-    # Simplify straight degree-2 chains within `simplify_tolerance_m`.
+    # Simplify straight degree-2 chains within `simplify_tolerance_m`, preserving elevation crests.
     if simplify_tolerance_m > 0 and edge_flags:
         adj: dict[int, set[int]] = defaultdict(set)
         for u, v in edge_flags:
@@ -269,6 +288,13 @@ def build_graph_from_features(
             fb = edge_flags.get(eb)
             if fa is None or fb is None or fa != fb:
                 continue
+            # Keep vertical crest/valley nodes whose elevation deviates >1.5m from chord midpoint.
+            if node_elev_cnt[n] > 0 and node_elev_cnt[a] > 0 and node_elev_cnt[b] > 0:
+                zn = node_elev_sum[n] / node_elev_cnt[n]
+                za = node_elev_sum[a] / node_elev_cnt[a]
+                zb = node_elev_sum[b] / node_elev_cnt[b]
+                if abs(zn - 0.5 * (za + zb)) > 1.5:
+                    continue
             if _point_to_segment_dist_m(nodes[n], nodes[a], nodes[b]) <= simplify_tolerance_m:
                 edge_flags.pop(ea, None)
                 edge_flags.pop(eb, None)
@@ -281,10 +307,13 @@ def build_graph_from_features(
                 adj[n].clear()
                 removed.add(n)
 
-    # Compact node indices (drop orphaned/removed nodes).
     used_nodes = sorted({u for u, _ in edge_flags} | {v for _, v in edge_flags})
     remap = {old: new for new, old in enumerate(used_nodes)}
     compact_nodes = [nodes[old] for old in used_nodes]
+    compact_elev_dm = [
+        _quantize_elev_dm(node_elev_sum[old] / node_elev_cnt[old]) if node_elev_cnt[old] > 0 else HPED_UNKNOWN_ELEV_DM
+        for old in used_nodes
+    ]
     compact_edges: list[tuple[int, int, int, int]] = []
     for (old_u, old_v), flags in sorted(edge_flags.items()):
         u = remap[old_u]
@@ -299,17 +328,44 @@ def build_graph_from_features(
         length_m = max(1, min(65535, dist))
         compact_edges.append((u, v, length_m, flags & 0xFF))
 
-    return compact_nodes, compact_edges
+    return compact_nodes, compact_elev_dm, compact_edges
+
+
+def build_graph_from_features(
+    outdoor_features: list[dict[str, Any]],
+    indoor_features: list[dict[str, Any]],
+    *,
+    snap_e6: int = DEFAULT_SNAP_E6,
+    simplify_tolerance_m: float = DEFAULT_SIMPLIFY_TOLERANCE_M,
+) -> tuple[list[tuple[int, int]], list[tuple[int, int, int, int]]]:
+    """Backward-compatible wrapper returning `(nodes, edges)`."""
+    nodes, _elev, edges = build_graph_from_features_with_elev(
+        outdoor_features,
+        indoor_features,
+        snap_e6=snap_e6,
+        simplify_tolerance_m=simplify_tolerance_m,
+    )
+    return nodes, edges
 
 
 def encode_hped_bytes(
     nodes: list[tuple[int, int]],
     edges: list[tuple[int, int, int, int]],
+    *,
+    version: int = HPED_VERSION,
+    node_elev_dm: list[int] | None = None,
 ) -> bytes:
     buf = bytearray()
-    buf.extend(HPED_HEADER_STRUCT.pack(HPED_MAGIC, HPED_VERSION, 0, len(nodes), len(edges)))
-    for lat_e6, lon_e6 in nodes:
-        buf.extend(HPED_NODE_STRUCT.pack(lat_e6, lon_e6))
+    buf.extend(HPED_HEADER_STRUCT.pack(HPED_MAGIC, version, 0, len(nodes), len(edges)))
+    if version == HPED_VERSION_V2:
+        elevs = node_elev_dm if node_elev_dm is not None and len(node_elev_dm) == len(nodes) else [HPED_UNKNOWN_ELEV_DM] * len(nodes)
+        for (lat_e6, lon_e6), z_dm in zip(nodes, elevs):
+            buf.extend(HPED_NODE_V2_STRUCT.pack(lat_e6, lon_e6, z_dm))
+    elif version == HPED_VERSION:
+        for lat_e6, lon_e6 in nodes:
+            buf.extend(HPED_NODE_STRUCT.pack(lat_e6, lon_e6))
+    else:
+        raise ValueError(f"Unsupported HPED version: {version}")
     for u, v, length_m, flags in edges:
         buf.extend(HPED_EDGE_STRUCT.pack(u, v, length_m, flags))
     return bytes(buf)
@@ -327,11 +383,15 @@ def verify_hped_gz(gz_path: Path, *, max_bytes: int = DEFAULT_MAX_BYTES) -> dict
     magic, version, reserved, node_count, edge_count = HPED_HEADER_STRUCT.unpack_from(raw, 0)
     if magic != HPED_MAGIC:
         raise ValueError(f"Invalid magic: {magic!r}")
-    if version != HPED_VERSION:
+    if version == HPED_VERSION:
+        node_size = HPED_NODE_STRUCT.size
+    elif version == HPED_VERSION_V2:
+        node_size = HPED_NODE_V2_STRUCT.size
+    else:
         raise ValueError(f"Unsupported version: {version}")
     expected_len = (
         HPED_HEADER_STRUCT.size
-        + node_count * HPED_NODE_STRUCT.size
+        + node_count * node_size
         + edge_count * HPED_EDGE_STRUCT.size
     )
     if len(raw) != expected_len:
@@ -339,6 +399,7 @@ def verify_hped_gz(gz_path: Path, *, max_bytes: int = DEFAULT_MAX_BYTES) -> dict
     if node_count < 2 or edge_count < 1:
         raise ValueError(f"HPED graph too small: nodes={node_count}, edges={edge_count}")
     return {
+        "version": version,
         "bytes": size,
         "raw_bytes": len(raw),
         "sha256": sha256,
@@ -358,18 +419,21 @@ def build_pedestrian_graph_pack(
     max_bytes: int = DEFAULT_MAX_BYTES,
     snap_e6: int = DEFAULT_SNAP_E6,
     simplify_tolerance_m: float = DEFAULT_SIMPLIFY_TOLERANCE_M,
+    hped_version: int = HPED_VERSION,
 ) -> dict[str, Any]:
     outdoor_data = json.loads(outdoor_geojson.read_text(encoding="utf-8"))
     indoor_data = json.loads(indoor_geojson.read_text(encoding="utf-8"))
-    nodes, edges = build_graph_from_features(
+    nodes, elev_dm, edges = build_graph_from_features_with_elev(
         outdoor_data.get("features") or [],
         indoor_data.get("features") or [],
         snap_e6=snap_e6,
         simplify_tolerance_m=simplify_tolerance_m,
     )
-    raw = encode_hped_bytes(nodes, edges)
+    raw = encode_hped_bytes(nodes, edges, version=hped_version, node_elev_dm=elev_dm)
     out_dir.mkdir(parents=True, exist_ok=True)
-    gz_path = out_dir / PACK_FILENAME
+    pack_name = PACK_V2_FILENAME if hped_version == HPED_VERSION_V2 else PACK_FILENAME
+    manifest_name = MANIFEST_V2_FILENAME if hped_version == HPED_VERSION_V2 else MANIFEST_FILENAME
+    gz_path = out_dir / pack_name
     gz_bytes = gzip.compress(raw, compresslevel=9, mtime=0)
     if len(gz_bytes) >= max_bytes:
         raise ValueError(
@@ -380,6 +444,7 @@ def build_pedestrian_graph_pack(
 
     manifest = {
         "schema_version": 1,
+        "hped_version": hped_version,
         "pack_id": "hk_pedestrian_graph",
         "version": release_tag,
         "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -387,26 +452,27 @@ def build_pedestrian_graph_pack(
         "sha256": check["sha256"],
         "node_count": check["node_count"],
         "edge_count": check["edge_count"],
-        "url": f"https://github.com/{github_repository}/releases/download/{release_tag}/{PACK_FILENAME}",
+        "url": f"https://github.com/{github_repository}/releases/download/{release_tag}/{pack_name}",
         "attribution": ATTRIBUTION,
         "licence": LICENCE,
         "sources": [CSDI_OUTDOOR_DATASET, CSDI_INDOOR_DATASET],
     }
-    manifest_path = out_dir / MANIFEST_FILENAME
+    manifest_path = out_dir / manifest_name
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return manifest
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build offline HK pedestrian graph (HPED v1).")
+    parser = argparse.ArgumentParser(description="Build offline HK pedestrian graph (HPED v1/v2).")
     parser.add_argument("--outdoor-geojson", type=Path, default=None, help="Local outdoor CSDI GeoJSON.")
     parser.add_argument("--indoor-geojson", type=Path, default=None, help="Local indoor CSDI GeoJSON.")
     parser.add_argument("--out-dir", type=Path, required=True, help="Output directory.")
-    parser.add_argument("--release-tag", default="ped-v1", help="Release tag for manifest URL.")
+    parser.add_argument("--release-tag", default="ped-v2", help="Release tag for manifest URL.")
     parser.add_argument("--github-repository", default=DEFAULT_GITHUB_REPO)
     parser.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_BYTES)
     parser.add_argument("--snap-e6", type=int, default=DEFAULT_SNAP_E6)
     parser.add_argument("--simplify-tolerance-m", type=float, default=DEFAULT_SIMPLIFY_TOLERANCE_M)
+    parser.add_argument("--hped-version", type=int, choices=(1, 2), default=HPED_VERSION)
     args = parser.parse_args(argv)
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -414,10 +480,10 @@ def main(argv: list[str] | None = None) -> int:
     indoor_path = args.indoor_geojson
     if outdoor_path is None:
         outdoor_path = args.out_dir / "csdi_outdoor_ped.geojson"
-        fetch_csdi_ped_geojson(CSDI_OUTDOOR_DATASET, outdoor_path)
+        fetch_csdi_ped_geojson(CSDI_OUTDOOR_DATASET, outdoor_path, return_z=(args.hped_version == 2))
     if indoor_path is None:
         indoor_path = args.out_dir / "csdi_indoor_ped.geojson"
-        fetch_csdi_ped_geojson(CSDI_INDOOR_DATASET, indoor_path)
+        fetch_csdi_ped_geojson(CSDI_INDOOR_DATASET, indoor_path, return_z=(args.hped_version == 2))
 
     manifest = build_pedestrian_graph_pack(
         outdoor_geojson=outdoor_path,
@@ -428,6 +494,7 @@ def main(argv: list[str] | None = None) -> int:
         max_bytes=args.max_bytes,
         snap_e6=args.snap_e6,
         simplify_tolerance_m=args.simplify_tolerance_m,
+        hped_version=args.hped_version,
     )
     print(json.dumps(manifest, ensure_ascii=False, indent=2))
     return 0
@@ -435,3 +502,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

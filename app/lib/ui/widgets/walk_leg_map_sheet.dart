@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -221,47 +222,64 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
   }
 
   WalkResult _fromPathResult(WalkPathResult res, WalkSource source) {
-    return WalkResult(
-      distanceM: res.distanceMeters.round(),
-      durationSec: widget.durationMinutes * 60,
+    final distM = math.max(1.0, res.distanceMeters);
+    final computed = computeWalkResultForDistance(
+      effectiveMeters: distM,
+      runMeters: distM,
+      ctx: WalkContext(
+        cumulativeClimbM: res.hasElevationProfile ? res.cumulativeClimbMeters : null,
+        cumulativeDescentM: res.hasElevationProfile ? res.cumulativeDescentMeters : null,
+      ),
       polyline: res.points,
       source: source,
     );
+    return computed;
+  }
+
+  void _fitRouteBounds(List<LatLng> pts) {
+    if (pts.length < 2) return;
+    try {
+      final bounds = LatLngBounds.fromPoints(pts);
+      _mapController.fitCamera(
+        CameraFit.bounds(
+          bounds: bounds,
+          padding: const EdgeInsets.fromLTRB(56, 72, 56, 180),
+        ),
+      );
+    } catch (_) {
+      // Safe when MapController is not yet attached in headless tests.
+    }
   }
 
   void _resolveFootpath() {
     final seq = ++_resolveSeq;
     final supplied = widget.walkResult;
-    if (supplied != null) {
+    if (supplied != null && supplied.source != WalkSource.haversine) {
       _activeResult = supplied;
-      // Zero duplicate pathfinding when router attached WalkResult.
-      // Only hit online PedRoute when source is haversine and offline graph is absent.
-      final hasOfflineGraph = widget.pathfinder != null ||
-          widget.offlinePedGraphManager?.state.isReady == true;
-      if (supplied.source == WalkSource.haversine && !hasOfflineGraph) {
-        final pedSvc = widget.pedRouteService ?? PedRouteService.shared;
-        unawaited(_fetchPedRouteFallback(pedSvc, seq));
-      }
       return;
     }
 
+    _activeResult = supplied ??
+        WalkResult(
+          distanceM: widget.distanceMeters,
+          durationSec: widget.durationMinutes * 60,
+          polyline: [widget.start, widget.end],
+          source: WalkSource.haversine,
+        );
+
     final directPf = widget.pathfinder;
+    final pedSvc = widget.pedRouteService ?? PedRouteService.shared;
     if (directPf != null) {
       final path = directPf.findPath(widget.start, widget.end);
-      _activeResult = _fromPathResult(
-        path,
-        path.isActualFootpath ? WalkSource.pedGraph : WalkSource.haversine,
-      );
+      if (path.isActualFootpath) {
+        _activeResult = _fromPathResult(path, WalkSource.pedGraph);
+        return;
+      }
+      unawaited(_fetchPedRouteFallback(pedSvc, seq));
       return;
     }
-    _activeResult = WalkResult(
-      distanceM: widget.distanceMeters,
-      durationSec: widget.durationMinutes * 60,
-      polyline: [widget.start, widget.end],
-      source: WalkSource.haversine,
-    );
+
     final pedMgr = widget.offlinePedGraphManager;
-    final pedSvc = widget.pedRouteService ?? PedRouteService.shared;
     if (pedMgr != null && pedMgr.state.isReady) {
       unawaited(
         pedMgr.loadPathfinder().then((pf) async {
@@ -272,6 +290,7 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
               setState(() {
                 _activeResult = _fromPathResult(result, WalkSource.pedGraph);
               });
+              _fitRouteBounds(result.points);
               return;
             }
           }
@@ -294,6 +313,7 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
       setState(() {
         _activeResult = _fromPathResult(res.path, WalkSource.pedRouteOnline);
       });
+      _fitRouteBounds(res.path.points);
     }
   }
 
@@ -384,13 +404,22 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                 PolylineLayer(
                   key: const Key('walk_leg_polyline_layer'),
                   polylines: [
+                    if (isActual)
+                      Polyline(
+                        points: routePoints,
+                        color: const Color(0xFF0F172A),
+                        strokeWidth: 7.0,
+                        pattern: const StrokePattern.solid(),
+                      ),
                     Polyline(
                       points: routePoints,
                       color: colors.accentTeal,
-                      strokeWidth: 4.5,
-                      pattern: StrokePattern.dashed(
-                        segments: const [10, 6],
-                      ),
+                      strokeWidth: isActual ? 4.8 : 4.0,
+                      pattern: isActual
+                          ? const StrokePattern.solid()
+                          : StrokePattern.dashed(
+                              segments: const [10, 6],
+                            ),
                     ),
                   ],
                 ),
@@ -542,7 +571,9 @@ class _WalkLegMapScreenState extends State<WalkLegMapScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '約 $displayDurMin 分鐘 · 約 $displayDistM 米',
+                      active.elevationGainM >= 10.0
+                          ? '約 $displayDurMin 分鐘 · 約 $displayDistM 米 · 上坡 +${active.elevationGainM.round()} 米'
+                          : '約 $displayDurMin 分鐘 · 約 $displayDistM 米',
                       key: const Key('walk_leg_map_summary'),
                       style: TextStyle(
                         fontSize: 13,
